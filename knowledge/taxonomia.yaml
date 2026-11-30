@@ -1,0 +1,56 @@
+versao: "0.1"
+estado: proposta
+
+atividades:
+  investigacao:
+    diagnostico_de_ci:
+      descricao: Explicar uma falha a partir da alteração proposta e do resultado do CI.
+      capacidades_necessarias:
+        - ler_alteracao
+        - ler_resultado_ci
+  verificacao:
+    reproducao_de_falha_de_ci:
+      descricao: Reproduzir a falha na revisão indicada e confrontar o resultado com o CI.
+      capacidades_necessarias:
+        - ler_alteracao
+        - ler_resultado_ci
+        - executar_verificacao
+
+componentes_de_projeto:
+  distribuicao:
+    chart_helm:
+      descricao: Pacote que descreve a instalação de uma aplicação no Kubernetes.
+      exemplo: charts/aif-ui
+  integracao_continua:
+    workflow_de_ci:
+      descricao: Definição das verificações executadas sobre mudanças no repositório.
+      exemplo: .github/workflows/ci-charts.yml
+
+capacidades:
+  consulta:
+    ler_alteracao: Ler os arquivos e o diff do PR na revisão investigada.
+    ler_resultado_ci: Consultar o estado e o relatório de uma tentativa de CI.
+    consultar_procedimento: Recuperar um trecho autorizado da documentação da equipe.
+  execucao:
+    executar_verificacao: Rodar uma verificação do produto em um ambiente isolado.
+
+componentes_da_configuracao:
+  execucao:
+    modelo: Modelo de inferência escolhido para o perfil.
+    harness: Software que coordena os turnos do modelo e as chamadas de ferramentas.
+    ambiente: Ambiente em que o agente pode ler arquivos ou executar verificações.
+  orientacao:
+    instrucao: Diretriz que vale para a execução desta configuração.
+    skill: Procedimento empacotado, com uma revisão identificável.
+  acesso:
+    ferramenta: Operação disponibilizada ao agente para exercer uma capacidade.
+    fonte_de_conhecimento: Referência a uma fonte que o agente pode consultar.
+  condicoes:
+    permissoes_solicitadas: Acessos requeridos pela configuração, sujeitos à política do projeto.
+    limites_de_execucao: Limites de tempo, consumo ou passos solicitados pelo perfil.
+
+# A atividade determina o papel de uma informação naquela execução.
+papeis_da_informacao:
+  entrada_da_atividade: Dado específico do trabalho, como o diff ou o relatório daquele PR.
+  conhecimento_de_referencia: Orientação mantida pela equipe, como o procedimento vigente para charts.
+  evidencia_da_execucao: Observação produzida durante a tentativa, como uma chamada e sua resposta.

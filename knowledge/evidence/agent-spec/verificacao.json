@@ -1,0 +1,36 @@
+{
+  "sdk": "pyagentspec 26.3.1",
+  "agentspec_version": "25.4.1",
+  "agente": "revisor-de-descontos",
+  "campos_alterados": [
+    "system_prompt"
+  ],
+  "ferramentas_declaradas": [
+    "consultar_mapa",
+    "solicitar_execucao",
+    "ler_relatorio"
+  ],
+  "revisoes": [
+    {
+      "arquivo": "agente-v1.yaml",
+      "sha256": "02029581f00363c5149e3208aa9e021fcf68719886f432a6b33333a72456b953",
+      "derivada_de_sha256": null,
+      "vinculo_ausente_recusado": true,
+      "importacao_e_reexportacao_conferidas": [
+        "equipe-a",
+        "equipe-b"
+      ]
+    },
+    {
+      "arquivo": "agente-v2.yaml",
+      "sha256": "b5ea807bafd6a3d313556d15d24fc18d52a7ab1f521c16afed52e9eef4e8600c",
+      "derivada_de_sha256": "02029581f00363c5149e3208aa9e021fcf68719886f432a6b33333a72456b953",
+      "vinculo_ausente_recusado": true,
+      "importacao_e_reexportacao_conferidas": [
+        "equipe-a",
+        "equipe-b"
+      ]
+    }
+  ],
+  "alcance": "Importação e reexportação de definições com vínculos fictícios. Sem invocação de ferramentas ou de modelo."
+}
