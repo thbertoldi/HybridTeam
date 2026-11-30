@@ -1,0 +1,49 @@
+{
+  "date": "2026-11-30",
+  "product": "kagent 1.0.1",
+  "cluster": "kind / Kubernetes v1.37.0",
+  "worker_sandbox": "gvisor-default",
+  "package": "ci-summary@0.1.0",
+  "manifest_sha256": "724ab2e66ee3595e0bc77628fd294694e038bf810f7a3e62e48f872ac16c9127",
+  "agent": "ci-summary-v0-1-0",
+  "conditions": {
+    "Accepted": "True",
+    "EgressPoliciesApplied": "True",
+    "ResolvedRefs": "True",
+    "Compatible": "True",
+    "Ready": "True"
+  },
+  "harness": "kagent-default",
+  "harness_image": "ghcr.io/kagent-dev/kagent/golang-adk@sha256:d3b1151d39c529a6f921a58a995ff699963012001d2e5075f69bf613abebc24d",
+  "model": "qwen2.5-coder:7b",
+  "model_provider": "Ollama",
+  "prepared_revision": "f5a4b63ceb01deab6d73903dd39de80b88be4faa6e01d53dc361c13fef5100e2",
+  "session": "01a22d82-4535-76f5-98b6-efb28a2a6f52",
+  "a2a_task": "01a22d82-65d1-725d-840f-0e43534024e5",
+  "finish": "TASK_STATE_COMPLETED",
+  "input": "Summarize this report. check=chart-image-version result=failed marker=HW26-KAGENT-29B6",
+  "reply": {
+    "check_name": "chart-image-version",
+    "outcome": "failed",
+    "marker": "HW26-KAGENT-29B6"
+  },
+  "reply_contains_marker": true,
+  "model_usage": {
+    "cachedInputTokens": 0,
+    "inputTokens": 1183,
+    "outputTokens": 36,
+    "reasoningTokens": 0,
+    "totalTokens": 1219
+  },
+  "requested_external_tools": [],
+  "after_stop_start": {
+    "same_session": true,
+    "a2a_task": "01a22d8d-6181-7d5d-86bc-948755c1ac22",
+    "finish": "TASK_STATE_COMPLETED",
+    "reply": {
+      "check_name": "post-restart-ci",
+      "outcome": "passed",
+      "marker": "HW26-RESUME-117"
+    }
+  }
+}

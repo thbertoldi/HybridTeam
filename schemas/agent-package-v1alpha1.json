@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HybridTeam agent package",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "name", "version", "owner", "stage", "tasks", "definition", "skills"],
+  "properties": {
+    "apiVersion": {"const": "hybridteam/v1alpha1"},
+    "kind": {"const": "AgentPackage"},
+    "name": {"type": "string", "maxLength": 34, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"},
+    "version": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})$"},
+    "owner": {"type": "string", "minLength": 1},
+    "stage": {"enum": ["draft", "in-review", "approved", "retired"]},
+    "tasks": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "definition": {"$ref": "#/$defs/asset"},
+    "skills": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/skill"}}
+  },
+  "$defs": {
+    "asset": {
+      "type": "object",
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      },
+      "additionalProperties": false
+    },
+    "skill": {
+      "type": "object",
+      "required": ["path", "sha256", "delivery"],
+      "properties": {
+        "path": {"type": "string", "pattern": "^skills/[a-z0-9-]+/SKILL\\.md$"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "delivery": {"const": "system-prompt"}
+      },
+      "additionalProperties": false
+    }
+  }
+}

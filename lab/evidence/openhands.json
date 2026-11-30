@@ -1,0 +1,80 @@
+{
+  "date": "2026-11-30",
+  "product": "OpenHands Agent Canvas 1.47.0",
+  "agent_server": "1.65.0",
+  "fixture_marker": "HW26-dfc0c2b5",
+  "trials": [
+    {
+      "case": "native-general",
+      "conversation": "1be5c6ed-f13d-4340-b055-8900a9361ebf",
+      "state": "finished",
+      "model": "openai/qwen2.5-coder:7b",
+      "native_tool_calling": true,
+      "declared_tools": [
+        "terminal",
+        "file_editor",
+        "task_tracker",
+        "browser_tool_set"
+      ],
+      "action_events": [],
+      "observation_events": [],
+      "final_reply_contains_fixture_marker": false
+    },
+    {
+      "case": "native-file",
+      "conversation": "6d1da914-c497-4eb2-ba45-0a2051990720",
+      "state": "finished",
+      "model": "openai/qwen2.5-coder:7b",
+      "native_tool_calling": true,
+      "declared_tools": [
+        "file_editor"
+      ],
+      "action_events": [],
+      "observation_events": [],
+      "final_reply_contains_fixture_marker": false
+    },
+    {
+      "case": "text-tool-protocol-file",
+      "conversation": "f276c733-a0f2-4f61-b7c3-b6d8a8e55aa9",
+      "state": "finished",
+      "model": "openai/hybridteam-coder:7b",
+      "native_tool_calling": false,
+      "declared_tools": [
+        "file_editor"
+      ],
+      "action_events": [
+        {
+          "event_id": "8f487aeb-149c-458d-9aa2-d16b765eef3f",
+          "call_id": "toolu_01",
+          "tool": "file_editor",
+          "command": "view",
+          "path": "/projects/ci-inspection/report.txt"
+        }
+      ],
+      "observation_events": [
+        {
+          "event_id": "4636aa9f-7dc0-4be6-a08d-9369a71992fb",
+          "call_id": "toolu_01",
+          "tool": "file_editor",
+          "error": false,
+          "contains_fixture_marker": true
+        }
+      ],
+      "final_reply_contains_fixture_marker": true
+    }
+  ],
+  "replay": {
+    "conversation": "52695c87-39d3-438f-afa5-c340e6112360",
+    "state": "finished",
+    "action_event": "45275034-1f0b-41e0-9876-0c9a8e5f2ae9",
+    "observation_event": "d448b751-2205-491e-ae60-96a009369f42",
+    "matching_call_id": "toolu_01",
+    "fixture_and_reply_match": true
+  },
+  "after_stop_start": {
+    "conversation": "f276c733-a0f2-4f61-b7c3-b6d8a8e55aa9",
+    "state": "finished",
+    "fixture_marker_in_persisted_tool_result": true,
+    "active_llm_profile": "hybridteam-tools"
+  }
+}

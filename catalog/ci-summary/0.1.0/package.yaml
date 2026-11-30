@@ -1,0 +1,14 @@
+apiVersion: hybridteam/v1alpha1
+kind: AgentPackage
+name: ci-summary
+version: 0.1.0
+owner: hackweek
+stage: draft
+tasks: [ci-report-summary]
+definition:
+  path: agent.yaml
+  sha256: 24e8f342a7d521ac77fd6991e4b4d54aecf06e75837f98a803fdfb36cfdf1af2
+skills:
+  - path: skills/summarize-ci/SKILL.md
+    sha256: 6e3c571ac133b73520d500ff616661efbc207f68004f1d617f4ce406fca31046
+    delivery: system-prompt

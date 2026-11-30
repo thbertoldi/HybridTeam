@@ -1,11 +1,29 @@
-# Hack Week 26 · Brain of the Firm
+# HybridTeam
 
-A reunião de planejamento vai discutir o que aprender com testes de produtos e com um catálogo integrado. A proposta em discussão é uma aplicação com API e interface para consultar agentes, skills e ferramentas, verificar as revisões que compõem uma configuração e solicitar seu uso em um projeto. O desenvolvedor se conecta como cliente. A execução acontece em Kubernetes remoto, com as credenciais e ações autorizadas para o projeto e um histórico que outro engenheiro pode revisar. O cadastro pode ser feito na própria aplicação. Git é uma opção para importar ou distribuir definições. [Pauta da reunião em inglês](knowledge/PLANNING-MEETING-AGENDA.md)
+**HybridTeam** é o projeto da Hack Week 26 para criar, catalogar e compartilhar configurações de agentes e executá-las em um ambiente controlado. O primeiro agente resume um relatório de CI. Seu pacote identifica a revisão da definição, da skill e o vínculo de modelo que o ambiente precisa fornecer. [Pacote de exemplo](catalog/ci-summary/0.1.0/package.yaml)
 
-O rascunho técnico inicial explora duas entregas para tarefas de **infraestrutura de IA na SUSE**. Uma taxonomia inicial descreve as atividades, os componentes de projeto, as capacidades e a composição das configurações de agentes. Uma implementação de referência usa esse vocabulário para selecionar e executar configurações versionadas em Kubernetes remoto, registrar o uso de ferramentas e fontes e comparar os resultados no PR com a avaliação dos desenvolvedores. O histórico começa a se formar na primeira execução. [Plano técnico inicial da Hack Week 26](knowledge/PLANO-DA-HACK-WEEK.md) · [Taxonomia proposta para o piloto](knowledge/taxonomia.yaml)
+| O que abrir | O que já existe |
+| --- | --- |
+| [Apresentação editável](slides/HybridTeam.pptx) | Oito slides em inglês com a proposta, o estudo dos componentes e os resultados dos primeiros testes. |
+| [Arquitetura](docs/architecture.md) | Topologia do core em Kubernetes, fronteiras de execução, permissões, curadoria e histórico por agente ou PR. |
+| [Formato e catálogo](docs/catalog.md) | Manifesto versionado, definição Open Agent Spec, Agent Skill e um adaptador executável para kagent. |
+| [Sandbox e fichas de avaliação](lab/README.md) | Acessos locais, comandos de controle e duas fichas com resultados e limites observados. |
+| [Pauta de planejamento](knowledge/PLANNING-MEETING-AGENDA.md) | Perguntas em inglês para a reunião com o colega. |
 
-O projeto foi apresentado na Hack Week como *Sharing and Reusing Specialized AI Agents Across SUSE*. A proposta de outubro sugere reunir exemplos de tarefas recorrentes, comparar plataformas existentes e experimentar configurações de agentes antes de recomendar o que integrar, estender ou construir. *Brain of the Firm* é o nome de trabalho usado na discussão de novembro. [Texto fornecido por Thiago em 27/10](knowledge/PROPOSTA-2026-10-27.md) · [Página indicada para a Hack Week](https://hackweek.opensuse.org/26/projects/sharing-and-reusing-specialized-ai-agents-across-suse)
+## Experimentar na máquina local
 
-A investigação de uma falha de CI no SUSE AI Factory fornece uma atividade para experimentar o core. Com o histórico acumulado, o estúdio de validação poderá ampliar a comparação de configurações para outras tarefas e investigar o reuso entre equipes. [Exemplo de diagnóstico e evolução do estúdio](knowledge/ESTUDIO-DE-VALIDACAO.md) · [Catálogo das 11 integrações e evidências](knowledge/INTEGRACOES.md)
+A interface do kagent mostra o agente `ci-summary-v0-1-0`. O OpenHands tem uma conversa em que a leitura de um arquivo pode ser conferida nos eventos. Os dois usam o Ollama local. [Catálogo do kagent](http://127.0.0.1:18081/agents) · [OpenHands Canvas](http://127.0.0.1:18080/canvas/)
 
-**Relação com a dissertação.** Uma implementação comum é uma possibilidade levantada por Thiago. O protótipo profissional pode fornecer observações de projeto. A pergunta científica, o desenho da avaliação e o uso acadêmico de dados têm seus próprios registros. Titularidade, licença e divulgação da implementação permanecem em aberto. Este espaço de trabalho é local.
+```sh
+./lab/sandbox status
+python3 tools/catalog.py list --task ci-report-summary
+python3 tools/catalog.py verify
+```
+
+O protótipo executa o kagent em um cluster kind dedicado e o OpenHands em um contêiner Docker com workspace próprio. Para a plataforma compartilhada, a proposta é que o desenvolvedor se conecte ao core e a sessão rode no servidor. Herdr é um candidato a cliente. O core deverá aplicar as permissões do projeto e registrar o que cada execução realmente usou. [Desenho e decisões em aberto](docs/architecture.md)
+
+## Origem
+
+A proposta foi inscrita como *Sharing and Reusing Specialized AI Agents Across SUSE*. Os primeiros rascunhos usavam *Brain of the Firm*. O plano inicial e a taxonomia continuam disponíveis como histórico. A arquitetura e as fichas acima registram a direção atual. [Proposta original](knowledge/PROPOSTA-2026-10-27.md) · [Taxonomia inicial](knowledge/taxonomia.yaml) · [Plano exploratório](knowledge/PLANO-DA-HACK-WEEK.md) · [Projeto na Hack Week](https://hackweek.opensuse.org/26/projects/sharing-and-reusing-specialized-ai-agents-across-suse)
+
+A caracterização dos agentes aproveita a leitura de Barbaste et al. sobre onze harnesses de código. A dissertação tem pergunta e avaliação próprias. Para o trabalho de implementação, Codex é a ferramenta prevista e Helm Code é uma opção para tarefas menores. [Estudo dos onze sistemas](https://arxiv.org/abs/2609.00006v1)
