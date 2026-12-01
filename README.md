@@ -1,14 +1,16 @@
 # HybridTeam
 
-**HybridTeam** é o projeto da Hack Week 26 para criar, catalogar e compartilhar configurações de agentes e executá-las em um ambiente controlado. O primeiro agente resume um relatório de CI. Seu pacote identifica a revisão da definição, da skill e o vínculo de modelo que o ambiente precisa fornecer. [Pacote de exemplo](catalog/ci-summary/0.1.0/package.yaml)
+**HybridTeam** é o nome de trabalho do projeto da Hack Week 26. A proposta é uma plataforma compartilhada de agentes de desenvolvimento com supervisão humana. Antes de executar, a pessoa vê as skills, o conhecimento, as ferramentas e as permissões efetivas para aquela tarefa. O agente roda no cluster Kubernetes da equipe. Depois, a pessoa pode conferir o que ele fez, avaliar o resultado e compartilhar a configuração. [Proposta e dois exemplos de agentes](docs/framework.md)
 
 | O que abrir | O que já existe |
 | --- | --- |
+| [Como a plataforma funciona](docs/framework.md) | Da definição de um agente ao plano de execução e à avaliação. Exemplos de um revisor de mudanças e de um autor de correções de documentação. |
 | [Apresentação editável](slides/HybridTeam.pptx) | Slides em inglês com a proposta, os componentes e os resultados dos testes. |
-| [Arquitetura](docs/architecture.md) | Core em Kubernetes, permissões, curadoria, histórico por agente ou PR e [integração proposta com o SUSE AI Factory](docs/architecture.md#where-suse-ai-factory-fits). |
+| [Arquitetura](docs/architecture.md) | Core em Kubernetes, isolamento de processos e workspaces, políticas por projeto e opções de runtime. |
 | [Comparação dos motores de execução](docs/runtime-engines.md) | O que podemos usar de Substrate, `env`, kagent e OpenHands por API, o que foi testado e o que cabe ao HybridTeam implementar. |
 | [Formato e catálogo](docs/catalog.md) | Manifesto versionado, definição Open Agent Spec, Agent Skill e um adaptador executável para kagent. |
-| [Sandbox e fichas de avaliação](lab/README.md) | Acessos locais, comandos de controle e duas fichas com resultados e limites observados. |
+| [Ficha de avaliação por execução](lab/agent-evaluation.md) | Critérios de qualidade, permissões e evidência aplicados a dois registros reais. |
+| [Sandbox e testes locais](lab/README.md) | Acessos ao kagent e ao OpenHands, comandos de controle e limites observados. |
 | [Pauta de planejamento](knowledge/PLANNING-MEETING-AGENDA.md) | Perguntas em inglês para a reunião com o colega. |
 
 ## Experimentar na máquina local

@@ -1,6 +1,6 @@
 # HybridTeam architecture
 
-**Hack Week design draft · 30 November 2026.** A developer should be able to select an agent for a task, see exactly which revisions and permissions it requests, and let another engineer inspect what happened afterwards. The first runnable slice is a versioned CI report reader, a local kagent installation and an independent OpenHands sandbox. The shared application below is the proposed next layer. [Lab and evaluation results](../lab/README.md)
+**Hack Week design draft · 1 December 2026.** The design starts with a shareable definition of an agent and its parts, a project-specific plan for a possible run, and an auditable record of the work. Developers use the same interface while the shared Kubernetes cluster holds credentials and runs the agents. The lab has a versioned CI reader on kagent and a separate OpenHands workspace. [Framework and example profiles](framework.md) · [Evaluation form](../lab/agent-evaluation.md)
 
 ## A task crosses three boundaries
 
@@ -70,6 +70,15 @@ For each field the adapter should report whether the product exposes it as fixed
 
 A Kubernetes service account belongs to the workload. Each tool service checks the specific project, operation and run identity. Grant read access to the selected repository or CI report independently of permission to write a PR. An approval is enforced at the service that performs the action. A separate worker sandbox bounds filesystem, network and process access. Kubernetes RBAC protects Kubernetes resources. Restrictions on Git, CI and external storage belong at their respective interfaces.
 
+## Where isolation is enforced
+
+| Boundary | How it would apply to an agent run |
+| --- | --- |
+| Kubernetes admission | The cluster can use Kubewarden policies to reject an unsafe pod specification, such as an agent workload requesting a privileged host mount. A controller may serve many sessions on an existing worker. Check per-session restrictions in the worker too. [SUSE admission example](https://www.suse.com/blog/kubecon-na-2026-secure-supply-chain-platform/) |
+| Isolated process and workspace | In our kagent lab, Agent Substrate runs the session on a gVisor worker. The OpenHands trial used Docker. Its SDK provides a Kubernetes SIG Apps Agent Sandbox adapter that can request a configured gVisor or Kata runtime class. These paths require their own isolation checks. [Recorded kagent run](../lab/evidence/kagent.json) · [OpenHands Kubernetes adapter](https://github.com/OpenHands/software-agent-sdk/blob/v1.65.0/openhands-workspace/openhands/workspace/agent_sandbox/README.md) |
+| Sandbox policy from the SUSE demo | NVIDIA OpenShell is another candidate for the execution boundary. Its Linux supervisor uses Landlock for file access and seccomp-mediated network operations. Test the same reviewer profile against permitted and forbidden paths and destinations before selecting a backend. Combining OpenShell with a particular harness needs a separate integration test. [SUSE demo](https://www.suse.com/blog/agentic-secops-on-suse-ai-factory-with-nvidia-agent-safety-platform/) · [OpenShell architecture](https://docs.nvidia.com/openshell/latest/about/architecture) |
+| Project permissions and approvals | The core binds a developer and project to a run. The service holding the resource enforces the permitted operation. A sandbox allowed to connect to Git may still be denied permission to publish a patch. Keep the grant, the service's decision and the actual result linked to the run. [Run evaluation](../lab/agent-evaluation.md) |
+
 ## Open protocols and candidate integrations
 
 | Boundary | First choice | What needs to be demonstrated |
@@ -83,7 +92,10 @@ The first adapter can call kagent headlessly. A project that brings its own harn
 
 ## Where SUSE AI Factory fits
 
-**Design review · 1 December 2026.** AI Factory can supply the shared model endpoint and deploy versioned infrastructure through Blueprints. HybridTeam would record who requested each task, which agent and skills were approved, which tools actually ran, and which PR and human verdict followed. A run can reference the Factory workload and Blueprint version alongside the agent package digest. [Factory Blueprint lifecycle](https://documentation.suse.com/suse-ai-factory/latest/html/AI-Factory-usage/ai-factory-managing-blueprints.html)
+A future Blueprint could deploy the core API and catalog, the selected runtime and versioned sandbox policies. A Rancher extension could act as a client. The agent format and evaluation form can be exercised independently of either packaging decision. A Factory deployment could add the workload and Blueprint version to a run. [Factory Blueprint lifecycle](https://documentation.suse.com/suse-ai-factory/latest/html/AI-Factory-usage/ai-factory-managing-blueprints.html)
+
+<details>
+<summary>Integration research from the SUSE demos</summary>
 
 The **SecOps reference architecture** gives us a review workflow worth adopting. A person picks a target, approves a specific proposal before the write-capable sandbox starts, and controls merge. Independent tooling supplies the before-and-after result. We could apply that to an ordinary CI change with one agent and a reviewer. Evaluate OpenShell alongside the existing sandbox using the same task. Pin the sandbox policy revision and match its allow/deny events to the tool service's call and result. OpenShell's OCSF JSON export is best-effort, so missing events should mark the evidence as incomplete. SUSE's accompanying announcement identifies OpenShell as supported and describes further safety-platform components as planned. [SUSE SecOps design](https://www.suse.com/blog/agentic-secops-on-suse-ai-factory-with-nvidia-agent-safety-platform/) · [OpenShell audit export](https://docs.nvidia.com/openshell/observability/ocsf-json-export) · [SUSE support statement](https://www.suse.com/blog/suse-at-nvidia-gtc-berlin-2026-put-agentic-ai-to-work-without-giving-up-control-booth-3053/)
 
@@ -95,9 +107,11 @@ The **KubeCon supply-chain demo** gives us independent evidence for curation. Fo
 | **SUSE Security Vulnerability Scanner MCP** | The experimental server exposes `get_image_vulnerability_summary`. Rendering upstream v0.12.0 with `mcp.readOnly=true` produced a cluster-wide binding with only `get`, `list` and `watch`. For a shared pilot, expose only the requesting project's reports. The authenticated Application Collection MCP is a separate source for vendor catalog metadata. [Scanner tools and read-only mode](https://documentation.suse.com/cloudnative/vulnerability-scanner/latest/en/user-guide/mcp-server.html) · [Chart binding](https://github.com/kubewarden/sbomscanner/blob/v0.12.0/charts/sbomscanner/templates/mcp/rolebinding.yaml) · [Application Collection MCP](https://docs.apps.rancher.io/developer-toolkit/mcp-server) |
 | **Rancher AI Assistant (Liz)** | Before building a Rancher plugin, try registering a scoped HybridTeam catalog lookup as a custom specialist. Rancher's `AIAgentConfig` already accepts a system prompt, MCP endpoint, model override and tools requiring human confirmation. HybridTeam would retain the package revision, grants and PR review history. [Linked KubeCon agent demo](https://www.suse.com/blog/kubecon-na-2026-agentic-platform-management/) · [Rancher agent configuration](https://github.com/rancher/rancher-ai-agent/blob/5d4682dac98f0b754a804b7ace362d5fb0326454/crd-generation/api/v1alpha1/aiagentconfig_types.go) |
 
-**First shared artifact.** Give a reviewer a single PR-linked run for a CI check on one image digest. Start with an exported scanner report as task input. For the tool trial, add a package revision and adapter binding for one read. Have the project tool service record that read and reject a write to a disposable fixture with the same identity. The reviewer should be able to recover the source report, package and policy revisions, tool decisions, model usage and human verdict from the run ID. The current adapter accepts an empty tool list. The Factory endpoint, scanner MCP and Rancher client are proposed integrations. [Current package and adapter](catalog.md)
+**Optional Factory trial.** Give a reviewer a single PR-linked run for a CI check on one image digest. Start with an exported scanner report as task input. For the tool trial, add a package revision and adapter binding for one read. Have the project tool service record that read and reject a write to a disposable fixture with the same identity. The reviewer should be able to recover the source report, package and policy revisions, tool decisions, model usage and human verdict from the run ID. The current adapter accepts an empty tool list. The Factory endpoint, scanner MCP and Rancher client are proposed integrations. [Current package and adapter](catalog.md)
 
 The most useful handoff from the SecOps demo owners would be one redacted example PR, the scanner report behind it, and an allow/deny event pair with its policy revision. Those artifacts would let us test what a reviewer can reconstruct across the two systems.
+
+</details>
 
 ## Open decisions for the two project owners
 

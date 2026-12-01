@@ -1,6 +1,6 @@
 # Choosing an execution engine for HybridTeam
 
-**Engineering evaluation · 1 December 2026.** Build the Hack Week application against kagent's session API first. Our existing adapter already turns a catalog package into a running agent. If a team wants to bring its own agent loop and needs only a remote workspace, the closest fit is Agent Substrate's companion project, `env`. For a ready-made coding loop, the OpenHands SDK is the alternative to evaluate. [Architecture](architecture.md) · [Existing runtime evaluations](../lab/README.md)
+**Engineering evaluation · 1 December 2026.** kagent is our tested Kubernetes baseline. Its session API already runs an agent from a catalog package. For a team bringing its own agent loop, Agent Substrate's companion project `env` supplies a remote workspace. For a ready-made coding loop, the OpenHands SDK is an alternative to evaluate. Choose a backend by checking which parts of a common run plan it can enforce and which actions it can report. [Agent framework](framework.md) · [Existing runtime evaluations](../lab/README.md)
 
 ## Which interface would our application call?
 

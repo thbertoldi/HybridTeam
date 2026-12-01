@@ -27,6 +27,8 @@ session=$(./lab/sandbox kagent agent session create --agent ci-summary-v0-1-0 -o
 ./lab/sandbox kagent agent session get "$session"
 ```
 
+The shared evaluation form applies to an agent revision on a task. Two completed lab runs illustrate what can be scored from evidence and which permissions still need testing. [Agent evaluation form](agent-evaluation.md)
+
 ## Runtime evaluation · 30 November 2026
 
 | Question | OpenHands | kagent |
