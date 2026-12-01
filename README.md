@@ -5,7 +5,7 @@
 | O que abrir | O que já existe |
 | --- | --- |
 | [Apresentação editável](slides/HybridTeam.pptx) | Slides em inglês com a proposta, os componentes e os resultados dos testes. |
-| [Arquitetura](docs/architecture.md) | Topologia do core em Kubernetes, fronteiras de execução, permissões, curadoria e histórico por agente ou PR. |
+| [Arquitetura](docs/architecture.md) | Core em Kubernetes, permissões, curadoria, histórico por agente ou PR e [integração proposta com o SUSE AI Factory](docs/architecture.md#where-suse-ai-factory-fits). |
 | [Comparação dos motores de execução](docs/runtime-engines.md) | O que podemos usar de Substrate, `env`, kagent e OpenHands por API, o que foi testado e o que cabe ao HybridTeam implementar. |
 | [Formato e catálogo](docs/catalog.md) | Manifesto versionado, definição Open Agent Spec, Agent Skill e um adaptador executável para kagent. |
 | [Sandbox e fichas de avaliação](lab/README.md) | Acessos locais, comandos de controle e duas fichas com resultados e limites observados. |
