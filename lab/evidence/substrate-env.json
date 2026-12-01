@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-01",
+  "env_source": "https://github.com/agent-substrate/env/tree/4014d5816f9cfb389256fd8cc25ae020d40162e2",
+  "guest_probe": {
+    "setup": "Upstream ate-env-guest and a separate gRPC client on container loopback. Temporary Docker container, isolated network, writable workspace at /work.",
+    "operations": ["WriteFile", "ReadFile", "StartProcess", "StreamProcessOutput"],
+    "path": "report.txt",
+    "marker": "hybridteam-c2f8e7862dfec3a2",
+    "payload_encoding": "UTF-8 marker followed by one newline",
+    "bytes_written": 28,
+    "file_read_matches": true,
+    "command": ["/bin/cat", "/work/report.txt"],
+    "command_stdout_matches": true,
+    "exit_code": 0
+  },
+  "upstream_mcp_test": {
+    "command": "go test -count=1 -run '^TestGuestMCPProxy$' -v ./internal/mcp",
+    "tools_exercised": ["write_file", "read_file", "shell"],
+    "scope": "Real MCP handler and guest file/process services with test doubles for the Substrate control plane and router.",
+    "passed": true
+  },
+  "cluster_probes": {
+    "environment": "Dedicated local kind cluster, kagent v1.0.1, kagent-dev/substrate v1.0.0, gVisor worker ready",
+    "kagent_server_auth_mode": "insecure",
+    "direct_actor_list": {
+      "client": "kubectl-ate v1.0.0 from kagent-dev/substrate",
+      "atespace": "kagent",
+      "result": "Unauthenticated: invalid bearer token",
+      "actor_lifecycle_verified": false
+    },
+    "standalone_kagent_template": {
+      "ready": false,
+      "reason": "PreparationFailed",
+      "egress_policies_applied": true,
+      "config.sandboxes.guestImage": "",
+      "sandbox_created": false,
+      "temporary_template_removed": true
+    }
+  }
+}

@@ -79,6 +79,8 @@ A Kubernetes service account belongs to the workload. Each tool service checks t
 | Use a tool | An MCP endpoint can advertise tool contracts. The project-scoped service checks permissions before executing a call. | Record the same call ID in the session and the tool audit. Test an allowed read and a denied write with the same identity. |
 | Run and compare | kagent with a Kubernetes WorkerPool for central execution. OpenHands Agent Server for coding sessions. NVIDIA NeMo Helix is a candidate for comparing run traces and human evaluations. | Keep the runtime and evaluation choices independent. A comparison needs matched tasks, inputs, model and budgets. [Helix experiments](https://github.com/NVIDIA-NeMo/nemo-helix/blob/dff9f3f7ad3238b83a0245ef01bafe84414416de/docs/evals/experiments.mdx) |
 
+The first adapter can call kagent headlessly. A project that brings its own harness could use Agent Substrate and its `env` workspace API. The OpenHands SDK also offers a coding harness with a Kubernetes workspace adapter. [Engine comparison and local checks](runtime-engines.md)
+
 ## Open decisions for the two project owners
 
 - Which component revisions and decisions must a reviewer see before approving the first shared configuration?

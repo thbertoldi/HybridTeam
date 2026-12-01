@@ -4,8 +4,9 @@
 
 | O que abrir | O que já existe |
 | --- | --- |
-| [Apresentação editável](slides/HybridTeam.pptx) | Oito slides em inglês com a proposta, o estudo dos componentes e os resultados dos primeiros testes. |
+| [Apresentação editável](slides/HybridTeam.pptx) | Slides em inglês com a proposta, os componentes e os resultados dos testes. |
 | [Arquitetura](docs/architecture.md) | Topologia do core em Kubernetes, fronteiras de execução, permissões, curadoria e histórico por agente ou PR. |
+| [Comparação dos motores de execução](docs/runtime-engines.md) | O que podemos usar de Substrate, `env`, kagent e OpenHands por API, o que foi testado e o que cabe ao HybridTeam implementar. |
 | [Formato e catálogo](docs/catalog.md) | Manifesto versionado, definição Open Agent Spec, Agent Skill e um adaptador executável para kagent. |
 | [Sandbox e fichas de avaliação](lab/README.md) | Acessos locais, comandos de controle e duas fichas com resultados e limites observados. |
 | [Pauta de planejamento](knowledge/PLANNING-MEETING-AGENDA.md) | Perguntas em inglês para a reunião com o colega. |
