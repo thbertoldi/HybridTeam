@@ -1,35 +1,29 @@
 #!/usr/bin/env bash
 set -eu
 state="${XDG_DATA_HOME:-$HOME/.local/share}/hackweek-26-agents"
-units=(hw26-ollama-bridge.service hw26-kagent-api.service hw26-kagent-ui.service)
+units=(hw26-ollama-bridge.service hw26-kagent-api.service)
 export KUBECONFIG="$state/kubeconfig"
-
 case "${1:-status}" in
   status)
-    docker inspect --format '{{.Name}} {{.State.Status}}' hw26-agents-control-plane hw26-openhands
-    for url in http://127.0.0.1:18080/ready http://127.0.0.1:18081/; do
-      curl -sS --max-time 3 -o /dev/null -w '%{url_effective} HTTP %{http_code}\n' "$url" || true
-    done
-    kubectl --request-timeout=5s -n kagent get workerpool,agent
+    docker inspect --format '{{.Name}} {{.State.Status}}' hw26-agents-control-plane
+    kubectl --request-timeout=5s -n hybridteam-system get catalogentries.hybridteam.local
     ;;
   start)
-    docker start hw26-agents-control-plane hw26-openhands
+    docker start hw26-agents-control-plane
     systemctl --user start "${units[@]}"
     for _ in {1..150}; do
-      if curl -fs --max-time 2 http://127.0.0.1:18080/ready >/dev/null &&
-         curl -fs --max-time 2 http://127.0.0.1:18081/ >/dev/null &&
-         "$state/bin/kagent" --config "$state/kagent-cli.yaml" --timeout 4s agent list >/dev/null 2>&1; then
-        echo "OpenHands and kagent are ready."
+      if "$state/bin/kagent" --config "$state/kagent-cli.yaml" --timeout 4s agent list >/dev/null 2>&1; then
+        echo "The runtime is ready."
         exit 0
       fi
       sleep 2
     done
-    echo "The containers started, but the runtime endpoints are still starting. Run $0 status." >&2
+    echo "The runtime did not become ready in time." >&2
     exit 1
     ;;
   stop)
     systemctl --user stop "${units[@]}"
-    docker stop hw26-openhands hw26-agents-control-plane
+    docker stop hw26-agents-control-plane
     ;;
   kubectl)
     shift

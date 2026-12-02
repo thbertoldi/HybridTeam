@@ -101,8 +101,11 @@ def main():
     deployment.add_argument("--harness", default="kagent-default")
     args = parser.parse_args()
     manifests = sorted(args.catalog.glob("*/*/package.yaml"))
-    if not manifests:
-        parser.error(f"No packages in {args.catalog}")
+    if args.catalog != ROOT / "catalog" and not args.catalog.is_dir():
+        parser.error(f"Catalog directory does not exist: {args.catalog}")
+    if not manifests and args.command == "verify":
+        print("0 packages")
+        return
     try:
         for path in manifests:
             package, agent, skills, manifest_digest = read_package(path)
