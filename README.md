@@ -11,4 +11,4 @@ The Kubernetes catalog stores versioned agents, skills, tools, knowledge sources
 | Agent packages | [Python CLI and package format](docs/catalog.md) |
 | Installation | [SUSE AI Factory Blueprint](deploy/ai-factory/README.md) |
 
-[Target architecture](docs/architecture.md)
+[Target architecture](docs/architecture.md) · [Knowledge](knowledge/)
