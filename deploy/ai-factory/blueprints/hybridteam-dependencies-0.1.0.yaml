@@ -1,0 +1,43 @@
+apiVersion: ai-factory.suse.com/v1alpha1
+kind: Blueprint
+metadata:
+  name: hybridteam-dependencies-0-1-0
+  labels:
+    ai-factory.suse.com/blueprint-name: hybridteam-dependencies
+    ai-factory.suse.com/blueprint-version: 0.1.0
+    ai-factory.suse.com/catalog: hybridteam
+spec:
+  displayName: HybridTeam dependencies
+  version: 0.1.0
+  source: Custom
+  description: |
+    First-stage prerequisites for HybridTeam, pinned to the upstream releases
+    used by the v1.0.1/v1.0.0 pilot. This Blueprint installs the CRDs and the
+    node-local atelet only. The substrate control plane and the HybridTeam
+    application are in the hybridteam Blueprint and require these objects.
+    The Blueprint schema has no component ordering, so install this Blueprint and
+    wait for its releases before installing the HybridTeam application Blueprint.
+  components:
+    - chartRepo: substrate-helm
+      chartName: substrate-crds
+      chartVersion: 1.0.0
+      targetNamespace: ate-system
+    - chartRepo: kagent-helm
+      chartName: kagent-crds
+      chartVersion: 1.0.1
+      targetNamespace: kagent
+    - chartRepo: substrate-helm
+      chartName: substrate-atelet
+      chartVersion: 1.0.0
+      targetNamespace: ate-system
+      values:
+        substrateReleaseName: substrate
+        preview:
+          - PerTemplateSnapshotLocation
+          - GoldenEgressPolicy
+        objectStore:
+          backend: s3
+          endpoint: http://rustfs.ate-system.svc:9000
+          region: us-east-1
+          pathStyle: true
+          credentialsSecret: rustfs-credentials

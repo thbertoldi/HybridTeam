@@ -1,0 +1,15 @@
+# Rancher ClusterRepos for the pinned upstream OCI charts.
+# GHCR serves these public repositories without a clientSecret.
+apiVersion: catalog.cattle.io/v1
+kind: ClusterRepo
+metadata:
+  name: kagent-helm
+spec:
+  url: oci://ghcr.io/kagent-dev/kagent/helm
+---
+apiVersion: catalog.cattle.io/v1
+kind: ClusterRepo
+metadata:
+  name: substrate-helm
+spec:
+  url: oci://ghcr.io/kagent-dev/substrate/helm

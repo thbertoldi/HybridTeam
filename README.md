@@ -1,11 +1,14 @@
 # HybridTeam
 
-**HybridTeam** é o nome de trabalho do projeto da Hack Week 26. A proposta começa com uma tarefa de engenharia de software. Um modelo de maior capacidade esclarece o pedido com a pessoa responsável, consulta casos que o projeto pode reutilizar e recomenda uma configuração de execução. A pessoa vê o que foi reaproveitado, o que mudou e quais recursos o executor poderá usar no cluster. A avaliação da entrega alimenta o próximo caso. [Fluxo e exemplos](docs/framework.md)
+**HybridTeam** é uma fábrica de software que combina o trabalho humano e o de agentes e facilita o reuso do conhecimento organizacional. O usuário instala o HybridTeam a partir do catálogo de Blueprints da **SUSE AI Factory**. O Rancher é o painel para o catálogo, as ferramentas e o acesso por projeto em Kubernetes. A experiência desejada no Herdr é conectar-se à instalação da equipe, acompanhar as execuções e responder quando uma atividade precisa de uma pessoa. [Instalação e dependências](deploy/ai-factory/README.md) · [Interfaces do produto](docs/product-interfaces.md)
+
+Uma tarefa de engenharia de software passa por elicitação e resulta numa atividade detalhada. Com o conhecimento, os casos e os recursos permitidos naquele domínio, o planejador recomenda uma configuração de harness para um executor. A avaliação do que aconteceu pode alimentar um novo caso. [Fluxo proposto](docs/framework.md)
 
 | O que abrir | O que já existe |
 | --- | --- |
 | [Como a plataforma funciona](docs/framework.md) | Da definição de um agente ao plano de execução e à avaliação. Exemplos de um revisor de mudanças e de um autor de correções de documentação. |
-| [Do ticket à configuração do executor](docs/task-to-harness.md) | Decisões, recorte da primeira demonstração e exemplo local que adapta um caso de CI registrado. |
+| [Do ticket à configuração do executor](docs/task-to-harness.md) | Ideias de desenho e um exemplo local de adaptação de uma configuração. |
+| [Catálogo Kubernetes](charts/hybridteam-catalog) · [Extensão Rancher](charts/hybridteam-rancher) | Chart de recursos de catálogo e RBAC no cluster de destino, com um chart para a interface no cluster de gerenciamento. |
 | [Apresentação editável](slides/HybridTeam.pptx) | Slides em inglês com a proposta, os componentes e os resultados dos testes. |
 | [Arquitetura](docs/architecture.md) | Core em Kubernetes, isolamento de processos e workspaces, políticas por projeto e opções de runtime. |
 | [Comparação dos motores de execução](docs/runtime-engines.md) | O que podemos usar de Substrate, `env`, kagent e OpenHands por API, o que foi testado e o que cabe ao HybridTeam implementar. |
@@ -25,7 +28,7 @@ python3 tools/catalog.py list --task ci-report-summary
 python3 tools/catalog.py verify
 ```
 
-O protótipo executa o kagent em um cluster kind dedicado e o OpenHands em um contêiner Docker com workspace próprio. Para a plataforma compartilhada, a proposta é que o desenvolvedor se conecte ao core e a sessão rode no servidor. Herdr é um candidato a cliente. O core deverá aplicar as permissões do projeto e registrar o que cada execução realmente usou. [Desenho e decisões em aberto](docs/architecture.md)
+O protótipo executa o kagent em um cluster kind dedicado e o OpenHands em um contêiner Docker com workspace próprio. Para a plataforma compartilhada, a proposta é que o desenvolvedor se conecte ao core e a sessão rode no servidor. O Herdr será um cliente remoto da plataforma. O core deverá aplicar as permissões do projeto e registrar o que cada execução realmente usou. [Desenho e decisões em aberto](docs/architecture.md)
 
 ## Origem
 

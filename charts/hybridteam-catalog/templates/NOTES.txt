@@ -1,0 +1,7 @@
+Read the catalog in this namespace:
+
+  kubectl get catalogentries.hybridteam.local -n {{ .Release.Namespace }}
+
+Grant access to a project with a namespace RoleBinding to {{ .Release.Name }}-reader,
+{{ .Release.Name }}-curator, or {{ .Release.Name }}-reviewer.
+Check status.observedGeneration against metadata.generation before using a review.

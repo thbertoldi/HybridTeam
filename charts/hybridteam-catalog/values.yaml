@@ -1,0 +1,2 @@
+# Include the versioned upstream runtime record in the release namespace.
+includeRuntimeEntry: true

@@ -1,0 +1,67 @@
+apiVersion: ai-factory.suse.com/v1alpha1
+kind: Blueprint
+metadata:
+  name: hybridteam-0-1-0
+  labels:
+    ai-factory.suse.com/blueprint-name: hybridteam
+    ai-factory.suse.com/blueprint-version: 0.1.0
+    ai-factory.suse.com/catalog: hybridteam
+spec:
+  displayName: HybridTeam
+  version: 0.1.0
+  source: Custom
+  description: |
+    HybridTeam software factory: the Agent Substrate v1.0.0 control plane, the
+    kagent v1.0.1 controller and the hybridteam-catalog v0.1.0 chart. Install
+    the HybridTeam dependencies Blueprint first; this Blueprint uses the CRDs
+    and node runtime it provides. This is a workload installed by SUSE AI
+    Factory, not an AI Factory installation. Its readiness is the foundation
+    unless the database, identities, model binding and catalog chart have also
+    been verified.
+  components:
+    - chartRepo: substrate-helm
+      chartName: substrate
+      chartVersion: 1.0.0
+      targetNamespace: ate-system
+      values:
+        atelet:
+          enabled: false
+        rustfs:
+          enabled: true
+        preview:
+          - PerTemplateSnapshotLocation
+          - GoldenEgressPolicy
+        atenetRouter:
+          ingressAllowedSPIFFEIDs:
+            - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+        ateApi:
+          authorization:
+            bootstrapOwners:
+              - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+    - chartRepo: kagent-helm
+      chartName: kagent
+      chartVersion: 1.0.1
+      targetNamespace: kagent
+      values:
+        database:
+          postgres:
+            ownerConnectionStringSecretRef:
+              name: kagent-postgres-owner
+              key: ownerConnectionString
+            readWriteConnectionStringSecretRef:
+              name: kagent-postgres-readwrite
+              key: readWriteConnectionString
+        controller:
+          substrateClientCertificate:
+            enabled: true
+        substrateWorkerPool:
+          create: true
+          name: kagent-default
+          workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0
+          sandboxClass: gvisor
+        harnesses:
+          enabled: true
+    - chartRepo: hybridteam-catalog
+      chartName: hybridteam-catalog
+      chartVersion: 0.1.0
+      targetNamespace: hybridteam

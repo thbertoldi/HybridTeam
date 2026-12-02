@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ .Release.Name }}}
+      annotations:
+        checksum/assets: {{ include (print $.Template.BasePath "/assets.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: assets
+          image: {{ .Values.image | quote }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              bundle=/tmp/assets/plugin/hybridteam-{{ .Chart.AppVersion }}
+              mkdir -p "$bundle"
+              cp /bundle/package.json /bundle/*.js "$bundle/"
+              tar -czf "$bundle.tgz" -C "$bundle" .
+              exec nginx -c /bundle/nginx.conf -g 'daemon off;'
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /plugin/hybridteam-{{ .Chart.AppVersion }}/package.json, port: http}}
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 32Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: bundle, mountPath: /bundle, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: bundle
+          configMap: {name: {{ .Release.Name }}-assets}
+        - name: tmp
+          emptyDir: {sizeLimit: 8Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  selector: {app.kubernetes.io/instance: {{ .Release.Name }}}
+  ports: [{name: http, port: 80, targetPort: http}]

@@ -1,0 +1,16 @@
+apiVersion: catalog.cattle.io/v1
+kind: UIPlugin
+metadata:
+  name: hybridteam
+  namespace: {{ .Release.Namespace }}
+spec:
+  plugin:
+    name: hybridteam
+    version: {{ .Chart.AppVersion | quote }}
+    endpoint: http://{{ .Release.Name }}.{{ .Release.Namespace }}.svc/plugin/hybridteam-{{ .Chart.AppVersion }}
+    compressedEndpoint: http://{{ .Release.Name }}.{{ .Release.Namespace }}.svc/plugin/hybridteam-{{ .Chart.AppVersion }}.tgz
+    noAuth: false
+    noCache: false
+    metadata:
+      displayName: HybridTeam
+      main: hybridteam-{{ .Chart.AppVersion }}.umd.min.js

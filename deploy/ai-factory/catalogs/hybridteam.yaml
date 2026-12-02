@@ -1,0 +1,15 @@
+apiVersion: ai-factory.suse.com/v1alpha1
+kind: BlueprintCatalog
+metadata:
+  name: hybridteam
+spec:
+  displayName: HybridTeam
+  description: Software factory Blueprints for the HybridTeam pilot.
+  categories:
+    - agents
+    - software-factory
+  blueprints:
+    - name: hybridteam-dependencies
+      category: Runtime
+    - name: hybridteam
+      category: Software factory

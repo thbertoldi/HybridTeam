@@ -1,0 +1,18 @@
+# Pre-create the release namespaces. The kagent namespace must be labeled before
+# the controller starts so Substrate v1.0.0 accepts its API traffic.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ate-system
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kagent
+  labels:
+    ate.dev/api-access: "true"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hybridteam

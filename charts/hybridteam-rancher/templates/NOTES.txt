@@ -1,0 +1,2 @@
+In Rancher, select a cluster where hybridteam-catalog is installed. Open HybridTeam
+to view the catalog and agents visible to your identity in that cluster.

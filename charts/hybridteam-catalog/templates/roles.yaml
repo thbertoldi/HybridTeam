@@ -1,0 +1,16 @@
+{{- range $role, $verbs := dict "reader" (list "get" "list" "watch") "curator" (list "get" "list" "watch" "create" "update" "patch" "delete") "reviewer" (list "get" "list" "watch") }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $.Release.Name }}-{{ $role }}
+rules:
+  - apiGroups: ["hybridteam.local"]
+    resources: ["catalogentries"]
+    verbs: {{ $verbs | toJson }}
+  {{- if eq $role "reviewer" }}
+  - apiGroups: ["hybridteam.local"]
+    resources: ["catalogentries/status"]
+    verbs: ["get", "patch", "update"]
+  {{- end }}
+{{- end }}

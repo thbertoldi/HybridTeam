@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-assets
+data:
+  hybridteam-{{ .Chart.AppVersion }}.umd.min.js: |
+    {{- .Files.Get "files/hybridteam.js" | replace "__VERSION__" .Chart.AppVersion | nindent 4 }}
+  package.json: |
+    {"name":"hybridteam","version":"{{ .Chart.AppVersion }}","main":"hybridteam-{{ .Chart.AppVersion }}.umd.min.js","rancher":true}
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log stderr;
+    events { worker_connections 128; }
+    http {
+      access_log /dev/stdout;
+      client_body_temp_path /tmp/client;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      types { application/javascript js; application/json json; application/gzip tgz; }
+      server {
+        listen 8080;
+        root /tmp/assets;
+        location / { try_files $uri =404; }
+      }
+    }

@@ -1,0 +1,16 @@
+apiVersion: ai-factory.suse.com/v1alpha1
+kind: AIWorkload
+metadata:
+  name: hybridteam-dependencies
+  namespace: default
+spec:
+  displayName: HybridTeam dependencies
+  source:
+    sourceType: Blueprint
+    blueprint:
+      name: hybridteam-dependencies
+      version: 0.1.0
+  targetNamespace: ate-system
+  targetClusters:
+    - local
+  deployStrategy: FleetBundle
