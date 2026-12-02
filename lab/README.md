@@ -43,6 +43,14 @@ For the next trial, record the product and runtime versions, package digest, mod
 
 ## Local setup details
 
+On 2 December the kagent controller in `hw26-agents` repeatedly hit its
+10-second connection deadline at `dns:///api.ate-system.svc:443`.
+For this lab, set the kagent chart value
+`config.substrate.apiEndpoint=passthrough:///api.ate-system.svc:443` when
+reinstalling. With the same Service name, port and client TLS configuration,
+a fresh controller became Ready and `./lab/sandbox kagent agent session list`
+returned the existing session. The distributed Blueprint uses the chart default.
+
 - **Kubernetes.** Dedicated kind 0.33.0 cluster `hw26-agents` using `kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5`. The kubeconfig and lab-specific binaries are held in `~/.local/share/hackweek-26-agents/`. Helm 3.22.1 installed kagent 1.0.1 and Substrate 1.0.0. The release includes development PostgreSQL, the UI and the default gVisor WorkerPool. [kagent installation](https://kagent.dev/docs/kagent/latest/setup/installation/)
 - **OpenHands.** Container `hw26-openhands` runs `ghcr.io/openhands/agent-canvas:1.47.0` at digest `sha256:4c7c30abf4a3584665cdd6e5ddd4ceb10ec4604bcb81afc9c33da3df3f2132bb`. The named volume `hw26-openhands-state` stores local profiles and conversations. Only the dedicated `workspaces` directory is bind-mounted at `/projects`. The host Docker socket is absent. The Canvas frontend receives its session key through the upstream loopback-only Docker setup. Anonymous telemetry was disabled for this local installation. [Upstream Canvas installation](https://github.com/OpenHands/OpenHands/blob/v1.47.0/README.md)
 - **Models.** Host Ollama serves `qwen2.5-coder:7b`. kagent uses its native Ollama provider with a 16,384-token context and temperature zero. For OpenHands a local alias, `hybridteam-coder:7b`, uses the same weights with a 24,576-token context and temperature zero. The `hybridteam-tools` LLM profile uses Ollama's OpenAI-compatible endpoint and `native_tool_calling=false`. kagent's installer and the OpenAI-compatible client accepted a local placeholder credential.

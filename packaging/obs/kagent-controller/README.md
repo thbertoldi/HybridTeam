@@ -38,3 +38,16 @@ flags), same runtime contract: `ENTRYPOINT ["/app"]`, `USER 65532:65532`,
 ## Published image
 
 `registry.opensuse.org/home/thbertoldi/hybridteam/containers/hybridteam/kagent-controller:1.0.1`
+
+Build of OBS rev 2 (2026-12-02) succeeded on containers/x86_64 and was published as
+`sha256:a773869b938a81b4420e8dcb1ab4605e36161396dd86a71d399958be65aa0bd8` (384 MB).
+
+Smoke test on the pulled image by digest:
+
+- config: `User 65532:65532`, `Entrypoint ["/app"]`, `WorkingDir /`, `HOME=/home/kagent`
+- `/app --help` prints the controller flags; `/app -check-config` fails only on the
+  missing `/etc/kagent/controller.yaml`, which the Helm chart mounts
+- `id` is `uid=65532(kagent) gid=65532(kagent)`; `/config`, `/skills`, `/plugins`,
+  `/data`, `/data/plugins` are owned by `kagent:kagent`; `/home/kagent` mode 700
+- `git` 2.51.0 and `/etc/ssl/ca-bundle.pem` are present
+- the binary embeds `go1.27.4`, `CGO_ENABLED=0`, `-trimpath=true` and commit `558e3d7`
