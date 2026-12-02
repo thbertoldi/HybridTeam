@@ -1,29 +1,36 @@
 # A shared platform for coding agents
 
-In the proposed platform, a developer opens an agent in the catalog and asks, “Can I use this revision for this task in my project?” The platform shows which knowledge the agent may consult, how it works, what it can reach and which actions need a person. The developer can then request a run on a shared Kubernetes cluster. Afterwards, a colleague can inspect the same run and judge the result. A web client, a CLI in Herdr and a future Rancher extension could all use this interface.
+In the proposed platform, a developer receives an assigned issue in Herdr. A planning agent asks about missing details that would change the work, finds a reusable case available to the project and recommends a configuration for a less expensive executor. The developer can inspect the enriched task, what changed from the earlier case, which resources the project permits, and which actions need a person. A developer who starts in the catalog can also select a revision manually. The two paths use the same plan and run API. [Worked example and delivery plan](task-to-harness.md)
 
 ## From a definition to one real task
 
 ```mermaid
 flowchart TB
-    Dev["Developer inspects an agent and submits a task"]
+    Intake["Jira, Bugzilla or manual intake"]
+    Dev["Assigned developer in Herdr"]
     subgraph Cluster["Shared Kubernetes cluster"]
       direction TB
       Catalog["Catalog · versioned agents, skills, tools and knowledge"]
+      Cases["Shareable cases · task, configuration, evidence and verdict"]
+      Elicit["Planner elicits the goal and adapts a shared case"]
       Plan["Run plan · effective permissions, approvals, model and sandbox"]
       Worker["Isolated worker · harness and workspace for this run"]
       Tools["Project tool service · checks each requested operation"]
       Record["Run record · actions, results and checks"]
-      Catalog --> Plan
+      Catalog --> Elicit --> Plan
+      Cases --> Elicit
       Plan -->|authorized dispatch| Worker
       Worker -->|request| Tools
       Worker -->|session events| Record
       Tools -->|decision and result| Record
     end
-    Dev --> Catalog
+    Intake --> Elicit
+    Dev <-->|question and answer| Elicit
+    Dev -->|manual selection of a catalog revision| Plan
     Plan -->|when approval is required| Human["Authorized human reviewer"]
     Human -->|approval for this scope| Plan
     Record --> Review["Developer reviews the result and links it to the task or PR"]
+    Review -->|curated for reuse| Cases
 ```
 
 **The agent definition** describes purpose, instructions, skills, knowledge sources, tool operations, model and harness requirements, requested permissions and sandbox requirements. Each shared component has an owner, revision and review status. Authors publish drafts, reviewers approve revisions, and project owners grant their use. A curator withdrawing a tool revision can find the agents that depend on it. A receiving team can import the same definition and bind it to its own projects and credentials.

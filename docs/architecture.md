@@ -92,6 +92,8 @@ The first adapter can call kagent headlessly. A project that brings its own harn
 
 ## Where SUSE AI Factory fits
 
+The ticket intake, elicitation and case adaptation use the core API before a runtime is selected. The first packaging trial installs that core on a target cluster. Rancher UI installation and Open Build Service feasibility each have a separate acceptance check. [Deployment sequence and gates](task-to-harness.md#factory-and-distribution)
+
 A future Blueprint could deploy the core API and catalog, the selected runtime and versioned sandbox policies. A Rancher extension could act as a client. The agent format and evaluation form can be exercised independently of either packaging decision. A Factory deployment could add the workload and Blueprint version to a run. [Factory Blueprint lifecycle](https://documentation.suse.com/suse-ai-factory/latest/html/AI-Factory-usage/ai-factory-managing-blueprints.html)
 
 <details>

@@ -1,13 +1,15 @@
 # HybridTeam
 
-**HybridTeam** é o nome de trabalho do projeto da Hack Week 26. A proposta é uma plataforma compartilhada de agentes de desenvolvimento com supervisão humana. Antes de executar, a pessoa vê as skills, o conhecimento, as ferramentas e as permissões efetivas para aquela tarefa. O agente roda no cluster Kubernetes da equipe. Depois, a pessoa pode conferir o que ele fez, avaliar o resultado e compartilhar a configuração. [Proposta e dois exemplos de agentes](docs/framework.md)
+**HybridTeam** é o nome de trabalho do projeto da Hack Week 26. A proposta começa com uma tarefa de engenharia de software. Um modelo de maior capacidade esclarece o pedido com a pessoa responsável, consulta casos que o projeto pode reutilizar e recomenda uma configuração de execução. A pessoa vê o que foi reaproveitado, o que mudou e quais recursos o executor poderá usar no cluster. A avaliação da entrega alimenta o próximo caso. [Fluxo e exemplos](docs/framework.md)
 
 | O que abrir | O que já existe |
 | --- | --- |
 | [Como a plataforma funciona](docs/framework.md) | Da definição de um agente ao plano de execução e à avaliação. Exemplos de um revisor de mudanças e de um autor de correções de documentação. |
+| [Do ticket à configuração do executor](docs/task-to-harness.md) | Decisões, recorte da primeira demonstração e exemplo local que adapta um caso de CI registrado. |
 | [Apresentação editável](slides/HybridTeam.pptx) | Slides em inglês com a proposta, os componentes e os resultados dos testes. |
 | [Arquitetura](docs/architecture.md) | Core em Kubernetes, isolamento de processos e workspaces, políticas por projeto e opções de runtime. |
 | [Comparação dos motores de execução](docs/runtime-engines.md) | O que podemos usar de Substrate, `env`, kagent e OpenHands por API, o que foi testado e o que cabe ao HybridTeam implementar. |
+| [Papel do OpenHands](docs/openhands-decision.md) | Capacidade já observada nos candidatos e teste que justificaria acrescentar outro adaptador. |
 | [Formato e catálogo](docs/catalog.md) | Manifesto versionado, definição Open Agent Spec, Agent Skill e um adaptador executável para kagent. |
 | [Ficha de avaliação por execução](lab/agent-evaluation.md) | Critérios de qualidade, permissões e evidência aplicados a dois registros reais. |
 | [Sandbox e testes locais](lab/README.md) | Acessos ao kagent e ao OpenHands, comandos de controle e limites observados. |
