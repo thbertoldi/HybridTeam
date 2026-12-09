@@ -1,34 +1,128 @@
-# Target architecture
+# HybridTeam architecture
 
-1. A developer submits a software engineering task through the project API. The elicitation agent clarifies the outcome, constraints and acceptance criteria with the developer.
-2. The platform selects or adapts an executor using human-approved cases and resources enabled for the project. Its configuration identifies the model, harness, skills, tools and knowledge sources it will use. The elicitation agent has its own governed configuration.
-3. The execution service resolves the selected revisions against current grants and runs the task in an isolated Kubernetes workload.
-4. The Rancher extension gives each component catalog its own view and shows project permissions and task state. Each tenant can inspect its available knowledge sources, its organizational memory and the cases retained from that memory. Publishing a new skill or agent to the shared catalog for public use requires approval. SUSE AI Factory distributes HybridTeam as a Blueprint.
-
-## Final Hack Week presentation
-
-The presenter uses one authenticated Rancher session to inspect the installed SUSE AI Factory Blueprint, open the HybridTeam catalog, submit a task and evaluate the result. The CI demonstration selects an executor from the project's enabled resources. The target design can also draw on approved Cases and other project integrations such as Jira.
-
-Substrate manages execution for the presentation. The project API must respect the initiating user's access, and the destination must enforce the executor's grants. In Rancher, the person responsible for the activity evaluates each delivery against what was agreed, using the run evidence. The division of responsibilities in a possible HybridTeam infrastructure layer remains open. [Presentation steps and evidence](../lab/README.md#final-hack-week-demonstration)
-
-## Later clients and authentication
-
-The target architecture also includes a standalone UI with OpenID Connect through Authentik or another compatible identity provider, and a Herdr client for the project API. Standalone access and direct HybridTeam integrations with identity providers are future work. The Rancher presentation can proceed independently of those clients and integrations.
-
-## Organizational memory and cases
-
-Each organization chooses whether to enable organizational memory. The target workflow uses a high-capacity model to propose a candidate `Case` from the procedure performed and its supporting evidence. The lab includes a candidate proposed from a recorded run and a separate review flow. The project or tenant configures who may approve Case revisions. One authorized person can approve the exact revision for reuse. The activity owner can both evaluate the delivery and approve the revision if granted that permission. An authorized curator can also approve it. The platform records the approver's identity with the approved revision. Tenant and project access rules still apply to an approved Case.
-
-## Future SUSE Observability StackPack
-
-A future HybridTeam StackPack for SUSE Observability would correlate infrastructure, agent and tool metrics and traces for each execution. The final Rancher POC uses its own run evidence and can be demonstrated independently of this future work.
+HybridTeam turns an engineering request into an agreed task, chooses a configuration capable of doing it and records what happened when it ran. The developer can inspect the proposed agent before dispatch and evaluate its output against the original acceptance criteria. The running Hack Week example interprets CI reports.
 
 ## Implementation status
 
-SUSE AI Factory distributes the project workflow as a Blueprint to a cluster with Substrate and kagent. The HybridTeam extension runs on the Rancher management cluster. Its Tasks, Agents, Catalog and Cases pages use the signed-in user's Kubernetes access to the selected downstream namespace. [Blueprint and deployment](../deploy/ai-factory/README.md) · [Rancher walkthrough](../lab/README.md#final-hack-week-demonstration)
+The lab has two Kubernetes clusters on one workstation. Rancher and SUSE AI Factory run on the management cluster. The HybridTeam controller, project records and execution services run on the downstream cluster, `hw26-agents`. The local Ollama process serves inference from the workstation through a Kubernetes Service. A deployment on separate machines could use the same boundaries. [Install the Blueprint](../deploy/ai-factory/README.md) · [Open the running demonstration](../lab/README.md#final-hack-week-demonstration)
 
-The project API stores versioned components in `CatalogEntry` and the request, dialogue, confirmed brief, plan, run receipt and owner evaluation in `EngineeringTask`. Kubernetes admission binds the task to the initiating account. The task controller uses the project's model and elicitation skill to ask for missing information. The owner confirms the outcome, context, constraints and acceptance criterion. [Task schema](../charts/hybridteam-catalog/crds/engineeringtasks.yaml) · [Admission and controller](../charts/hybridteam-catalog/templates/workflow.yaml)
+```mermaid
+---
+config:
+  flowchart:
+    subGraphTitleMargin:
+      top: 5
+      bottom: 22
+---
+flowchart TB
+  accTitle: HybridTeam deployment in the Hack Week lab
+  accDescr: The Rancher extension reaches the downstream project API through the user proxy. Factory installs the controller. The controller clarifies with Ollama and dispatches through kagent to a Substrate sandbox. Only a project read uses the CI connector.
+  subgraph Management["Management cluster"]
+    UI["Rancher Dashboard<br/>HybridTeam extension"]
+    Factory["SUSE AI Factory<br/>Fleet and Helm"]
+  end
+  subgraph Downstream["Downstream cluster"]
+    API["Project API<br/>Task and catalog records"]
+    Core["HybridTeam controller<br/>Elicitation and planning"]
+    K["kagent<br/>Agent and Harness"]
+    S["Substrate worker<br/>gVisor sandbox"]
+    T["CI connector<br/>Scoped Kubernetes read"]
+    API <-->|spec and status| Core
+    Core -->|open session| K
+    K -->|run actor| S
+    S -->|optional MCP call| T
+  end
+  O["Lab host · Ollama<br/>Qwen2.5-Coder 7B"]
+  UI -->|Rancher user proxy| API
+  Factory -.->|install or upgrade| Core
+  Core -->|clarify| O
+  S -->|infer| O
+```
 
-The planner compares enabled executor profiles and their pinned component revisions against the confirmed requirements. It checks the capability coverage and physical model, harness and runtime bindings, and asks Kubernetes about effective destination permissions. It repeats those checks before dispatch. The demonstration supports CI interpretation from supplied text or a named project report. The project variant uses a scoped MCP connector, and records the actual call separately from the tools the profile could have used. [Planner](../charts/hybridteam-catalog/files/planner.py) · [Execution adapter](../charts/hybridteam-catalog/files/run_substrate.py)
+[Open the deployment diagram as a vector graphic](diagrams/deployment.svg)
 
-Cases have an independent human review path. Adapting an executor from an approved Case, automatically proposing a Case after each run and a live Jira integration remain open. [Case review](catalog.md#approve-a-case-revision)
+### Who owns each part?
+
+| Component | Responsibility in this installation |
+| --- | --- |
+| Rancher Dashboard 2.14.2 and HybridTeam extension 0.2.2 | Show Tasks, Agents, Catalog and Cases. Requests use the signed-in person's access to the selected project namespace. Kubernetes admission verifies who owns the task when it is created or changed. [Dashboard client](../charts/hybridteam-rancher/files/tasks.js) · [Rancher authentication proxy](https://ranchermanager.docs.rancher.com/v2.14/reference-guides/rancher-manager-architecture/communicating-with-downstream-user-clusters) |
+| SUSE AI Factory 2.4.0, Fleet and Helm | The administrator installs or upgrades the HybridTeam Blueprint. Fleet delivers the chart to the target cluster and reports readiness. Blueprint 0.2.1 installs the project workflow on an existing kagent and Substrate runtime. [Blueprint](../deploy/ai-factory/blueprints/hybridteam-0.2.1.yaml) |
+| Project API and catalog | Two namespaced Kubernetes resources form the application contract. `EngineeringTask` holds the request, confirmed brief, plan, run receipt and owner evaluation. `CatalogEntry` describes versioned components and Cases. The project curator manages which component revisions are available. [Task schema](../charts/hybridteam-catalog/crds/engineeringtasks.yaml) · [Catalog schema](../charts/hybridteam-catalog/crds/catalogentries.yaml) |
+| HybridTeam workflow controller | A Python controller reads tasks and updates their status. Its elicitor calls Ollama with the project's clarification skill, asks for missing information and identifies the task type. The owner confirms the brief. A deterministic planner checks enabled profiles, component pins, capabilities, live runtime bindings and destination permissions. It checks again before dispatch. [Elicitor](../charts/hybridteam-catalog/files/elicitation.py) · [Planner](../charts/hybridteam-catalog/files/planner.py) · [Controller](../charts/hybridteam-catalog/files/workflow.py) |
+| kagent 1.0.1 and the agent harness | A kagent `Agent` binds an `AgentTemplate` (model configuration and exposed tools) to a `Harness` (how the agent runs and which worker pool it uses). The controller prepares the revision and opens a session. The CI executor uses the Go ADK harness to call the model and handle its tool requests. [kagent configuration](https://github.com/kagent-dev/kagent/blob/v1.0.1/docs/architecture/configuration-and-compilation.md) · [HybridTeam runtime adapter](../charts/hybridteam-catalog/files/run_substrate.py) |
+| Substrate 1.0.0 and gVisor | Substrate manages the session's running actor on the shared worker pool. gVisor supplies its sandbox. The pool has one worker in this lab. PostgreSQL stores runtime session and task history. The harness points to RustFS for snapshots. The task and evaluation visible to the developer reside in the project API. [Substrate runtime](https://github.com/kagent-dev/substrate/tree/v1.0.0) · [kagent architecture](https://github.com/kagent-dev/kagent/blob/v1.0.1/README.md#architecture) |
+| Ollama and the CI connector | Ollama serves the same quantized Qwen2.5-Coder model to both profiles. For the project record, a narrow adapter translates the selected tool request when needed. The MCP connector reads under its own Kubernetes service account. The destination grants access to one named report. The receipt links the model's choice, the actual call and the destination response. [Model adapter](../charts/hybridteam-catalog/files/runtime-ollama.py) · [Connector](../charts/hybridteam-catalog/files/runtime-ci-mcp.py) |
+
+## From request to result
+
+```mermaid
+sequenceDiagram
+  accTitle: HybridTeam request, selection and execution
+  accDescr: After clarification and owner confirmation, HybridTeam shows the configuration and rechecks its grant. A changed plan blocks dispatch. A valid plan opens a kagent session on Substrate. A project report requires a destination read. The owner receives evidence and evaluates the result.
+  participant Owner as Task owner
+  participant HT as HybridTeam
+  participant K as kagent
+  participant S as Substrate sandbox
+  participant CI as CI destination
+  Owner->>HT: Describe the task
+  HT-->>Owner: Ask for the source and criteria
+  Owner->>HT: Confirm the brief
+  HT-->>Owner: Show agent, components and grants
+  Owner->>HT: Run the confirmed plan
+  HT->>HT: Recheck revision and grant
+  alt Revision or grant changed
+    HT-->>Owner: Block dispatch and explain why
+  else Valid plan
+    HT->>K: Open agent session
+    K->>S: Start actor and harness
+    opt Project record required
+      S->>CI: Retrieve named report via MCP
+      CI-->>S: Return report and read receipt
+    end
+    S-->>K: Return answer and activity
+    K-->>HT: Task ID, session ID, activity and usage
+    HT-->>Owner: Show result, evidence and checks
+    Owner->>HT: Evaluate the delivery
+  end
+```
+
+[Open the task sequence as a vector graphic](diagrams/task-execution.svg)
+
+The developer chooses the source of evidence and confirms the required output. For attached text, the planner selects a model, harness, runtime and summarization skill. Requiring the project's record and its evidence marker adds a source, a read tool, a grant and a marker skill. The model helps interpret the request. The planner chooses among the compatible profiles. Only the executor calls the CI tool, and only on the project-record path. OpenHands was exercised separately in the lab. [Project profiles and component definitions](../charts/hybridteam-catalog/templates/project-components.yaml) · [Demonstration steps](../lab/README.md#final-hack-week-demonstration)
+
+On the control path, HybridTeam uses kagent's Model Context Protocol (MCP) endpoint to open a session and read activity. It retrieves available token usage through the Agent2Agent (A2A) `GetTask` operation. On the task path, the agent's `read_ci_report` MCP tool reaches the project connector. Its call ID and destination receipt establish that the agent actually read the report. [Session and execution adapter](../charts/hybridteam-catalog/files/run_substrate.py)
+
+## Computational resources
+
+The planner first requires capability coverage, compatible runtime bindings and a valid grant. Among feasible configurations it prefers fewer components and fewer surplus capabilities. This controls what the agent receives and can use. CPU time, GPU time, latency and price are absent from the ranking. [Planner selection](../charts/hybridteam-catalog/files/planner.py)
+
+In the 9 December lab inspection, kagent's actor defaults were **1 CPU and 1 GiB per actor**. The compiler incorporates those limits into each agent revision. The shared worker pool had **one ready replica** and its worker container had no explicit Kubernetes CPU or memory requests or limits. The HybridTeam controller had a request of **25m CPU / 32 MiB** and limits of **300m CPU / 128 MiB**. It handles up to three reconciliations concurrently. Inference runs in host Ollama, outside the actor's resource allowance. The project had no automatic worker scaling or per-project inference budget. [kagent compilation contract](https://github.com/kagent-dev/kagent/blob/v1.0.1/docs/architecture/configuration-and-compilation.md) · [Controller deployment](../charts/hybridteam-catalog/templates/workflow.yaml) · [Kubernetes resource accounting](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
+
+| Recorded CI execution | Components | External tool calls | Executor tokens | Dispatch to recorded completion | Acceptance |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Attached report, `ci-brief-reader` | 4 | 0 | 1,335 | 19 s | 4/4 |
+| Project record and marker, `ci-summarizer` | 8 | 1 | 1,813 | 12 s | 5/5 |
+
+These are single runs of different tasks. The token counts cover the executor and the durations start at dispatch. Elicitation costs, GPU usage and monetary cost were outside that measurement. To evaluate an optimization, replay the same brief and acceptance criteria on alternative eligible configurations. Record quality, model calls and tokens across both stages, elapsed time, host inference usage and worker consumption per accepted delivery. [Inspect the lab measurements](../lab/README.md#inspect-execution-and-resource-settings)
+
+## Later clients and authentication
+
+The **application backend already runs outside Rancher Dashboard**. A second client can use the same project API and controller. Today the extension obtains the authenticated request function, cluster and namespace from Dashboard. A separately hosted application still needs a supported way to authenticate the person and present that identity to the project API. Admission checks the actual caller against the task owner. [Current client boundary](../charts/hybridteam-rancher/files/tasks.js) · [Task admission](../charts/hybridteam-catalog/templates/workflow.yaml)
+
+**Design proposal for discussion.** Give developers a task workspace with its own visual identity. Keep the question and answer beside an editable brief showing outcome, context, constraints and acceptance. When the brief is ready, show the proposed agent, why each capability is needed, and the effect of changing a requirement. After execution show the result against the agreed criteria. A link on each component opens its technical record in Rancher. Installation, cluster capacity, permission changes and project administration stay in the operator's Rancher views.
+
+A first prototype could mount that workspace inside the extension and reuse its authenticated session. The same views could later run in a standalone application, with a thin backend if needed to map the signed-in user to the correct tenant and project. Both clients should see the same task ID, permitted operations and approval history. Standalone OIDC, an identity provider such as Authentik and a Herdr client remain options for the target architecture. The Rancher-only Hack Week presentation remains the implemented route.
+
+The target catalog gives each tenant views of its knowledge sources, organizational memory and retained Cases. Publishing a new agent or skill for shared use requires approval. The division of responsibilities in a possible HybridTeam infrastructure layer remains open.
+
+## Organizational memory and cases
+
+Each organization chooses whether to enable organizational memory. In the target workflow a high-capacity model proposes a candidate Case from the procedure and its supporting evidence. The task owner evaluates the delivery. One person with the project's Case approval permission can approve the **exact revision** for reuse. This may be the owner or another authorized curator. The recorded approver and the revision remain inspectable. The lab demonstrates Case review independently. Selection from approved Cases, automatic post-run proposals and a live Jira integration remain future work. [Review and revision policy](catalog.md#approve-a-case-revision)
+
+## Final Hack Week presentation
+
+Use the existing Rancher session for the installed Factory workload, the component catalog, task intake and evaluation. In either completed CI task, open **Conversation**, **Confirmed brief** and **Substrate run** to move from the owner's request to the observed result. [Open the lab walkthrough](../lab/README.md#final-hack-week-demonstration)
+
+## Future SUSE Observability StackPack
+
+A proposed StackPack would correlate infrastructure, agent and tool metrics and traces by execution. It would also provide a place to compare compute use with task outcomes. The demonstration currently uses its own run receipts.

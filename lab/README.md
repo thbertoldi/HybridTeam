@@ -29,3 +29,25 @@ Run `./lab/sandbox links` on the lab workstation for direct links to the install
 In **Cases → All Cases**, inspect the procedure and run evidence of a candidate. **Available for reuse** shows signed, current approvals under the project's access rules. A project-authorized reviewer can approve the exact revision. Editing its specification requires another review. The current task planner uses project component profiles and capability checks. Case-based adaptation, Jira ingestion and automatic post-run case proposals remain future work. [Case admission and permissions](../docs/catalog.md#approve-a-case-revision)
 
 The earlier 30 November kagent run analyzed supplied text. The separate OpenHands trial exercised a workspace read. The December walkthrough above uses the Rancher task and its own Substrate receipt. [Earlier kagent run](https://github.com/thbertoldi/HybridTeam/blob/be6d4b0023e84a14a796474a25f8e091f2c81b0b/lab/evidence/kagent.json) · [Earlier OpenHands trial](https://github.com/thbertoldi/HybridTeam/blob/be6d4b0023e84a14a796474a25f8e091f2c81b0b/lab/evidence/openhands.json)
+
+## Inspect execution and resource settings
+
+Use the task name shown under **Task record** or printed by `./lab/sandbox links`. Set `task` to that name. These read-only queries show the run's actor and pool, actual calls, executor token counts and timestamps, plus the resource settings at each execution layer. [Diagram and recorded comparison](../docs/architecture.md#computational-resources)
+
+```sh
+./lab/sandbox kubectl -n hybridteam-demo get engineeringtask "$task" -o json |
+  jq '{phase: .status.phase, agent: .status.plan.agent,
+       components: (.status.plan.components | length), actor: .status.run.actor,
+       pool: .status.run.workerPool, sandbox: .status.run.sandboxClass,
+       toolCalls: (.status.run.toolCalls | length), executorUsage: .status.run.usage,
+       started: .status.startedAt, finished: .status.finishedAt, checks: .status.run.checks}'
+
+./lab/sandbox kubectl -n kagent get workerpool kagent-default -o json |
+  jq '{replicas: .spec.replicas, ready: .status.readyReplicas, sandboxes: .spec.sandboxClasses}'
+./lab/sandbox kubectl -n kagent get configmap kagent-controller -o json |
+  python3 -c 'import json, sys, yaml; d = yaml.safe_load(json.load(sys.stdin)["data"]["controller.yaml"])["runtimeDefaults"]; print({k: d[k] for k in ("cpu", "memory")})'
+./lab/sandbox kubectl -n kagent get deployment kagent-default -o json |
+  jq '.spec.template.spec.containers[] | {name, resources}'
+./lab/sandbox kubectl -n hybridteam-system get deployment hybridteam-catalog-workflow -o json |
+  jq '.spec.template.spec.containers[] | {name, resources}'
+```
