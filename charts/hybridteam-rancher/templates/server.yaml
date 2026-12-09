@@ -24,13 +24,15 @@ spec:
           command: ["/bin/sh", "-ec"]
           args:
             - |
-              bundle=/tmp/assets/plugin/hybridteam-{{ .Chart.AppVersion }}
-              mkdir -p "$bundle"
-              cp /bundle/package.json /bundle/*.js "$bundle/"
-              tar -czf "$bundle.tgz" -C "$bundle" .
+              base=/tmp/assets/plugin/hybridteam
+              version={{ .Chart.AppVersion | quote }}
+              mkdir -p "$base/$version/plugin"
+              cp /bundle/package.json /bundle/*.js "$base/$version/plugin/"
+              (cd "$base/$version" && find plugin -type f | sort > files.txt)
+              tar -czf "$base/$version.tgz" -C "$base" "$version"
               exec nginx -c /bundle/nginx.conf -g 'daemon off;'
           ports: [{name: http, containerPort: 8080}]
-          readinessProbe: {httpGet: {path: /plugin/hybridteam-{{ .Chart.AppVersion }}/package.json, port: http}}
+          readinessProbe: {httpGet: {path: /plugin/hybridteam/{{ .Chart.AppVersion }}/plugin/package.json, port: http}}
           resources:
             requests: {cpu: 5m, memory: 8Mi}
             limits: {memory: 32Mi}

@@ -1,2 +1,3 @@
-In Rancher, select a cluster where hybridteam-catalog is installed. Open HybridTeam
-to view the catalog and agents visible to your identity in that cluster.
+In Rancher Cluster Explorer, open HybridTeam > Tasks and select a namespace.
+Start a request or open a project task to review its conversation, plan and run.
+Open Agents, Catalog or Cases in the same menu to inspect project resources.

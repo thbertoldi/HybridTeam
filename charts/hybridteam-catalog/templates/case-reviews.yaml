@@ -1,0 +1,72 @@
+{{- if semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: case-reviews.hybridteam.local
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["hybridteam.local"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["catalogentries", "catalogentries/status"]
+        scope: Namespaced
+  matchConditions:
+    - name: case-entry
+      expression: "object.spec.category == 'Case'"
+  variables:
+    - name: statusRequest
+      expression: "has(request.subResource) && request.subResource == 'status'"
+    - name: writingReview
+      expression: "variables.statusRequest && has(object.status)"
+  validations:
+    - expression: >-
+        !variables.writingReview ||
+        (has(object.status.approvedBy) && object.status.approvedBy == request.userInfo.username &&
+         request.userInfo.username != '' && !request.userInfo.username.startsWith('system:') &&
+         'system:authenticated' in request.userInfo.groups &&
+         !request.userInfo.groups.exists(g, g in ['system:unauthenticated', 'system:serviceaccounts', 'system:nodes']))
+      message: A Case decision must name the authenticated human reviewer in status.approvedBy.
+      reason: Forbidden
+    - expression: >-
+        !variables.writingReview || object.status.observedGeneration == oldObject.metadata.generation
+      message: A Case decision must review the current generation.
+      reason: Forbidden
+    - expression: >-
+        variables.statusRequest || !has(object.status) || object.spec == oldObject.spec ||
+        object.status.observedGeneration < object.metadata.generation
+      message: A changed Case specification must have a newer generation than its previous review.
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: case-reviews.hybridteam.local
+spec:
+  policyName: case-reviews.hybridteam.local
+  validationActions: [Deny]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-case-policy-reader
+rules:
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+    resourceNames: ["case-reviews.hybridteam.local"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-case-policy-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-case-policy-reader
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: system:authenticated
+{{- end }}

@@ -1,8 +1,9 @@
-"""Render a cluster-internal Helm repository for a single-cluster HybridTeam pilot."""
+"""Render a cluster-internal Helm repository for the HybridTeam pilot."""
 
 import base64
 import hashlib
 import json
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -14,11 +15,14 @@ ROOT = Path(__file__).resolve().parents[1]
 NAME = "hybridteam-charts"
 
 
-def resources(directory):
+def resources(directory, catalog_chart=None, helm="helm"):
     charts = ROOT / "charts"
-    for name in ("hybridteam-catalog", "hybridteam-rancher"):
-        subprocess.run(["helm", "package", str(charts / name), "-d", str(directory)], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run(["helm", "repo", "index", str(directory)], check=True)
+    # Previous Blueprint versions still resolve the chart named in their spec.
+    for archive in (ROOT / "deploy" / "ai-factory" / "releases").glob("*.tgz"):
+        shutil.copyfile(archive, directory / archive.name)
+    for chart in (catalog_chart or charts / "hybridteam-catalog", charts / "hybridteam-rancher"):
+        subprocess.run([helm, "package", str(chart), "-d", str(directory)], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([helm, "repo", "index", str(directory)], check=True)
     blobs = {f.name: base64.b64encode(f.read_bytes()).decode() for f in sorted(directory.iterdir())}
     if sum(map(len, blobs.values())) > 900_000:
         raise ValueError("Charts have outgrown the pilot ConfigMap. Use a private Helm repository.")

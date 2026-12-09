@@ -1,0 +1,312 @@
+"""Execute the confirmed CI profile through kagent's Substrate-backed Agent."""
+
+import hashlib
+import json
+import os
+import re
+import socket
+import time
+import uuid
+from urllib.error import URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
+
+
+KAGENT = os.environ.get("HYBRIDTEAM_KAGENT_URL", "http://kagent-controller.kagent.svc:8083").rstrip("/")
+REPORT = "hybridteam-ci-report"
+RECORD = "ci-run-4821"
+USAGE = "https://kagent.dev/extensions/usage/v1"
+
+
+def rpc(path, method, params, timeout=35):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+               "A2A-Version": "1.0", "A2A-Extensions": USAGE}
+    with urlopen(Request(KAGENT + path, body, headers), timeout=timeout) as response:
+        body = response.read(1024 * 1024 + 1)
+        if len(body) > 1024 * 1024:
+            raise ValueError("The kagent response exceeded the read budget.")
+        if response.headers.get_content_type() == "text/event-stream":
+            body = next(line[5:].strip() for line in body.splitlines() if line.startswith(b"data:"))
+        result = json.loads(body)
+    if result.get("error"):
+        raise ValueError(result["error"].get("message", "kagent rejected the request."))
+    return result["result"]
+
+
+def mcp(tool, arguments, timeout=35):
+    result = rpc("/mcp", "tools/call", {"name": tool, "arguments": arguments}, timeout)
+    if result.get("isError"):
+        raise ValueError(next((p.get("text", "") for p in result.get("content", []) if p.get("type") == "text"),
+                              "kagent rejected " + tool))
+    return result["structuredContent"]
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def component(configuration, category):
+    matches = [c for c in configuration["components"] if c["category"] == category]
+    require(len(matches) == 1, f"The selected profile requires exactly one {category} binding.")
+    return matches[0]
+
+
+def runtime_object(kind, name, group="api.kagent.dev/v1alpha3"):
+    from workflow import kube
+    return kube("/apis/" + group + "/namespaces/kagent/" + kind + "/" + quote(name, safe=""))
+
+
+def resolve(configuration, namespace):
+    source = configuration["source"]
+    settings = configuration.get("agentSettings") or configuration.get("executor", {}).get("settings") or {}
+    variant = "project" if source == "project" else "supplied"
+    name = settings.get(variant + "Template", "hybridteam-ci-reader" if source == "project" else "hybridteam-ci-supplied")
+    name = name.removeprefix("kagent/")
+    expected_name = "hybridteam-ci-reader" if source == "project" else "hybridteam-ci-supplied"
+    profile_agent = settings.get(variant + "Agent", name).removeprefix("kagent/")
+    require(name == profile_agent == expected_name and settings.get("namespace", "kagent") == "kagent"
+            and configuration.get("templateRef", "kagent/" + name) == "kagent/" + name,
+            "This profile references a template outside the certified project CI executors.")
+    agent = runtime_object("agents", name)
+    template = runtime_object("agenttemplates", name)
+    for obj in (agent, template):
+        require(obj["metadata"].get("annotations", {}).get("hybridteam.local/project") == namespace,
+                "The runtime binding belongs to a different project.")
+    status = agent.get("status", {})
+    require(any(c["type"] == "Ready" and c["status"] == "True" and
+                c.get("observedGeneration") == agent["metadata"]["generation"] for c in status.get("conditions", []))
+            and status.get("latestSuccessfulRevision") and status["latestSuccessfulRevision"] == status.get("desiredRevision"),
+            "The selected kagent revision is not ready on Substrate.")
+    require(agent["spec"]["template"]["ref"]["name"] == name, "The Agent selects a different template.")
+    model = component(configuration, "Model")
+    model_key = template["spec"]["modelConfig"]["name"]
+    binding = model["settings"].get("projectBinding") if source == "project" else model["settings"]["executorBinding"]
+    require(binding == "kagent/" + model_key, "The selected model binding differs from the template.")
+    model_config = runtime_object("modelconfigs", model_key)
+    model_spec = model_config["spec"]
+    require(model_spec["model"] == model["settings"]["model"] and model_spec["provider"] == model["settings"]["provider"],
+            "The running model or provider differs from the catalog.")
+    base = os.environ["OLLAMA_URL"].rstrip("/")
+    model_host = model_spec.get("ollama", {}).get("host", "").rstrip("/")
+    if source == "project":
+        require(model_host == f"http://hybridteam-ci-ollama.{namespace}.svc.cluster.local:8080" and
+                model_config["metadata"].get("annotations", {}).get("hybridteam.local/model-upstream") == base,
+                "The project model binding differs from the selected protocol adapter or its Ollama service.")
+    else:
+        def endpoint(url):
+            target = urlsplit(url)
+            host = target.hostname or ""
+            answers = socket.getaddrinfo(host.rstrip(".") + "." if not re.fullmatch(r"[0-9.]+", host) else host,
+                                         target.port, type=socket.SOCK_STREAM)
+            return target.scheme, target.path, {answer[4][:2] for answer in answers}
+        require(endpoint(base) == endpoint(model_host), "The template and verifier refer to different Ollama endpoints.")
+    harness_key = agent["spec"]["harnessRef"]["name"]
+    harness = component(configuration, "Harness")["settings"]
+    require(harness["harnessRef"] == "kagent/" + harness_key, "The Agent selects a different harness.")
+    harness_object = runtime_object("harnesses", harness_key)
+    require("kagent" in harness_object["spec"], "The CI adapter requires the native kagent harness.")
+    worker_key = harness_object["spec"]["substrate"]["workerPoolRef"]["name"]
+    runtime = component(configuration, "Runtime")["settings"]
+    require(runtime["workerPool"] == harness["workerPool"] == "kagent/" + worker_key,
+            "The selected runtime differs from the harness worker pool.")
+    worker = runtime_object("workerpools", worker_key, "ate.dev/v1")
+    classes = [c["name"] for c in worker["spec"].get("sandboxClasses", [])]
+    require(classes == [runtime["sandboxClass"]] and runtime["sandboxClass"] == "gvisor",
+            "The worker pool does not resolve exclusively to the selected gVisor sandbox.")
+    tools = template["spec"].get("tools", [])
+    if source == "project":
+        selected = component(configuration, "Tool")["settings"]
+        knowledge = component(configuration, "KnowledgeSource")["settings"]
+        grant = component(configuration, "Permission")["settings"]
+        require(selected["operation"] == "read_ci_report" and knowledge["record"] == RECORD
+                and knowledge["resource"] == selected["destination"] == namespace + "/" + REPORT
+                and knowledge["key"] == "report" and grant["resourceName"] == REPORT and grant["verb"] == "get"
+                and grant["subject"] == f"system:serviceaccount:{namespace}:hybridteam-ci-reader",
+                "The proposed tool, source or permission differs from the destination binding.")
+        require(len(tools) == 1 and tools[0].get("mcp", {}).get("tools") == ["read_ci_report"],
+                "The AgentTemplate must expose only the project CI read operation.")
+        server_ref = tools[0]["mcp"]["server"]
+        require(server_ref.get("namespace", "kagent") == "kagent" and server_ref["kind"] == "RemoteMCPServer" and
+                server_ref["name"] == "hybridteam-ci-report", "The AgentTemplate references a different MCP destination.")
+        server = runtime_object("remotemcpservers", server_ref["name"])
+        require(server["spec"]["url"] == f"http://hybridteam-ci-connector.{namespace}.svc.cluster.local:8080/mcp" and
+                server["spec"]["protocol"] == "STREAMABLE_HTTP", "The live MCP service differs from the project connector.")
+    else:
+        require(not tools and not any(c["category"] in ("Tool", "KnowledgeSource", "Permission")
+                                      for c in configuration["components"]), "Supplied mode requires a tool-free template.")
+    with urlopen(base + "/api/tags", timeout=15) as response:
+        tagged = json.load(response)["models"]
+    model_digest = next((m["digest"].removeprefix("sha256:") for m in tagged if m["name"] == model_spec["model"]), "")
+    require(model_digest and model["reference"] == "ollama://" + model_spec["model"] + "@sha256:" + model_digest,
+            "The served model digest differs from its catalog revision.")
+    objects = (agent, template, model_config, harness_object, worker)
+    return {"agent": "kagent/" + name, "agentRevision": status["latestSuccessfulRevision"], "model": model_spec["model"],
+            "modelProvider": model_spec["provider"], "modelDigest": model_digest, "modelConfig": "kagent/" + model_key,
+            "modelEndpoint": model_host, "modelUpstream": base,
+            "harness": "kagent/" + harness_key, "harnessImage": status.get("workloadImage", ""),
+            "workerPool": "kagent/" + worker_key, "sandboxClass": runtime["sandboxClass"],
+            "bindings": [{"kind": obj["kind"], "name": obj["metadata"]["name"], "uid": obj["metadata"]["uid"],
+                          "generation": obj["metadata"]["generation"]} for obj in objects]}
+
+
+def prompt_for(task, configuration, execution_id):
+    skills = []
+    for skill in configuration["components"]:
+        if skill["category"] != "Skill":
+            continue
+        guidance = (skill["settings"].get("instructions") or skill["settings"].get("instruction") or "").strip()
+        require(guidance, "A selected skill has no executable instructions.")
+        skills.append({"name": skill["name"], "version": skill["version"], "instructions": guidance,
+                       "sha256": hashlib.sha256(guidance.encode()).hexdigest()})
+    require(skills, "The confirmed configuration has no CI analysis skill.")
+    requirements = task["requirements"]
+    fields = {"request": task.get("request", ""), "brief": task["brief"], "skills": [s["instructions"] for s in skills],
+              "includeMarker": configuration.get("includeMarker") is True}
+    if configuration["source"] == "project":
+        require(requirements.get("record") == RECORD, "No project connector grant matches this record.")
+        fields["record"] = RECORD
+        require(re.fullmatch(r"[a-zA-Z0-9._-]{1,150}", execution_id), "Invalid execution identifier.")
+        instruction = (f"HybridTeam execution {execution_id}\nProject record {RECORD}\n"
+                       "Use read_ci_report to retrieve the report. After it returns, summarize the report field.")
+    else:
+        report = requirements.get("report", "").strip()
+        require(report, "The supplied report is empty.")
+        fields["suppliedReport"] = report
+        instruction = "Summarize the supplied report."
+    return instruction + " Return only JSON with check, outcome and marker.\n" + json.dumps(fields, ensure_ascii=False), skills
+
+
+def send_task(agent, execution_id, prompt):
+    namespace, name = agent.split("/")
+    arguments = {"agent": {"namespace": namespace, "name": name}, "request_id": str(uuid.uuid5(uuid.NAMESPACE_URL, execution_id)),
+                 "name": "HybridTeam " + execution_id, "message": prompt}
+    for attempt in range(3):
+        try:
+            started = mcp("create_session", arguments, timeout=85)
+            break
+        except (ValueError, URLError, TimeoutError) as error:
+            if attempt == 2 or (isinstance(error, ValueError) and "first message was not accepted" not in str(error)):
+                raise
+            time.sleep(2)
+    session_id = started["session"]["id"]
+    turn = started["turn"]
+    task_id = turn["task_id"]
+    deadline = time.monotonic() + 360
+    while turn["state"] not in {"TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_REJECTED",
+                                "TASK_STATE_INPUT_REQUIRED", "TASK_STATE_AUTH_REQUIRED"}:
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Substrate session {session_id}, task {task_id} is still {turn['state']}.")
+        time.sleep(2)
+        view = mcp("get_session", {"session_id": session_id, "last_turns": 1, "max_bytes": 44000})
+        turn = next((t for t in view["turns"] if t["task_id"] == task_id), turn)
+    return session_id, turn
+
+
+def find_receipt(data):
+    if isinstance(data, str):
+        try:
+            return find_receipt(json.loads(data)) if data.lstrip().startswith(("{", "[")) else None
+        except ValueError:
+            return None
+    if isinstance(data, dict):
+        if data.get("schema") == "hybridteam.ci-receipt.v1":
+            return data
+        data = list(data.values())
+    if isinstance(data, list):
+        return next((receipt for child in data if (receipt := find_receipt(child))), None)
+    return None
+
+
+def answer_fields(text):
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", text):
+        try:
+            obj, _ = decoder.raw_decode(text[match.start():])
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and any(k in obj for k in ("check", "check_name", "outcome", "result")):
+            return {"check": obj.get("check", obj.get("check_name")), "outcome": obj.get("outcome", obj.get("result")),
+                    "marker": obj.get("marker")}
+    return {}
+
+
+def report_checks(report, result, include_marker):
+    answer = answer_fields(result)
+    checks = []
+    for key, label, pattern in (("check", "Check name", r"\bcheck(?:_name)?\s*[=:]\s*([^\s,;]+)"),
+                                ("outcome", "Reported outcome", r"\b(?:outcome|result)\s*[=:]\s*([^\s,;]+)"),
+                                ("marker", "Evidence marker", r"\bmarker\s*[=:]\s*([^\s,;]+)")):
+        if key == "marker" and not include_marker:
+            continue
+        matches = set(re.findall(pattern, report, re.IGNORECASE))
+        expected = matches.pop().strip("\"'") if len(matches) == 1 else None
+        observed = answer.get(key)
+        checks.append({"label": label, "passed": expected is not None and expected == observed,
+                       "expected": expected or "A single value in the current report", "observed": observed or "Missing",
+                       "sourceHasValue": expected is not None})
+    return checks
+
+
+def run_task(task, configuration, namespace, execution_id):
+    source = configuration.get("source")
+    require(configuration.get("ready") and source in ("supplied", "project") and source == task["requirements"].get("source"),
+            "A confirmed project configuration is required.")
+    runtime = resolve(configuration, namespace)
+    prompt, skills = prompt_for(task, configuration, execution_id)
+    session_id, turn = send_task(runtime["agent"], execution_id, prompt)
+    task_id = turn["task_id"]
+    complete = turn["state"] == "TASK_STATE_COMPLETED"
+    checks = [{"label": "Substrate task completed", "passed": complete,
+               "expected": "TASK_STATE_COMPLETED", "observed": turn["state"]}]
+    result = turn.get("reply") or turn["state"]
+    evidence = []
+    report = task["requirements"].get("report", "") if source == "supplied" else ""
+    calls = turn.get("tool_calls", [])
+    if source == "supplied":
+        evidence.append({"operation": "Receive supplied report", "outcome": "Supplied in the task",
+                         "sha256": hashlib.sha256(report.encode()).hexdigest(), "toolCalls": len(calls)})
+        checks.append({"label": "Supplied mode used no external tools", "passed": not calls, "expected": 0, "observed": len(calls)})
+    else:
+        evidence.append({"operation": "Dispatch project record", "outcome": "Only record identifier supplied", "record": RECORD})
+        for call in calls:
+            if call.get("pending") or not call["name"].endswith("read_ci_report"):
+                continue
+            detail = mcp("get_task", {"session_id": session_id, "task_id": task_id, "tool_call": call["index"], "max_bytes": 44000})
+            activity = detail.get("tool_call", {})
+            reply = activity.get("result", {})
+            receipt = find_receipt(reply.get("data", {}).get("response"))
+            if not receipt or not (call.get("id") and activity.get("id") == call["id"] and
+                                   receipt.get("record") == RECORD and receipt.get("namespace") == namespace and
+                                   receipt.get("resource") == REPORT and receipt.get("identity") == f"system:serviceaccount:{namespace}:hybridteam-ci-reader" and
+                                   receipt.get("readHTTP") == 200 and receipt.get("writeDryRunHTTP") == 403 and
+                                   receipt.get("otherRecordReadHTTP") == 403 and receipt.get("unchanged")):
+                continue
+            choice = receipt.get("modelChoice", {})
+            if (choice.get("executionId") != execution_id or choice.get("mode") not in ("translated", "native")
+                    or choice.get("modelDigest") != runtime["modelDigest"] or not choice.get("choiceId")):
+                continue
+            body = receipt.get("report", "")
+            if not body or hashlib.sha256(body.encode()).hexdigest() != receipt.get("sha256"):
+                continue
+            report = body
+            shared = {key: receipt[key] for key in ("receiptId", "identity", "namespace", "resource", "resourceVersion", "uid")}
+            shared["toolCallId"] = call["id"]
+            shared["modelChoice"] = choice
+            evidence.extend([{**shared, "operation": "read_ci_report", "outcome": "Allowed", "httpStatus": 200, "sha256": receipt["sha256"]},
+                             {**shared, "operation": "PATCH dry-run", "outcome": "Denied", "httpStatus": 403, "unchanged": True},
+                             {**shared, "resource": REPORT + "-restricted", "operation": "GET outside grant", "outcome": "Denied", "httpStatus": 403}])
+        checks.append({"label": "Project report retrieved with the destination's read-only grant", "passed": bool(report),
+                       "expected": "Recorded tool call, 200 read and 403 for both scope probes",
+                       "observed": "Matched destination receipt" if report else "No matching destination receipt"})
+    checks.extend(report_checks(report, result, configuration.get("includeMarker", False)))
+    usage = {}
+    try:
+        raw_task = rpc("/agents/" + runtime["agent"], "GetTask", {"id": task_id})
+        usage = raw_task.get("metadata", {}).get(USAGE) or raw_task.get("metadata", {}).get("kagent.dev/a2a/usage", {})
+    except (ValueError, URLError, TimeoutError):
+        pass
+    return {**runtime, "executionId": execution_id, "sessionId": session_id, "taskId": task_id, "actor": "kagent/session-" + session_id,
+            "state": turn["state"], "result": result, "skills": skills, "evidence": evidence, "usage": usage,
+            "toolCalls": calls, "checks": checks}

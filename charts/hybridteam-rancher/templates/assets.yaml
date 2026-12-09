@@ -4,6 +4,9 @@ metadata:
   name: {{ .Release.Name }}-assets
 data:
   hybridteam-{{ .Chart.AppVersion }}.umd.min.js: |
+    {{- .Files.Get "files/catalog-view.js" | nindent 4 }}
+    {{- .Files.Get "files/tasks.js" | replace "__HYBRIDTEAM_TASK_CSS__" (.Files.Get "files/tasks.css" | toJson) | nindent 4 }}
+    {{- .Files.Get "files/task-detail.js" | nindent 4 }}
     {{- .Files.Get "files/hybridteam.js" | replace "__VERSION__" .Chart.AppVersion | nindent 4 }}
   package.json: |
     {"name":"hybridteam","version":"{{ .Chart.AppVersion }}","main":"hybridteam-{{ .Chart.AppVersion }}.umd.min.js","rancher":true}

@@ -5,8 +5,27 @@
 ```sh
 ./lab/sandbox start
 ./lab/sandbox status
-./lab/sandbox kubectl -n hybridteam-system get catalogentries.hybridteam.local
+./lab/sandbox kubectl -n hybridteam-demo get catalogentries.hybridteam.local
 ./lab/sandbox stop
 ```
 
 On this workstation the controller uses `config.substrate.apiEndpoint=passthrough:///api.ate-system.svc:443`. The Service DNS name and TLS verification are retained.
+
+## Final Hack Week demonstration
+
+Use one authenticated Rancher session. The lab uses a dedicated management Rancher and the downstream `hw26-agents` cluster. In Cluster Explorer select the single namespace `hybridteam-demo`. The sidebar contains **HybridTeam → Tasks, Agents, Catalog, Cases**. The task owner can submit and evaluate their own task. A presenter who can open SUSE AI Factory on the management cluster can show installation in the same session. [Factory installation](../deploy/ai-factory/README.md)
+
+Run `./lab/sandbox links` on the lab workstation for direct links to the installed Blueprint catalog, workload, agents, component catalog and saved tasks. The command reads the task names from Kubernetes. In **Tasks**, open *Could you summarize the CI report for the documentation handoff?* for the attached report or *Can you check the CI run for our engineering handoff?* for the project read. Each task retains its conversation, confirmed brief, components, operations, checks and recorded evaluation.
+
+1. **Install or inspect the Blueprint.** On the management cluster open **SUSE AI Factory → Blueprints**, select the HybridTeam catalog and open HybridTeam 0.2.1. The project Blueprint targets a cluster with Substrate and kagent already running. In **Workloads**, open `hybridteam-project-c-42dx9` and select **Status**. The lab target `hw26-agents` shows **Running**. Enter Cluster Explorer on that target.
+2. **Inspect the agents.** In **Agents**, open **Task elicitor**, **Attached CI report reader** and **CI report analyst**. The profile lists its versioned components and their selection conditions. Follow a model, skill or grant to its catalog record. The CI profiles show the running Agent and its referenced AgentTemplate, model, harness, external operations and readiness. **Catalog** supports search and filtering by category. The seeded project entries are labeled as demonstration data.
+3. **Elicit a task.** Open **Tasks** and submit “Can you check the CI run for our engineering handoff?” Answer the elicitor with the project CI record `ci-run-4821`, read-only access, and the expected check name, observed outcome and evidence marker when requested. Review and edit the four fields in the resulting brief. The developer confirms the outcome, context, constraints and acceptance criteria before execution.
+4. **Compare two configurations.** First select **Supplied report**, insert the synthetic report, leave the marker unchecked, and build the plan. The attached-report reader uses a model, harness, runtime and summarization skill. Switch to **Project record**, select `ci-run-4821`, request the marker, and rebuild. The CI analyst additionally needs the marker skill, project source, MCP tool and read grant. Open the links in **Agent composition** to inspect the exact selected revisions and reasons.
+5. **Check the permission boundary.** With permission to curate this project, open the read grant in **Catalog**, disable it for project planning and attempt to run the previously prepared project task. Check that dispatch is blocked. Restore the grant and rebuild the plan. Kubernetes also evaluates the connector's effective access to the named destination under its own identity. Disabling a catalog entry changes planning eligibility. A project's Kubernetes RBAC independently determines access at the destination.
+6. **Execute and evaluate.** Choose **Run on Substrate**. Follow the task and session IDs, compare the returned fields with the acceptance checks, and inspect the recorded call and receipt when a project tool was used. The attached example carries `docs-links / passed / DOCS-48`; the project demonstration record carries `chart-image-version / failed / HW26-CI-4821`. The person responsible for the activity can record **Accepted** or **Needs work** with a comment. Reload the task to inspect the saved verdict.
+
+### Case review
+
+In **Cases → All Cases**, inspect the procedure and run evidence of a candidate. **Available for reuse** shows signed, current approvals under the project's access rules. A project-authorized reviewer can approve the exact revision. Editing its specification requires another review. The current task planner uses project component profiles and capability checks. Case-based adaptation, Jira ingestion and automatic post-run case proposals remain future work. [Case admission and permissions](../docs/catalog.md#approve-a-case-revision)
+
+The earlier 30 November kagent run analyzed supplied text. The separate OpenHands trial exercised a workspace read. The December walkthrough above uses the Rancher task and its own Substrate receipt. [Earlier kagent run](https://github.com/thbertoldi/HybridTeam/blob/be6d4b0023e84a14a796474a25f8e091f2c81b0b/lab/evidence/kagent.json) · [Earlier OpenHands trial](https://github.com/thbertoldi/HybridTeam/blob/be6d4b0023e84a14a796474a25f8e091f2c81b0b/lab/evidence/openhands.json)

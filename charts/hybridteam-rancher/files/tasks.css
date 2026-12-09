@@ -1,0 +1,77 @@
+.ht-tasks {
+  --ht-surface: var(--body-bg, #fff);
+  --ht-subtle: var(--box-bg, #f2f6f8);
+  --ht-rule: var(--border, #b9c4ca);
+  --ht-link: var(--link, #075e88);
+  color: var(--body-text, #192d37);
+  font: inherit;
+  max-width: 1220px;
+  margin: 0 auto 36px 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ht-tasks *, .ht-tasks *::before, .ht-tasks *::after { box-sizing: border-box; }
+.ht-tasks :is(h1,h2,h3,p,ol,ul,dl,dd,fieldset,legend) { margin: 0; }
+.ht-tasks h1 { font-size: clamp(1.65rem, 3vw, 2.15rem); line-height: 1.16; letter-spacing: -.025em; }
+.ht-tasks h2 { font-size: 1.25rem; line-height: 1.3; }
+.ht-tasks h3 { font-size: 1.03rem; line-height: 1.4; }
+.ht-tasks small, .ht-tasks .ht-hint, .ht-tasks .ht-context { font-size: .9rem; }
+.ht-tasks code { font-size: .9em; white-space: normal; overflow-wrap: anywhere; }
+.ht-tasks a { color: var(--ht-link); text-decoration: underline; text-underline-offset: .16em; }
+.ht-tasks :is(a,button,input,textarea,select,summary):focus-visible { outline: 2px solid var(--ht-link); outline-offset: 3px; }
+.ht-tasks .ht-head, .ht-tasks .ht-component-head, .ht-tasks .ht-task-list li { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.ht-tasks .ht-head { margin-bottom: 22px; }
+.ht-tasks .ht-head h1 { max-width: 42ch; }
+.ht-tasks .ht-context { margin-top: 7px; }
+.ht-tasks .ht-back { margin: 0 0 14px; }
+.ht-tasks .ht-columns { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(225px, 1fr); gap: clamp(14px, 2.5vw, 28px); align-items: start; }
+.ht-tasks .ht-stack, .ht-tasks .ht-form { display: grid; gap: 16px; min-width: 0; }
+.ht-tasks .ht-panel { display: grid; gap: 14px; min-width: 0; padding: clamp(14px, 2.2vw, 24px); border: 1px solid var(--ht-rule); border-radius: 7px; background: var(--ht-surface); }
+.ht-tasks .ht-entry { border-top: 3px solid var(--ht-link); }
+.ht-tasks .ht-actions, .ht-tasks .ht-options, .ht-tasks .ht-links, .ht-tasks .ht-inline, .ht-tasks .ht-executor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.ht-tasks .ht-links { border-top: 1px solid var(--ht-rule); padding-top: 12px; }
+.ht-tasks button, .ht-tasks summary { cursor: pointer; }
+.ht-tasks button { width: fit-content; max-width: 100%; }
+.ht-tasks button:disabled { cursor: default; }
+.ht-tasks .ht-field { display: grid; align-content: start; gap: 5px; font-size: 1rem; }
+.ht-tasks .ht-field > span, .ht-tasks legend { font-weight: 600; }
+.ht-tasks :is(textarea, input[type=text], select) { width: 100%; min-width: 0; padding: 9px 12px; border: 1px solid var(--input-border, var(--ht-rule)); border-radius: 4px; color: var(--input-text, inherit); background: var(--input-bg, var(--ht-surface)); font: inherit; line-height: 1.4; }
+.ht-tasks textarea { resize: vertical; height: auto; }
+.ht-tasks .ht-form > button { justify-self: start; }
+.ht-tasks fieldset { min-width: 0; border: 0; padding: 0; }
+.ht-tasks legend { padding: 0 0 6px; }
+.ht-tasks .ht-option { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.ht-tasks .ht-option input { position: static; opacity: 1; width: 16px; height: 16px; margin: 0; appearance: auto; accent-color: var(--ht-link); }
+.ht-tasks .ht-brief-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+.ht-tasks .ht-inputs { padding-top: 6px; }
+.ht-tasks .ht-agent-line, .ht-tasks .ht-result { display: grid; gap: 4px; }
+.ht-tasks .ht-agent-line { border-left: 3px solid var(--ht-rule); padding-left: 11px; }
+.ht-tasks .ht-task-list, .ht-tasks .ht-components, .ht-tasks .ht-evidence, .ht-tasks .ht-dialogue { list-style: none; padding: 0; }
+.ht-tasks .ht-task-list li, .ht-tasks .ht-components li, .ht-tasks .ht-evidence li { border-top: 1px solid var(--ht-rule); padding: 12px 0; }
+.ht-tasks .ht-task-list li:last-child, .ht-tasks .ht-components li:last-child, .ht-tasks .ht-evidence li:last-child { padding-bottom: 0; }
+.ht-tasks .ht-task-list li > div, .ht-tasks .ht-components li { display: grid; gap: 3px; }
+.ht-tasks .ht-component-head { flex-wrap: wrap; }
+.ht-tasks .ht-component-head a, .ht-tasks .ht-executor a, .ht-tasks .ht-task-list a { font-weight: 600; }
+.ht-tasks .ht-phase { display: inline-flex; align-items: center; gap: 7px; width: fit-content; padding: 3px 10px; border: 1px solid var(--ht-rule); border-radius: 15px; font-size: .85rem; white-space: nowrap; }
+.ht-tasks .ht-phase::before { content: ''; width: 7px; height: 7px; background: var(--ht-link); border-radius: 50%; }
+.ht-tasks .ht-phase:is([data-phase=Failed],[data-phase=Blocked])::before { background: var(--error, #a62b21); }
+.ht-tasks .ht-phase[data-phase=Succeeded]::before { background: var(--success, #147b52); }
+.ht-tasks .ht-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 13px; font-size: .93rem; }
+.ht-tasks dt { font-weight: 600; }
+.ht-tasks .ht-dialogue { display: grid; gap: 12px; }
+.ht-tasks .ht-dialogue li { max-width: 91%; padding: 10px 14px; background: var(--ht-subtle); border-left: 3px solid var(--ht-link); }
+.ht-tasks .ht-dialogue .ht-owner-turn { justify-self: end; border-left: 0; border-right: 3px solid var(--ht-rule); }
+.ht-tasks .ht-dialogue p, .ht-tasks .ht-result p, .ht-tasks .ht-saved p, .ht-tasks .ht-facts dd { white-space: pre-wrap; }
+.ht-tasks .ht-result pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.ht-tasks .ht-disclosure { display: block; }
+.ht-tasks .ht-disclosure > summary { font-weight: 600; }
+.ht-tasks .ht-disclosure[open] > :not(summary) { margin-top: 13px; }
+.ht-tasks .ht-error, .ht-tasks .ht-warning, .ht-tasks .ht-progress, .ht-tasks .ht-saved, .ht-tasks .ht-result { padding: 12px 14px; border-left: 3px solid var(--ht-link); background: var(--ht-subtle); }
+.ht-tasks .ht-error { border-color: var(--error, #a62b21); margin: 8px 0; }
+.ht-tasks .ht-warning { border-color: var(--warning, #a66a00); }
+.ht-tasks .ht-result, .ht-tasks .ht-saved { border-color: var(--success, #147b52); }
+.ht-tasks .ht-evidence li > span { padding-left: 12px; }
+.ht-tasks .ht-evidence dl { margin-top: 6px; }
+.ht-tasks .ht-warning ul, .ht-tasks .ht-changes ul { padding-left: 1.2em; }
+@media (max-width: 880px) { .ht-tasks .ht-columns { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) { .ht-tasks .ht-brief-grid { grid-template-columns: 1fr; } .ht-tasks .ht-head, .ht-tasks .ht-task-list li { flex-wrap: wrap; } .ht-tasks .ht-facts { grid-template-columns: minmax(0, 1fr); } .ht-tasks .ht-facts dd + dt { margin-top: 5px; } }

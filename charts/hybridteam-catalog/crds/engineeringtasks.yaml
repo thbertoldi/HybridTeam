@@ -1,0 +1,80 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: engineeringtasks.hybridteam.local
+spec:
+  group: hybridteam.local
+  scope: Namespaced
+  names:
+    kind: EngineeringTask
+    singular: engineeringtask
+    plural: engineeringtasks
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Owner, type: string, jsonPath: .spec.requestedBy}
+        - {name: Executor, type: string, jsonPath: .status.plan.agent}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [requestedBy, request, action]
+              properties:
+                requestedBy: {type: string, minLength: 1, maxLength: 180}
+                request: {type: string, minLength: 1, maxLength: 8000}
+                action: {type: string, enum: [elicit, plan, run]}
+                answers:
+                  type: array
+                  default: []
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [questionId, answer]
+                    properties:
+                      questionId: {type: string, minLength: 1, maxLength: 100}
+                      answer: {type: string, minLength: 1, maxLength: 5000}
+                brief:
+                  type: object
+                  required: [outcome, context, constraints, acceptance]
+                  properties:
+                    outcome: {type: string, minLength: 1, maxLength: 3000}
+                    context: {type: string, minLength: 1, maxLength: 3000}
+                    constraints: {type: string, minLength: 1, maxLength: 3000}
+                    acceptance: {type: string, minLength: 1, maxLength: 3000}
+                requirements:
+                  type: object
+                  required: [source, includeMarker]
+                  properties:
+                    source: {type: string, enum: [project, supplied]}
+                    report: {type: string, maxLength: 12000}
+                    record: {type: string, maxLength: 150}
+                    includeMarker: {type: boolean}
+                planRevision:
+                  type: integer
+                  minimum: 0
+                  maximum: 2147483647
+                  description: Increment on each explicit planning request to recheck live catalog and destination permissions.
+                evaluation:
+                  type: object
+                  required: [verdict, comment]
+                  properties:
+                    verdict: {type: string, enum: [accepted, needs-work]}
+                    comment: {type: string, minLength: 1, maxLength: 3000}
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+              properties:
+                phase: {type: string}
+                observedGeneration: {type: integer, format: int64}
+                executionId: {type: string}
+                run:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true

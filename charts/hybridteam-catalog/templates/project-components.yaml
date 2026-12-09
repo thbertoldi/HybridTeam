@@ -1,0 +1,194 @@
+{{- with .Values.workflow }}
+{{- if .enabled }}
+{{- $namespace := required "workflow.projectNamespace is required when enabling the project workflow" .projectNamespace }}
+{{- $entries := include "hybridteam.projectComponentSpecs" $namespace | fromYaml }}
+{{- range $name, $spec := $entries }}
+{{- if $spec.components }}
+{{- $pins := dict }}
+{{- range $component := $spec.components }}
+{{- $_ := set $pins $component (get (get $entries $component) "version") }}
+{{- end }}
+{{- $_ := set $spec "componentVersions" $pins }}
+{{- end }}
+---
+apiVersion: hybridteam.local/v1alpha1
+kind: CatalogEntry
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace | quote }}
+  labels:
+    app.kubernetes.io/part-of: hybridteam
+    hybridteam.local/dataset: demonstration
+spec:
+  enabled: true
+{{- toYaml $spec | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "hybridteam.projectComponentSpecs" }}
+ci-brief-reader:
+  category: Agent
+  displayName: Attached CI report reader
+  version: "0.2.0"
+  description: Read a CI report supplied with the task and return the check name and observed outcome.
+  reference: hybridteam://profiles/ci-brief-reader/0.2.0
+  capabilities: [ci.summarize]
+  components: [qwen-coder, kagent-default, substrate-gvisor, summarize-ci]
+  settings:
+    role: Executor
+    namespace: kagent
+    suppliedReport: Work from the text attached to the task.
+    suppliedAgent: kagent/hybridteam-ci-supplied
+    suppliedTemplate: hybridteam-ci-supplied
+    externalTools: None
+ci-summarizer:
+  category: Agent
+  displayName: CI report analyst
+  version: "0.2.0"
+  description: Extract the check and its reported outcome from one CI report. The task determines where to read the report and whether to cite its evidence marker.
+  reference: hybridteam://profiles/ci-summarizer/0.2.0
+  capabilities: [ci.summarize, ci.cite-marker, ci.read-report]
+  components: [qwen-coder, kagent-default, substrate-gvisor, summarize-ci, cite-marker, project-ci-report, read-ci-report, ci-read-grant]
+  componentConditions:
+    cite-marker: When the acceptance criteria require the evidence marker.
+    project-ci-report: When the task specifies the project-owned report.
+    read-ci-report: When the executor must retrieve the report from the project.
+    ci-read-grant: When the project authorizes the executor to retrieve its report.
+  settings:
+    role: Executor
+    namespace: kagent
+    suppliedReport: Work from the text attached to the task.
+    suppliedAgent: kagent/hybridteam-ci-supplied
+    suppliedTemplate: hybridteam-ci-supplied
+    projectReport: Read the named report through the project connector under its destination grant.
+    projectAgent: kagent/hybridteam-ci-reader
+    projectTemplate: hybridteam-ci-reader
+task-elicitor:
+  category: Agent
+  displayName: Task elicitor
+  version: "0.2.0"
+  description: Ask the developer for the missing task details and prepare an engineering brief they can confirm before selecting an executor.
+  reference: hybridteam://profiles/task-elicitor/0.2.0
+  capabilities: [task.clarify]
+  components: [qwen-coder, elicitation-harness, clarify-task]
+  settings:
+    role: Elicitation
+    input: Developer request and clarification answers
+    output: Outcome, context, operating constraints and acceptance criteria for confirmation
+    externalTools: None
+qwen-coder:
+  category: Model
+  displayName: Qwen2.5-Coder 7B
+  version: "7b"
+  description: The project model for task clarification and report analysis. Ollama serves the local quantized weights.
+  reference: ollama://qwen2.5-coder:7b@sha256:dae161e27b0e90dd1856c8bb3209201fd6736d8eb66298e75ed87571486f4364
+  capabilities: [text.generate]
+  settings:
+    provider: Ollama
+    model: qwen2.5-coder:7b
+    quantization: Q4_K_M
+    executorBinding: kagent/default-model-config
+    projectBinding: kagent/hybridteam-ci-ollama
+    projectProtocol: The CI connector adapter normalizes the model's selected read operation for the kagent tool protocol.
+kagent-default:
+  category: Harness
+  displayName: kagent default harness
+  version: "1.0.1"
+  description: Run an AgentTemplate with its model binding and expose the approved operations for that executor configuration.
+  reference: k8s://api.kagent.dev/v1alpha3/namespaces/kagent/harnesses/kagent-default
+  capabilities: [agent.execute]
+  settings:
+    harnessRef: kagent/kagent-default
+    workerPool: kagent/kagent-default
+    templateType: kagent AgentTemplate
+elicitation-harness:
+  category: Harness
+  displayName: Task clarification controller
+  version: "0.2.0"
+  description: Run a bounded clarification turn against Ollama and return structured task details for human confirmation.
+  reference: hybridteam://workflow/elicitation/0.2.0
+  capabilities: [task.dialogue]
+  settings:
+    implementation: HybridTeam workflow controller
+    responseFormat: JSON
+    externalTools: None
+substrate-gvisor:
+  category: Runtime
+  displayName: Substrate gVisor worker
+  version: "1.0.0"
+  description: Execute the configured agent in a gVisor sandbox on the project's Kubernetes infrastructure.
+  reference: k8s://ate.dev/v1/namespaces/kagent/workerpools/kagent-default
+  capabilities: [execution.isolate]
+  settings:
+    sandboxClass: gvisor
+    workerPool: kagent/kagent-default
+    workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0
+summarize-ci:
+  category: Skill
+  displayName: Extract CI outcome
+  version: "1.0.0"
+  description: Identify the named check and copy its observed outcome from the report.
+  reference: hybridteam://skills/summarize-ci/1.0.0
+  capabilities: [ci.summarize]
+  settings:
+    delivery: Executor instructions
+    instructions: Read the current report. Extract the check name and observed outcome. Preserve a passing or failing outcome as recorded. Identify missing data explicitly.
+cite-marker:
+  category: Skill
+  displayName: Cite the evidence marker
+  version: "1.0.0"
+  description: Preserve the report's marker so the activity owner can match the answer to its evidence.
+  reference: hybridteam://skills/cite-marker/1.0.0
+  capabilities: [ci.cite-marker]
+  settings:
+    delivery: Executor instructions
+    instructions: Copy the marker exactly from the current report when requested. Identify an absent marker explicitly.
+clarify-task:
+  category: Skill
+  displayName: Clarify the task brief
+  version: "1.0.0"
+  description: Identify what the developer still needs to specify before an executor can be selected.
+  reference: hybridteam://skills/clarify-task/1.0.0
+  capabilities: [task.clarify]
+  settings:
+    delivery: Elicitor instructions
+    instructions: Clarify the desired result, report source, operating constraints and evidence the developer will accept.
+project-ci-report:
+  category: KnowledgeSource
+  displayName: Project CI report
+  version: "1.0.0"
+  description: Demonstration CI record ci-run-4821. When selected as task context, the executor must retrieve the report under the project's read grant.
+  reference: k8s://core/v1/namespaces/{{ . }}/configmaps/hybridteam-ci-report
+  capabilities: [ci.source-report]
+  settings:
+    record: ci-run-4821
+    resource: {{ . }}/hybridteam-ci-report
+    key: report
+    contentType: text/plain
+read-ci-report:
+  category: Tool
+  displayName: Read project CI report
+  version: "1.0.0"
+  description: Retrieve the project-owned CI record for an executor using the MCP connector.
+  reference: k8s://api.kagent.dev/v1alpha3/namespaces/kagent/remotemcpservers/hybridteam-ci-report
+  capabilities: [ci.read-report]
+  settings:
+    protocol: Model Context Protocol
+    operation: read_ci_report
+    destination: {{ . }}/hybridteam-ci-report
+    requiredGrant: ci-read-grant
+ci-read-grant:
+  category: Permission
+  displayName: Read one CI report
+  version: "1.0.0"
+  description: The destination limits the connector identity to reading the named CI record in this namespace.
+  reference: k8s://rbac.authorization.k8s.io/v1/namespaces/{{ . }}/roles/hybridteam-ci-reader
+  capabilities: [ci.authorize-read]
+  settings:
+    subject: system:serviceaccount:{{ . }}:hybridteam-ci-reader
+    verb: get
+    resource: configmaps
+    resourceName: hybridteam-ci-report
+    namespace: {{ . | quote }}
+{{- end }}

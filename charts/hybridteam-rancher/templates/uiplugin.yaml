@@ -7,10 +7,11 @@ spec:
   plugin:
     name: hybridteam
     version: {{ .Chart.AppVersion | quote }}
-    endpoint: http://{{ .Release.Name }}.{{ .Release.Namespace }}.svc/plugin/hybridteam-{{ .Chart.AppVersion }}
-    compressedEndpoint: http://{{ .Release.Name }}.{{ .Release.Namespace }}.svc/plugin/hybridteam-{{ .Chart.AppVersion }}.tgz
+    endpoint: http://{{ .Release.Name }}.{{ .Release.Namespace }}.svc/plugin/hybridteam/{{ .Chart.AppVersion }}
+    compressedEndpoint: http://{{ .Release.Name }}.{{ .Release.Namespace }}.svc/plugin/hybridteam/{{ .Chart.AppVersion }}.tgz
     noAuth: false
     noCache: false
     metadata:
+      catalog.cattle.io/ui-extensions-version: {{ index .Chart.Annotations "catalog.cattle.io/ui-extensions-version" | quote }}
       displayName: HybridTeam
       main: hybridteam-{{ .Chart.AppVersion }}.umd.min.js

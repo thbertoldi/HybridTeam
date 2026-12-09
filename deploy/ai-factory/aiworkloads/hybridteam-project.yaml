@@ -1,0 +1,16 @@
+apiVersion: ai-factory.suse.com/v1alpha1
+kind: AIWorkload
+metadata:
+  name: hybridteam-project
+  namespace: default
+spec:
+  displayName: HybridTeam
+  source:
+    sourceType: Blueprint
+    blueprint:
+      name: hybridteam
+      version: 0.2.1
+  targetNamespace: hybridteam-system
+  targetClusters:
+    - local
+  deployStrategy: FleetBundle

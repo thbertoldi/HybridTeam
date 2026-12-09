@@ -5,3 +5,11 @@ Read the catalog in this namespace:
 Grant access to a project with a namespace RoleBinding to {{ .Release.Name }}-reader,
 {{ .Release.Name }}-curator, or {{ .Release.Name }}-reviewer.
 Check status.observedGeneration against metadata.generation before using a review.
+{{ if semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version }}
+Case review requires the case-reviews.hybridteam.local admission policy and binding.
+After upgrading the chart, apply the catalog CRD schema as described in docs/catalog.md.
+Only a current Approved decision with the authenticated reviewer's status.approvedBy
+makes a Case eligible for reuse.
+{{ else }}
+Authenticated Case review and reuse require Kubernetes 1.30 or newer.
+{{ end }}

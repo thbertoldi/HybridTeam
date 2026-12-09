@@ -28,6 +28,9 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools"))
+from serve_charts import resources as chart_repository_resources
+
 AI_FACTORY = ROOT / "deploy" / "ai-factory"
 STAGED = ROOT / ".upstream-work"
 HELM = os.getenv("HELM") or (str(STAGED / "helm3") if (STAGED / "helm3").is_file() else "helm")
@@ -38,7 +41,7 @@ SCHEMAS = {
     "blueprintcatalogs": "188e6e280d3d5694563b6aa0c489c6fe3abfc50fe0d43cd6da526b1868be844c",
 }
 EXPECTED = {
-    "hybridteam-catalog": "0.1.0",
+    "hybridteam-catalog": "0.2.1",
     "kagent": "1.0.1",
     "kagent-crds": "1.0.1",
     "substrate": "1.0.0",
@@ -147,7 +150,9 @@ def chart_ref(repo_url, chart_name):
     return None
 
 
-def find_catalog_chart(args):
+def find_catalog_chart(args, version=None):
+    if version is not None and version != EXPECTED["hybridteam-catalog"]:
+        return AI_FACTORY / "releases" / f"hybridteam-catalog-{version}.tgz"
     if args.catalog_chart:
         return Path(args.catalog_chart).expanduser().resolve()
     return ROOT / "charts" / "hybridteam-catalog"
@@ -162,7 +167,6 @@ def validate_blueprints(args):
         return [], {}
     repos = load_clusterrepos()
     blueprints = []
-    chart_versions = {}
 
     for path in sorted((AI_FACTORY / "blueprints").glob("*.yaml")):
         docs = load_documents(path)
@@ -194,18 +198,15 @@ def validate_blueprints(args):
         for component in spec["components"]:
             chart = component["chartName"]
             version = component["chartVersion"]
-            chart_versions.setdefault(chart, set()).add(version)
             if component["chartRepo"] not in repos:
                 fail(f"{path.name}: chartRepo {component['chartRepo']!r} has no ClusterRepo")
-            if version != EXPECTED.get(chart):
-                fail(f"{path.name}: {chart} pinned to {version}, expected {EXPECTED.get(chart)}")
+            expected = spec["version"] if chart == "hybridteam-catalog" else EXPECTED.get(chart)
+            if version != expected:
+                fail(f"{path.name}: {chart} pinned to {version}, expected {expected}")
 
     expected_catalog_url = "http://hybridteam-charts.hybridteam-charts.svc"
     if repos.get("hybridteam-catalog") != expected_catalog_url:
         fail(f"hybridteam-catalog ClusterRepo must default to {expected_catalog_url}")
-    for chart, versions in sorted(chart_versions.items()):
-        if len(versions) > 1:
-            fail(f"{chart} has inconsistent pins: {sorted(versions)}")
 
     if (AI_FACTORY / "catalogs").exists():
         blueprint_names = {
@@ -228,7 +229,6 @@ def validate_blueprints(args):
 
 
 def validate_pins(repos, args):
-    catalog = find_catalog_chart(args)
     seen = set()
     for path in sorted((AI_FACTORY / "blueprints").glob("*.yaml")):
         for bp in load_documents(path):
@@ -239,7 +239,8 @@ def validate_pins(repos, args):
                 seen.add(key)
                 repo, chart, version = key
                 if repo == "hybridteam-catalog":
-                    if not (catalog / "Chart.yaml").exists():
+                    catalog = find_catalog_chart(args, version)
+                    if not catalog.exists():
                         block(f"catalog chart missing at {catalog}")
                         continue
                     result = run([HELM, "show", "chart", str(catalog)])
@@ -265,10 +266,10 @@ def render_component(component, repos, args):
     namespace = component["targetNamespace"]
     release = component.get("releaseName", chart)
     values = component.get("values") or {}
-    catalog = find_catalog_chart(args)
 
     if component["chartRepo"] == "hybridteam-catalog":
-        if not (catalog / "Chart.yaml").exists():
+        catalog = find_catalog_chart(args, version)
+        if not catalog.exists():
             block(f"{chart}: catalog chart missing at {catalog}")
             return
         chart_source = str(catalog)
@@ -340,14 +341,10 @@ def validate_local_repo(args):
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
         repo.mkdir()
-        for chart in (catalog, rancher):
-            result = run([HELM, "package", str(chart), "-d", str(repo)])
-            if result.returncode != 0:
-                fail(f"helm package {chart.name} failed: {result.stderr.strip()}")
-                return
-        result = run([HELM, "repo", "index", str(repo)])
-        if result.returncode != 0:
-            fail(f"helm repo index failed: {result.stderr.strip()}")
+        try:
+            chart_repository_resources(repo, catalog_chart=catalog, helm=HELM)
+        except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+            fail(f"packaging the cluster chart repository failed: {exc}")
             return
 
         with socket.socket() as sock:
@@ -372,18 +369,24 @@ def validate_local_repo(args):
                 return
             pull_dir = Path(tmp) / "pull"
             pull_dir.mkdir()
-            for chart, namespace in ((catalog, "hybridteam"), (rancher, "cattle-ui-plugin-system")):
-                result = run([HELM, "pull", chart.name, "--repo", url, "--version", "0.1.0", "-d", str(pull_dir)])
+            index = load_documents(repo / "index.yaml")[0]["entries"]
+            for chart, entry in ((name, release) for name, releases in index.items() for release in releases):
+                version = entry["version"]
+                namespace = "cattle-ui-plugin-system" if chart == rancher.name else "hybridteam-system"
+                result = run([HELM, "pull", chart, "--repo", url, "--version", version, "-d", str(pull_dir)])
                 if result.returncode != 0:
-                    fail(f"helm pull {chart.name} from local HTTP repo failed: {result.stderr.strip()}")
+                    fail(f"helm pull {chart} from local HTTP repo failed: {result.stderr.strip()}")
                     return
-                package = next(pull_dir.glob(f"{chart.name}-0.1.0.tgz"), None)
-                if not package:
-                    fail(f"local HTTP repo did not return {chart.name}-0.1.0.tgz")
+                package = pull_dir / f"{chart}-{version}.tgz"
+                if not package.is_file():
+                    fail(f"local HTTP repo did not return {package.name}")
                     return
-                result = run([HELM, "template", chart.name, str(package), "--namespace", namespace, "--include-crds"])
+                if hashlib.sha256(package.read_bytes()).hexdigest() != entry["digest"]:
+                    fail(f"digest mismatch for {package.name}")
+                    return
+                result = run([HELM, "template", chart, str(package), "--namespace", namespace, "--include-crds"])
                 if result.returncode != 0:
-                    fail(f"rendering pulled {chart.name} failed: {result.stderr.strip()}")
+                    fail(f"rendering pulled {package.name} failed: {result.stderr.strip()}")
                     return
             print(f"PASS: local HTTP chart repository served and rendered both product charts ({url})")
         finally:

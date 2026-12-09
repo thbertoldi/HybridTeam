@@ -29,7 +29,7 @@ spec:
                 displayName: {type: string, minLength: 1, maxLength: 160}
                 category:
                   type: string
-                  enum: [Agent, Runtime, Harness, Model, Skill, Tool, KnowledgeSource, Case]
+                  enum: [Agent, Runtime, Harness, Model, Skill, Tool, KnowledgeSource, Permission, Integration, Case]
                 version: {type: string, minLength: 1, maxLength: 254}
                 reference:
                   type: string
@@ -37,11 +37,44 @@ spec:
                   maxLength: 2048
                   description: Revision, URI or digest identifying a component. Never store access credentials here.
                 description: {type: string, maxLength: 4096}
+                enabled:
+                  type: boolean
+                  description: Whether the project offers this entry to its planner. Destination grants and Case approvals are checked separately.
+                capabilities:
+                  type: array
+                  maxItems: 64
+                  x-kubernetes-list-type: set
+                  items: {type: string, minLength: 1, maxLength: 160}
+                components:
+                  type: array
+                  maxItems: 64
+                  x-kubernetes-list-type: set
+                  description: Catalog entry names in this namespace that the profile can include.
+                  items: {type: string, minLength: 1, maxLength: 253, pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'}
+                componentVersions:
+                  type: object
+                  maxProperties: 64
+                  description: Catalog version expected for each named component.
+                  additionalProperties: {type: string, minLength: 1, maxLength: 254}
+                componentConditions:
+                  type: object
+                  maxProperties: 64
+                  description: Task condition that calls for an optional component.
+                  additionalProperties: {type: string, minLength: 1, maxLength: 512}
+                settings:
+                  type: object
+                  maxProperties: 64
+                  description: Public instructions and configuration values for inspection. Credential material belongs outside the catalog.
+                  additionalProperties: {type: string, maxLength: 4096}
             status:
               type: object
               required: [decision, observedGeneration]
               properties:
                 decision: {type: string, enum: [Approved, Rejected]}
+                approvedBy:
+                  type: string
+                  minLength: 1
+                  description: Kubernetes username of the reviewer. Case admission verifies it against the authenticated request.
                 observedGeneration:
                   type: integer
                   format: int64

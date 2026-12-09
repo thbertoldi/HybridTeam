@@ -29,12 +29,33 @@ case "${1:-status}" in
     shift
     exec kubectl "$@"
     ;;
+  links)
+    origin="${RANCHER_URL:-https://127.0.0.1:19443}"
+    cluster="${RANCHER_CLUSTER_ID:-}"
+    namespace="${HYBRIDTEAM_NAMESPACE:-hybridteam-demo}"
+    receipt="$state/factory-demo/factory-receipt.json"
+    if [[ -z "$cluster" && -r "$receipt" ]]; then
+      cluster=$(jq -er '.clusterId' "$receipt")
+    fi
+    if [[ -z "$cluster" ]]; then
+      echo "Set RANCHER_CLUSTER_ID to the target ID in Cluster Explorer." >&2
+      exit 1
+    fi
+    dashboard="${origin%/}/dashboard/c"
+    project="$dashboard/$cluster/hybridteam"
+    printf 'Blueprints  %s\nWorkloads   %s\nAgents      %s\nCatalog     %s\nTasks       %s\n' \
+      "$dashboard/local/suseai/blueprints" "$dashboard/local/suseai/workloads" \
+      "$project/agents" "$project/catalog" "$project/tasks"
+    tasks=$(kubectl --request-timeout=8s -n "$namespace" get engineeringtasks.hybridteam.local -o json)
+    jq -r --arg url "$project/tasks?task=" \
+      '.items[] | "\(.status.plan.agent // "Task") (\(.status.phase // "Submitted"))  \($url)\(.metadata.name | @uri)"' <<<"$tasks"
+    ;;
   kagent)
     shift
     exec "$state/bin/kagent" --config "$state/kagent-cli.yaml" "$@"
     ;;
   *)
-    echo "Usage: $0 {status|start|stop|kubectl|kagent}" >&2
+    echo "Usage: $0 {status|start|stop|kubectl|kagent|links}" >&2
     exit 2
     ;;
 esac
