@@ -1,4 +1,4 @@
-"""Execute the confirmed CI profile through kagent's Substrate-backed Agent."""
+"""Execute the confirmed project profile through kagent's Substrate-backed Agent."""
 
 import hashlib
 import json
@@ -58,27 +58,38 @@ def runtime_object(kind, name, group="api.kagent.dev/v1alpha3"):
     return kube("/apis/" + group + "/namespaces/kagent/" + kind + "/" + quote(name, safe=""))
 
 
+def endpoint(url):
+    target = urlsplit(url)
+    host = target.hostname or ""
+    answers = socket.getaddrinfo(host.rstrip(".") + "." if not re.fullmatch(r"[0-9.]+", host) else host,
+                                 target.port, type=socket.SOCK_STREAM)
+    return target.scheme, target.path, {answer[4][:2] for answer in answers}
+
+
 def resolve(configuration, namespace):
     source = configuration["source"]
     settings = configuration.get("agentSettings") or configuration.get("executor", {}).get("settings") or {}
-    variant = "project" if source == "project" else "supplied"
-    name = settings.get(variant + "Template", "hybridteam-ci-reader" if source == "project" else "hybridteam-ci-supplied")
-    name = name.removeprefix("kagent/")
-    expected_name = "hybridteam-ci-reader" if source == "project" else "hybridteam-ci-supplied"
+    targets = {"brief": ("brief", "hybridteam-engineering"), "supplied": ("supplied", "hybridteam-ci-supplied"),
+               "project": ("project", "hybridteam-ci-reader")}
+    require(source in targets, "The project has no runtime binding for this delivery mode.")
+    variant, expected_name = targets[source]
+    name = settings.get(variant + "Template", expected_name).removeprefix("kagent/")
     profile_agent = settings.get(variant + "Agent", name).removeprefix("kagent/")
-    require(name == profile_agent == expected_name and settings.get("namespace", "kagent") == "kagent"
+    allowed = {"hybridteam-engineering", "hybridteam-engineering-compatible"} if source == "brief" else {expected_name}
+    require(name == profile_agent and name in allowed and settings.get("namespace", "kagent") == "kagent"
             and configuration.get("templateRef", "kagent/" + name) == "kagent/" + name,
-            "This profile references a template outside the certified project CI executors.")
+            "The profile references an agent or template outside the verified project bindings.")
     agent = runtime_object("agents", name)
     template = runtime_object("agenttemplates", name)
     for obj in (agent, template):
         require(obj["metadata"].get("annotations", {}).get("hybridteam.local/project") == namespace,
                 "The runtime binding belongs to a different project.")
     status = agent.get("status", {})
-    require(any(c["type"] == "Ready" and c["status"] == "True" and
-                c.get("observedGeneration") == agent["metadata"]["generation"] for c in status.get("conditions", []))
-            and status.get("latestSuccessfulRevision") and status["latestSuccessfulRevision"] == status.get("desiredRevision"),
-            "The selected kagent revision is not ready on Substrate.")
+    current = {c["type"] for c in status.get("conditions", []) if c["status"] == "True" and
+               c.get("observedGeneration") == agent["metadata"]["generation"]}
+    require({"Ready", "EgressPoliciesApplied"} <= current and status.get("latestSuccessfulRevision") and
+            status["latestSuccessfulRevision"] == status.get("desiredRevision"),
+            "The selected revision and its destination egress policy must both be ready on Substrate.")
     require(agent["spec"]["template"]["ref"]["name"] == name, "The Agent selects a different template.")
     model = component(configuration, "Model")
     model_key = template["spec"]["modelConfig"]["name"]
@@ -90,23 +101,35 @@ def resolve(configuration, namespace):
             "The running model or provider differs from the catalog.")
     base = os.environ["OLLAMA_URL"].rstrip("/")
     model_host = model_spec.get("ollama", {}).get("host", "").rstrip("/")
-    if source == "project":
-        require(model_host == f"http://hybridteam-ci-ollama.{namespace}.svc.cluster.local:8080" and
+    if model_spec["provider"] == "OpenAI":
+        model_host = model_spec.get("openAI", {}).get("baseUrl", "").rstrip("/")
+        require(source == "brief" and model_host.endswith("/v1") and
+                endpoint(model_host.removesuffix("/v1")) == endpoint(base) and
+                model_spec["openAI"].get("apiFormat", "chatCompletions") == "chatCompletions" and
+                model_config["metadata"].get("annotations", {}).get("hybridteam.local/project") == namespace,
+                "The OpenAI-compatible runtime must use the configured project model endpoint and protocol.")
+    elif source == "project" or (source == "brief" and model_spec["provider"] == "Ollama"):
+        adapter = "hybridteam-ci-ollama" if source == "project" else "hybridteam-engineering-ollama"
+        require(model_host == f"http://{adapter}.{namespace}.svc.cluster.local:8080" and
                 model_config["metadata"].get("annotations", {}).get("hybridteam.local/model-upstream") == base,
-                "The project model binding differs from the selected protocol adapter or its Ollama service.")
+                "The live model binding differs from the selected protocol adapter or its upstream service.")
     else:
-        def endpoint(url):
-            target = urlsplit(url)
-            host = target.hostname or ""
-            answers = socket.getaddrinfo(host.rstrip(".") + "." if not re.fullmatch(r"[0-9.]+", host) else host,
-                                         target.port, type=socket.SOCK_STREAM)
-            return target.scheme, target.path, {answer[4][:2] for answer in answers}
         require(endpoint(base) == endpoint(model_host), "The template and verifier refer to different Ollama endpoints.")
+    model_settings = model["settings"]
+    if model_settings.get("endpoint"):
+        require(model_settings["endpoint"].rstrip("/") == model_host,
+                "The registered model endpoint differs from the materialized ModelConfig.")
+    if model_settings.get("api"):
+        api = {"OpenAI": "OpenAI-compatible", "Ollama": "Ollama"}.get(model_spec["provider"])
+        require(api == model_settings["api"], "The registered inference API differs from the runtime provider.")
+    if model_settings.get("credentialSecret"):
+        require(model_settings["credentialSecret"] == model_spec.get("apiKeySecret"),
+                "The registered credential reference differs from the ModelConfig.")
     harness_key = agent["spec"]["harnessRef"]["name"]
     harness = component(configuration, "Harness")["settings"]
     require(harness["harnessRef"] == "kagent/" + harness_key, "The Agent selects a different harness.")
     harness_object = runtime_object("harnesses", harness_key)
-    require("kagent" in harness_object["spec"], "The CI adapter requires the native kagent harness.")
+    require("kagent" in harness_object["spec"], "The project adapter requires the native kagent harness.")
     worker_key = harness_object["spec"]["substrate"]["workerPoolRef"]["name"]
     runtime = component(configuration, "Runtime")["settings"]
     require(runtime["workerPool"] == harness["workerPool"] == "kagent/" + worker_key,
@@ -160,8 +183,15 @@ def prompt_for(task, configuration, execution_id):
         require(guidance, "A selected skill has no executable instructions.")
         skills.append({"name": skill["name"], "version": skill["version"], "instructions": guidance,
                        "sha256": hashlib.sha256(guidance.encode()).hexdigest()})
-    require(skills, "The confirmed configuration has no CI analysis skill.")
+    require(skills, "The confirmed configuration has no executable skill.")
     requirements = task["requirements"]
+    if configuration["source"] == "brief":
+        payload = {"brief": task["brief"], "materials": requirements.get("materials", ""),
+                   "skills": [s["instructions"] for s in skills]}
+        native = component(configuration, "Model")["settings"]["provider"] == "Ollama"
+        prompt = ("Write the complete requested deliverable from the following brief and project skills."
+                  if native else 'Return JSON with "artifact" containing the complete deliverable and "missingInput" empty when sufficient.')
+        return prompt + "\n" + json.dumps(payload, ensure_ascii=False), skills
     fields = {"request": task.get("request", ""), "brief": task["brief"], "skills": [s["instructions"] for s in skills],
               "includeMarker": configuration.get("includeMarker") is True}
     if configuration["source"] == "project":
@@ -249,9 +279,43 @@ def report_checks(report, result, include_marker):
     return checks
 
 
+def question_message(raw):
+    """Recognize a serialized question tool request in a legacy free-text receipt."""
+    try:
+        call = json.loads(raw)
+    except (TypeError, ValueError):
+        return ""
+    if isinstance(call, dict) and call.get("name") == "ask_user" and isinstance(call.get("arguments"), dict):
+        return str(call["arguments"].get("questions") or "The executor requested clarification.")[:1200]
+    return ""
+
+
+def engineering_delivery(raw, state):
+    if state in ("TASK_STATE_INPUT_REQUIRED", "TASK_STATE_AUTH_REQUIRED"):
+        return "", raw or state
+    if state != "TASK_STATE_COMPLETED":
+        return "", ""
+    # kagent may present the same structured result as both a status message and an artifact.
+    try:
+        remaining = raw.strip()
+        value, end = json.JSONDecoder().raw_decode(remaining)
+        duplicate = remaining[end:].strip()
+        if duplicate and json.loads(duplicate) != value:
+            return "", ""
+    except (TypeError, ValueError):
+        return "", ""
+    if not isinstance(value, dict) or set(value) != {"artifact", "missingInput"}:
+        return "", question_message(raw)
+    artifact, missing = value["artifact"], value["missingInput"]
+    if not isinstance(artifact, str) or not isinstance(missing, str):
+        return "", ""
+    question = missing.strip() or question_message(artifact)
+    return ("", question[:1200]) if question else (artifact.strip(), "")
+
+
 def run_task(task, configuration, namespace, execution_id):
     source = configuration.get("source")
-    require(configuration.get("ready") and source in ("supplied", "project") and source == task["requirements"].get("source"),
+    require(configuration.get("ready") and source in ("supplied", "project", "brief") and source == task["requirements"].get("source"),
             "A confirmed project configuration is required.")
     runtime = resolve(configuration, namespace)
     prompt, skills = prompt_for(task, configuration, execution_id)
@@ -264,7 +328,20 @@ def run_task(task, configuration, namespace, execution_id):
     evidence = []
     report = task["requirements"].get("report", "") if source == "supplied" else ""
     calls = turn.get("tool_calls", [])
-    if source == "supplied":
+    missing_input = ""
+    if source == "brief":
+        artifact, missing_input = engineering_delivery(turn.get("reply") or "", turn["state"])
+        result = artifact or missing_input or result
+        material = task["requirements"].get("materials", "")
+        evidence.append({"operation": "Deliver the engineering artifact in the task", "outcome": turn["state"],
+                         "materialsSHA256": hashlib.sha256(material.encode()).hexdigest(),
+                         "promptSHA256": hashlib.sha256(prompt.encode()).hexdigest(), "outputContract": "artifact-and-missing-input",
+                         "toolCalls": len(calls)})
+        checks.extend([{"label": "Artifact returned for owner review", "passed": complete and bool(artifact) and not missing_input,
+                        "expected": task["brief"]["acceptance"], "observed": "Requires owner evaluation"},
+                       {"label": "Only supplied materials used by the tool-free agent", "passed": not calls,
+                        "expected": 0, "observed": len(calls)}])
+    elif source == "supplied":
         evidence.append({"operation": "Receive supplied report", "outcome": "Supplied in the task",
                          "sha256": hashlib.sha256(report.encode()).hexdigest(), "toolCalls": len(calls)})
         checks.append({"label": "Supplied mode used no external tools", "passed": not calls, "expected": 0, "observed": len(calls)})
@@ -300,7 +377,8 @@ def run_task(task, configuration, namespace, execution_id):
         checks.append({"label": "Project report retrieved with the destination's read-only grant", "passed": bool(report),
                        "expected": "Recorded tool call, 200 read and 403 for both scope probes",
                        "observed": "Matched destination receipt" if report else "No matching destination receipt"})
-    checks.extend(report_checks(report, result, configuration.get("includeMarker", False)))
+    if source != "brief":
+        checks.extend(report_checks(report, result, configuration.get("includeMarker", False)))
     usage = {}
     try:
         raw_task = rpc("/agents/" + runtime["agent"], "GetTask", {"id": task_id})
@@ -309,4 +387,4 @@ def run_task(task, configuration, namespace, execution_id):
         pass
     return {**runtime, "executionId": execution_id, "sessionId": session_id, "taskId": task_id, "actor": "kagent/session-" + session_id,
             "state": turn["state"], "result": result, "skills": skills, "evidence": evidence, "usage": usage,
-            "toolCalls": calls, "checks": checks}
+            "toolCalls": calls, "checks": checks, **({"missingInput": missing_input} if missing_input else {})}

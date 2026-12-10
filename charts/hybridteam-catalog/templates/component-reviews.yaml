@@ -1,0 +1,45 @@
+{{- if semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: component-reviews.hybridteam.local
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["hybridteam.local"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["catalogentries", "catalogentries/status"]
+        scope: Namespaced
+  matchConditions:
+    - name: governed-component
+      expression: "object.spec.category != 'Case' && has(object.spec.reviewRequired) && object.spec.reviewRequired"
+  variables:
+    - name: review
+      expression: "has(request.subResource) && request.subResource == 'status' && has(object.status)"
+  validations:
+    - expression: >-
+        !variables.review || (has(object.status.approvedBy) &&
+        object.status.approvedBy == request.userInfo.username && request.userInfo.username != '' &&
+        !request.userInfo.username.startsWith('system:') && 'system:authenticated' in request.userInfo.groups &&
+        !request.userInfo.groups.exists(g, g in ['system:unauthenticated','system:serviceaccounts','system:nodes']))
+      message: A component decision must identify the authenticated human reviewer.
+      reason: Forbidden
+    - expression: "!variables.review || object.status.observedGeneration == oldObject.metadata.generation"
+      message: A component decision must assess the current generation.
+      reason: Forbidden
+    - expression: >-
+        variables.review || !has(object.status) || object.spec == oldObject.spec ||
+        object.status.observedGeneration < object.metadata.generation
+      message: A component specification change requires a new review.
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: component-reviews.hybridteam.local
+spec:
+  policyName: component-reviews.hybridteam.local
+  validationActions: [Deny]
+{{- end }}

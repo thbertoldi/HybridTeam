@@ -12,8 +12,17 @@ from urllib.parse import quote, urlsplit
 import httpx
 from fastapi import HTTPException
 
-RUN_REFERENCE = re.compile(r"^HybridTeam-Run:[ \t]*(ht-[0-9a-f]{22})[ \t]*$", re.I | re.M)
+from .review import component_guard, reviewed
+
+RUN_REFERENCE = re.compile(r"^HybridTeam-Run:[ \t]*(ht-[0-9a-f]{22})[ \t]*$", re.IGNORECASE | re.MULTILINE)
 SLUG = re.compile(r"^[\w.-]+(?:/[\w.-]+)*$", re.ASCII)
+
+
+class SourceReviewRequired(HTTPException):
+    def __init__(self):
+        super().__init__(
+            409, "This activity source needs an enabled, approved catalog revision for this destination."
+        )
 
 
 def identifiers(text):
@@ -61,9 +70,73 @@ class Sources:
 
     def options(self):
         return [
-            {"id": s["id"], "name": s["name"], "kind": s["kind"], "projects": list(s.get("projects", {}))}
+            {
+                "id": s["id"],
+                "name": s["name"],
+                "kind": s["kind"],
+                "projects": list(s.get("projects", {})),
+            }
             for s in self.sites.values()
         ]
+
+    def catalog_source(self, entry, namespace):
+        spec, meta = entry.get("spec", {}), entry.get("metadata", {})
+        settings = spec.get("settings", {})
+        if (
+            spec.get("category") != "Integration"
+            or settings.get("purpose") != "activity"
+            or spec.get("reviewRequired") is not True
+            or spec.get("enabled") is not True
+            or meta.get("namespace") != namespace
+            or not reviewed(entry)
+        ):
+            return None
+        scope = {
+            "site": settings.get("site", ""),
+            "project": settings.get("project", ""),
+            "ref": settings.get("ref", ""),
+        }
+        try:
+            self.validate(scope["site"], scope["project"], scope["ref"])
+        except HTTPException:
+            return None
+        return {
+            **scope,
+            "displayName": spec["displayName"],
+            "catalogRevision": {
+                "name": meta["name"],
+                "uid": meta["uid"],
+                "generation": meta["generation"],
+                "version": spec["version"],
+            },
+        }
+
+    def catalog_options(self, rancher, token):
+        if not component_guard(rancher, token):
+            return []
+        return [
+            option
+            for item in rancher.items(token, "catalogentries")
+            if (option := self.catalog_source(item, rancher.namespace))
+        ]
+
+    def require_revision(self, rancher, token, revision, scope):
+        if not component_guard(rancher, token):
+            raise SourceReviewRequired()
+        path = rancher.project + "/catalogentries/" + quote(revision["name"], safe="")
+        try:
+            entry = rancher.call("GET", path, token)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                raise SourceReviewRequired() from exc
+            raise
+        option = self.catalog_source(entry, rancher.namespace)
+        if (
+            not option
+            or option["catalogRevision"] != revision
+            or any(option[key] != scope[key] for key in ("site", "project", "ref"))
+        ):
+            raise SourceReviewRequired()
 
     def validate(self, site_id, project, ref):
         site = self.sites.get(site_id)
@@ -144,7 +217,9 @@ class Sources:
                 path = "/repos/" + quote(project, safe="/")
                 params = {"sha": cfg["ref"]} if cfg["ref"] else {}
                 commits = get(path + "/commits", per_page=50, **params)
-                issues = get(path + "/issues", per_page=50, state="all", sort="updated", direction="desc")
+                issues = get(
+                    path + "/issues", per_page=50, state="all", sort="updated", direction="desc"
+                )
                 records = []
                 for c in commits:
                     message = c["commit"]["message"]
@@ -254,15 +329,24 @@ class Sources:
                 values.append(item("commit", sha, title, body + "\n" + notes, date))
         return values
 
-    def sync(self, store, connection):
+    def sync(self, store, key, rancher, token, *, schedule=None):
+        rows = store.connections(key)
+        connection = rows[0] if rows else None
         if not connection or not connection["enabled"]:
             raise HTTPException(409, "This connection is offline.")
+        revision = connection.get("catalogRevision")
+        if schedule is not None and revision != schedule.get("catalogRevision"):
+            raise SourceReviewRequired()
+        if revision:
+            self.require_revision(rancher, token, revision, connection)
         try:
             records = self.read(connection)
         except (KeyError, TypeError, IndexError, AttributeError) as exc:
             raise HTTPException(502, "The provider returned an unexpected activity format.") from exc
         from .store import now
 
+        if revision:
+            self.require_revision(rancher, token, revision, connection)
         with store.db(write=True) as db:
             current = db.execute(
                 "SELECT revision,enabled FROM connections WHERE id=?", (connection["id"],)

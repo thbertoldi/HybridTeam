@@ -40,6 +40,9 @@ spec:
                 enabled:
                   type: boolean
                   description: Whether the project offers this entry to its planner. Destination grants and Case approvals are checked separately.
+                reviewRequired:
+                  type: boolean
+                  description: Require an authenticated project reviewer to approve this exact component generation before use.
                 capabilities:
                   type: array
                   maxItems: 64
@@ -74,7 +77,7 @@ spec:
                 approvedBy:
                   type: string
                   minLength: 1
-                  description: Kubernetes username of the reviewer. Case admission verifies it against the authenticated request.
+                  description: Kubernetes username of the reviewer. Admission verifies the authenticated identity for Cases and governed components.
                 observedGeneration:
                   type: integer
                   format: int64

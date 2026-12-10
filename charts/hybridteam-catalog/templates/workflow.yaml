@@ -44,11 +44,11 @@ metadata:
 rules:
   - apiGroups: ["api.kagent.dev"]
     resources: ["agents", "agenttemplates"]
-    resourceNames: ["hybridteam-ci-supplied", "hybridteam-ci-reader"]
+    resourceNames: ["hybridteam-ci-supplied", "hybridteam-ci-reader", "hybridteam-engineering", "hybridteam-engineering-compatible"]
     verbs: ["get"]
   - apiGroups: ["api.kagent.dev"]
     resources: ["modelconfigs", "harnesses", "remotemcpservers"]
-    resourceNames: ["default-model-config", "hybridteam-ci-ollama", "kagent-default", "hybridteam-ci-report"]
+    resourceNames: ["default-model-config", "hybridteam-engineering-ollama", "hybridteam-engineering-compatible", "hybridteam-ci-ollama", "kagent-default", "hybridteam-ci-report"]
     verbs: ["get"]
   - apiGroups: ["ate.dev"]
     resources: ["workerpools"]
@@ -189,6 +189,7 @@ spec:
           env:
             - {name: PROJECT_NAMESPACE, value: {{ $project | quote }}}
             - {name: OLLAMA_URL, value: {{ .Values.workflow.ollamaURL | quote }}}
+            - {name: ORGANIZATIONAL_MEMORY, value: {{ .Values.workflow.organizationalMemory | quote }}}
             - {name: MODEL, value: {{ .Values.workflow.model | quote }}}
             - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
           readinessProbe:
@@ -203,8 +204,11 @@ spec:
             capabilities: {drop: ["ALL"]}
           volumeMounts:
             - {name: scripts, mountPath: /app, readOnly: true}
+            - {name: catalog-baseline, mountPath: /etc/hybridteam/catalog, readOnly: true}
             - {name: temp, mountPath: /tmp}
       volumes:
+        - name: catalog-baseline
+          configMap: {name: {{ .Release.Name }}-catalog-baseline}
         - name: scripts
           configMap: {name: {{ $service }}}
         - name: temp

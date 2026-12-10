@@ -12,6 +12,7 @@
   }
   function requirementsOf(task) {
     const saved = task.spec.requirements || task.status?.suggestedRequirements || {};
+    if (saved.source === "brief") return { source: "brief", materials: saved.materials || "", preferredAgent: saved.preferredAgent || "", requiredSkills: [...(saved.requiredSkills || [])] };
     return { source: saved.source || "supplied", report: saved.report || "", record: saved.record || exampleRecord, includeMarker: saved.includeMarker === true };
   }
   function valueText(value) { return typeof value === "object" && value !== null ? JSON.stringify(value, null, 2) : String(value ?? ""); }
@@ -91,7 +92,7 @@
       },
       validBrief() {
         return Object.keys(briefLabels).every(key => this.brief[key]?.trim()) &&
-          (this.requirements.source === "project" ? !!this.requirements.record?.trim() : !!this.requirements.report?.trim());
+          (this.requirements.source === "brief" || (this.requirements.source === "project" ? !!this.requirements.record?.trim() : !!this.requirements.report?.trim()));
       }
     },
     created() { this.refresh(); },
@@ -182,7 +183,8 @@
         if (!this.validBrief || !["AwaitingConfirmation", "Planned", "Blocked", "Failed"].includes(this.phase)) return;
         const r = this.requirements;
         const brief = Object.fromEntries(Object.entries(this.brief).map(([key, value]) => [key, value.trim()]));
-        const requirements = { source: r.source, report: r.source === "supplied" ? r.report.trim() : "", record: r.source === "project" ? r.record.trim() : "", includeMarker: r.includeMarker };
+        const requirements = r.source === "brief" ? { ...r } : { source: r.source, report: r.source === "supplied" ? r.report.trim() : "", record: r.source === "project" ? r.record.trim() : "", includeMarker: r.includeMarker };
+        for (const key of Object.keys(this.task.spec.requirements || {})) if (!(key in requirements)) requirements[key] = null;
         const planRevision = (this.task.spec.planRevision || 0) + 1;
         this.save({ action: "plan", planRevision, brief, requirements }, "build the task plan");
       },
@@ -217,8 +219,20 @@
       },
       inputs() {
         const r = this.requirements;
+        const options = this.status.executorChoices;
+        const mode = options && field("Delivery mode", h("select", { value: r.source === "brief" ? "brief" : "report", disabled: this.locked,
+          onChange: e => { this.requirements = e.target.value === "brief" ? { source: "brief", materials: "", preferredAgent: "", requiredSkills: [] } :
+            { source: "supplied", report: "", record: "", includeMarker: false }; } }, [
+          h("option", { value: "brief" }, "Engineering deliverable from supplied materials"), h("option", { value: "report" }, "Extract the outcome of a CI report")]));
+        if (r.source === "brief") return h("div", { class: "ht-form" }, [mode,
+          field("Supporting material (optional)", h("textarea", { value: r.materials, rows: 4, maxlength: 12000, disabled: this.locked, onInput: e => { r.materials = e.target.value; } })),
+          field("Executor profile", h("select", { value: r.preferredAgent, disabled: this.locked, onChange: e => { r.preferredAgent = e.target.value; } },
+            [h("option", { value: "" }, "Choose from the task requirements"), ...Object.entries(options?.agents || {}).map(([key, title]) => h("option", { value: key }, title))])),
+          disclosure("Require specific skills", Object.entries(options?.skills || {}).map(([name, skill]) => h("label", { class: "ht-option" }, [
+            h("input", { type: "checkbox", checked: r.requiredSkills.includes(name), disabled: this.locked,
+              onChange: e => { r.requiredSkills = e.target.checked ? [...r.requiredSkills, name] : r.requiredSkills.filter(s => s !== name); } }), skill.label])))]);
         const project = r.source === "project";
-        return h("div", { class: "ht-form ht-inputs" }, [
+        return h("div", { class: "ht-form ht-inputs" }, [mode,
           h("fieldset", [h("legend", "Report source"), h("div", { class: "ht-options" }, [["supplied", "Supplied report"], ["project", "Project record"]].map(([value, label]) =>
             h("label", { class: "ht-option" }, [h("input", { type: "radio", name: "report-source", checked: r.source === value, disabled: this.locked, onChange: () => { r.source = value; } }), label])))]),
           project ? field("Project record name", h("input", { type: "text", value: r.record, maxlength: 150, disabled: this.locked, onInput: e => { r.record = e.target.value; } }),
@@ -241,7 +255,11 @@
         const access = plan.destinationAccess;
         return panel("Agent composition", [
           plan.agent && h("p", { class: "ht-executor" }, ["Selected agent ", entryLink(this.cluster, plan.agent, plan.agent, "Agent"), plan.agentVersion && h("small", `Version ${plan.agentVersion}`)]),
-          h("p", plan.summary), plan.gaps?.length > 0 && h("div", { class: "ht-warning" }, [h("strong", "Gaps to resolve"), h("ul", plan.gaps.map(gap => h("li", gap)))]),
+          h("p", plan.summary),
+          plan.adaptation && h("div", [h("strong", plan.adaptation.basis), plan.adaptation.case ?
+            facts([["Case", entryLink(this.cluster, plan.adaptation.case.name)], ["Version", plan.adaptation.case.version],
+              ["Approved by", plan.adaptation.case.approvedBy], ["Retained", plan.adaptation.retained.join(", ")],
+              ["Added", plan.adaptation.added.join(", ")], ["Omitted", plan.adaptation.omitted.join(", ")]]) : h("p", "No Case contributed to this proposal.")]), plan.gaps?.length > 0 && h("div", { class: "ht-warning" }, [h("strong", "Gaps to resolve"), h("ul", plan.gaps.map(gap => h("li", gap)))]),
           previousAgent && plan.agent && previousAgent !== plan.agent && h("p", ["The inputs changed the executor from ",
             entryLink(this.cluster, previousAgent, previousAgent, "Agent"), " to ", entryLink(this.cluster, plan.agent, plan.agent, "Agent"), "."]),
           changes.length > 0 && h("div", { class: "ht-changes" }, [h("h3", "Changes from the previous plan"), h("ul", changes.map(([action, item]) => h("li", [action + " ", entryLink(this.cluster, item.name, item.displayName || item.name, item.category)])))]),

@@ -63,7 +63,7 @@ async function openFactory(ctx) {
   await row.first().waitFor()
   await row.first().getByText('Running', { exact: true }).waitFor()
   const summary = await row.first().innerText()
-  assert.match(summary, /hybridteam-0\.2\.2/)
+  assert.match(summary, /hybridteam-0\.3\.2/)
   await screenshot(page, '08-factory-workload.png')
   console.log('Rancher login and installed Factory workload verified.')
   return { url, summary }

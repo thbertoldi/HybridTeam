@@ -86,10 +86,12 @@ class Rancher:
             raise HTTPException(403, "A signed-in project user is required.")
         return owner
 
-    def permitted(self, token, verb, resource, name=None, group=GROUP):
+    def permitted(self, token, verb, resource, name=None, group=GROUP, *, subresource=None):
         attrs = {"namespace": self.namespace, "verb": verb, "group": group, "resource": resource}
         if name:
             attrs["name"] = name
+        if subresource:
+            attrs["subresource"] = subresource
         result = self.call(
             "POST",
             self.apis + "/authorization.k8s.io/v1/selfsubjectaccessreviews",

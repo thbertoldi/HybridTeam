@@ -51,9 +51,16 @@ spec:
                     acceptance: {type: string, minLength: 1, maxLength: 3000}
                 requirements:
                   type: object
-                  required: [source, includeMarker]
+                  required: [source]
                   properties:
-                    source: {type: string, enum: [project, supplied]}
+                    source: {type: string, enum: [brief, project, supplied]}
+                    materials: {type: string, maxLength: 12000}
+                    preferredAgent: {type: string, maxLength: 253}
+                    requiredSkills:
+                      type: array
+                      maxItems: 16
+                      x-kubernetes-list-type: set
+                      items: {type: string, minLength: 1, maxLength: 253}
                     report: {type: string, maxLength: 12000}
                     record: {type: string, maxLength: 150}
                     includeMarker: {type: boolean}

@@ -1,0 +1,1 @@
+../../charts/hybridteam-catalog/files/component_review.py

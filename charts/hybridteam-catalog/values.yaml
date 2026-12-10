@@ -4,10 +4,13 @@ includeRuntimeEntry: true
 # Install the task controller and demonstration components in one project.
 workflow:
   enabled: false
+  organizationalMemory: false
   projectNamespace: hybridteam-demo
   # Scoped Kubernetes usernames allowed to submit and evaluate their own tasks.
   # A project administrator can also bind the project Role to a Rancher group.
   users: []
   image: docker.io/library/python@sha256:f78d4aeebc7903c6a445e7480e2d765dc0f67e6d235564e66f1f556172e60612
   ollamaURL: http://hybridteam-ollama.kagent.svc.cluster.local:11435
+  # kagent egress policies identify model API destinations by DNS name.
+  compatibleAPIBase: http://hybridteam-ollama.kagent.svc.cluster.local:11435/v1
   model: qwen2.5-coder:7b

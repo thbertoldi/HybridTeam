@@ -1,9 +1,10 @@
 """Project-bound metadata and encrypted, expiring user credentials."""
 
-from contextlib import contextmanager
 import hashlib
+import json
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from cryptography.fernet import Fernet
@@ -33,6 +34,8 @@ class Store:
                   site TEXT NOT NULL, project TEXT NOT NULL, ref TEXT NOT NULL, owner TEXT NOT NULL,
                   synced INTEGER, message TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, revision INTEGER NOT NULL DEFAULT 1,
                   UNIQUE(site,project,ref));
+                CREATE TABLE IF NOT EXISTS connection_catalog(
+                  connection TEXT PRIMARY KEY REFERENCES connections(id), pin TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS activity(id TEXT PRIMARY KEY, connection TEXT NOT NULL REFERENCES connections(id),
                   kind TEXT NOT NULL, source_key TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
                   url TEXT NOT NULL, recorded TEXT NOT NULL, run_ref TEXT NOT NULL, UNIQUE(connection,kind,source_key));
@@ -74,6 +77,23 @@ class Store:
     def one(self, sql, args=()):
         results = self.rows(sql, args)
         return results[0] if results else None
+
+    def connections(self, key=None):
+        query = """SELECT c.*, r.pin, (SELECT count(*) FROM activity a WHERE a.connection=c.id) AS activities
+                   FROM connections c LEFT JOIN connection_catalog r ON r.connection=c.id"""
+        rows = self.rows(query + (" WHERE c.id=?" if key else " ORDER BY c.name"), (key,) if key else ())
+        for row in rows:
+            pin = row.pop("pin")
+            row["catalogRevision"] = json.loads(pin) if pin else None
+        return rows
+
+    @staticmethod
+    def pin_connection(db, key, revision):
+        db.execute(
+            """INSERT INTO connection_catalog(connection,pin) VALUES(?,?)
+                      ON CONFLICT(connection) DO UPDATE SET pin=excluded.pin""",
+            (key, json.dumps(revision, sort_keys=True)),
+        )
 
     def encrypt(self, token):
         return self.cipher.encrypt(token.encode())

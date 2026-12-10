@@ -138,7 +138,7 @@
     data() { return { rows: [], loading: true, requestId: 0 }; },
     computed: {
       targets() {
-        return [["Supplied report", this.settings.suppliedAgent, this.settings.suppliedTemplate],
+        return [["Engineering deliverable", this.settings.briefAgent, this.settings.briefTemplate], ["Supplied report", this.settings.suppliedAgent, this.settings.suppliedTemplate],
           ["Project report", this.settings.projectAgent, this.settings.projectTemplate]].filter(([, agent, template]) => agent || template);
       },
       scope() { return JSON.stringify([this.cluster, this.targets]); }
@@ -383,7 +383,7 @@
             spec.description && h("p", { class: "ht-description" }, spec.description),
             h("div", { class: "ht-detailgrid" }, [
               h("div", { class: "ht-stack" }, [
-                agent && (spec.settings?.suppliedAgent || spec.settings?.projectAgent || spec.settings?.suppliedTemplate || spec.settings?.projectTemplate) &&
+                agent && (spec.settings?.briefAgent || spec.settings?.briefTemplate || spec.settings?.suppliedAgent || spec.settings?.projectAgent || spec.settings?.suppliedTemplate || spec.settings?.projectTemplate) &&
                   panel("Runtime bindings", h(RuntimeBindings, { cluster: this.cluster, settings: spec.settings })),
                 agent && panel("Component configuration", this.composition(entry)),
                 settings.length > 0 && panel("Configuration", definitionList(settings.map(([key, value]) => [settingTitle(key), value]))),

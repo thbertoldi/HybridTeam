@@ -33,7 +33,7 @@ async function start(t, { mayPatch = false, canReadRuntime = true, edit = () => 
   await page.exposeFunction("requestCatalog", async ({ method = "get", url, data, headers }) => {
     calls.push({ method, url, data, headers });
     if (url === collection && method === "get") return { items: entries };
-    for (const name of ["hybridteam-ci-supplied", "hybridteam-ci-reader"]) {
+    for (const name of ["hybridteam-ci-supplied", "hybridteam-ci-reader", "hybridteam-engineering", "hybridteam-engineering-compatible"]) {
       const metadata = { name, namespace: "kagent", generation: 2 };
       if (url === `${kagent}/agents/${name}`) return canReadRuntime ? {
         metadata, spec: { template: { ref: { name } }, harnessRef: { name: "actual-harness" } },
@@ -80,9 +80,13 @@ async function start(t, { mayPatch = false, canReadRuntime = true, edit = () => 
   return { page, calls, entries };
 }
 
-test("three agent profiles expose their versioned composition and navigable definitions from the project catalog", async t => {
+test("project agent profiles expose their versioned composition and navigable definitions from the project catalog", async t => {
   const { page, calls } = await start(t);
-  assert.equal(records.length, 13);
+  await page.getByRole("link", { name: "Software engineering executor", exact: true }).click();
+  const engineering = page.getByRole("table", { name: "Live kagent bindings" });
+  assert.match(await engineering.innerText(), /Engineering deliverable/);
+  assert.match(await engineering.innerText(), /actual-model-binding/);
+  await page.getByRole("link", { name: "All agents" }).click();
   await page.getByRole("link", { name: "CI report analyst", exact: true }).waitFor();
   assert.equal(await page.getByRole("link", { name: "Task elicitor", exact: true }).count(), 1);
   await page.getByRole("link", { name: "Attached CI report reader", exact: true }).click();

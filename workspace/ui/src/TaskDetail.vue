@@ -31,6 +31,21 @@ const mine = computed(() => task.value?.spec.requestedBy === props.session.owner
 const editable = computed(
   () => mine.value && ['AwaitingConfirmation', 'Blocked', 'Planned'].includes(phase.value)
 )
+const options = computed(() => status.value.executorChoices || { agents: {}, skills: {} })
+function inputsFor(task) {
+  const r = task.spec.requirements || task.status?.suggestedRequirements
+  if (r?.source === 'brief' || !r)
+    return { source: 'brief', materials: r?.materials || '', preferredAgent: r?.preferredAgent || '', requiredSkills: [...(r?.requiredSkills || [])] }
+  return { source: r.source, includeMarker: r.includeMarker || false, record: r.record || '', report: r.report || '' }
+}
+function setMode(mode) {
+  requirements.value = mode === 'brief'
+    ? { source: 'brief', materials: '', preferredAgent: '', requiredSkills: [] }
+    : { source: 'supplied', includeMarker: false, record: '', report: '' }
+}
+const dirty = computed(() => task.value && (
+  JSON.stringify(brief.value) !== JSON.stringify(task.value.spec.brief || status.value.brief || {}) ||
+  JSON.stringify(requirements.value) !== JSON.stringify(inputsFor(task.value))))
 const parsed = computed(() => {
   try {
     return JSON.parse(
@@ -57,12 +72,10 @@ function assign(t, force = false) {
     ':' +
     (t.status?.answerCount || 0) +
     ':' +
-    Boolean(t.status?.brief)
+    (t.status?.suggestedRequirements?.source || Boolean(t.status?.brief))
   if (force || formKey !== key) {
     if (t.spec.brief || t.status?.brief) brief.value = { ...(t.spec.brief || t.status.brief) }
-    const r = t.spec.requirements || t.status?.suggestedRequirements
-    if (r) requirements.value = { ...r }
-    else requirements.value = { source: 'supplied', includeMarker: false, report: '', record: '' }
+    requirements.value = inputsFor(t)
     formKey = key
   }
 }
@@ -136,18 +149,20 @@ function change(action, fields = {}) {
     </header>
     <div class="detail-grid">
       <div class="detail-main">
+        <p v-if="status.message" class="notice" role="status">{{ status.message }}</p>
         <section v-if="run" class="panel result-panel">
           <div class="section-header">
             <h2>Execution result</h2>
             <ShieldCheck :size="21" />
           </div>
-          <dl v-if="parsed?.check || parsed?.outcome" class="result-facts">
+          <dl v-if="plan?.source !== 'brief' && (parsed?.check || parsed?.outcome)" class="result-facts">
             <div v-for="k in ['check', 'outcome', 'marker'].filter((k) => parsed[k])" :key="k">
               <dt>{{ k }}</dt>
               <dd>{{ parsed[k] }}</dd>
             </div>
           </dl>
           <p v-else class="preserve">{{ run.result || run.state }}</p>
+          <p v-if="plan?.source === 'brief'">The task owner evaluates the returned artifact against the confirmed acceptance criteria.</p>
           <div v-for="check in run.checks" :key="check.label" class="check">
             <component :is="check.passed ? CheckCircle2 : CircleAlert" :size="16" />{{ check.label }}
           </div>
@@ -217,6 +232,29 @@ function change(action, fields = {}) {
             <label v-for="(title, k) in fieldNames" :key="k"
               >{{ title }}<textarea v-model="brief[k]" rows="2" maxlength="3000" required></textarea>
             </label>
+            <label v-if="status.executorChoices">Delivery mode
+              <select :value="requirements.source === 'brief' ? 'brief' : 'report'" @change="setMode($event.target.value)">
+                <option value="brief">Engineering deliverable from the brief and materials</option>
+                <option value="report">Extract the outcome of a CI report</option>
+              </select>
+            </label>
+            <template v-if="requirements.source === 'brief'">
+              <label>Supporting material (optional)
+                <textarea v-model="requirements.materials" rows="4" maxlength="12000" placeholder="Paste source code, an API contract, a diff or project notes."></textarea>
+              </label>
+              <label>Executor profile
+                <select v-model="requirements.preferredAgent">
+                  <option value="">Choose from the task requirements</option>
+                  <option v-for="(title, name) in options.agents" :key="name" :value="name">{{ title }}</option>
+                </select>
+              </label>
+              <details><summary>Require specific skills</summary>
+                <label v-for="(skill, name) in options.skills" :key="name" class="inline">
+                  <input v-model="requirements.requiredSkills" type="checkbox" :value="name" />{{ skill.label }}
+                </label>
+              </details>
+            </template>
+            <template v-else>
             <fieldset>
               <legend>Report source</legend>
               <label class="inline"
@@ -243,8 +281,9 @@ function change(action, fields = {}) {
             /></label>
             <label class="inline"
               ><input type="checkbox" v-model="requirements.includeMarker" /> Include the exact evidence
-              marker</label
-            ><button class="btn primary" :disabled="busy">
+              marker</label>
+            </template>
+            <button class="btn primary" :disabled="busy">
               {{ plan ? 'Rebuild configuration' : 'Confirm brief & plan' }}<ArrowRight :size="16" />
             </button>
           </form>
@@ -288,6 +327,14 @@ function change(action, fields = {}) {
               >{{ display(plan.agent) }} <ArrowUpRight :size="16"
             /></a>
             <p>{{ plan.summary }}</p>
+            <template v-if="plan.adaptation">
+              <p v-if="plan.adaptation.case">Based on approved Case <a :href="catalogLink(plan.adaptation.case.name)">{{ plan.adaptation.case.name }}</a>,
+                version {{ plan.adaptation.case.version }}, generation {{ plan.adaptation.case.generation }}. Approved by {{ plan.adaptation.case.approvedBy }}.</p>
+              <p v-else>Composed from the project catalog. No Case contributed to this proposal.</p>
+              <p v-if="plan.adaptation.case">Retained: {{ plan.adaptation.retained.join(', ') || 'none' }}.
+                Added: {{ plan.adaptation.added.join(', ') || 'none' }}. Omitted: {{ plan.adaptation.omitted.join(', ') || 'none' }}.</p>
+              <small>Required capabilities · {{ plan.requiredCapabilities.join(', ') }}</small>
+            </template>
             <ul v-if="plan.gaps?.length" class="notice">
               <li v-for="g in plan.gaps" :key="g">{{ g }}</li>
             </ul>
@@ -309,10 +356,11 @@ function change(action, fields = {}) {
                 </dl>
               </details>
             </div>
+            <p v-if="phase === 'Planned' && dirty" class="notice">Rebuild the configuration to run with your edits.</p>
             <button
               v-if="mine && phase === 'Planned' && plan.ready"
               class="btn primary"
-              :disabled="busy"
+              :disabled="busy || dirty"
               @click="change('run')"
             >
               <Play :size="16" />Run in Substrate

@@ -1,0 +1,104 @@
+{{- if .Values.workflow.enabled }}
+{{- $project := .Values.workflow.projectNamespace }}
+{{- $roles := dict
+  "reader" (list "Role" "hybridteam-project-reader")
+  "author" (list "Role" "hybridteam-task-author")
+  "curator" (list "ClusterRole" (printf "%s-curator" .Release.Name))
+  "reviewer" (list "ClusterRole" (printf "%s-reviewer" .Release.Name))
+  "connections" (list "Role" "hybridteam-project-connections") }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hybridteam-project-reader
+  namespace: {{ $project }}
+rules:
+  - apiGroups: ["hybridteam.local"]
+    resources: ["engineeringtasks", "catalogentries"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hybridteam-project-connections
+  namespace: {{ $project }}
+rules:
+  - apiGroups: ["hybridteam.local"]
+    resources: ["engineeringtasks", "catalogentries"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["workspace.hybridteam.local"]
+    resources: ["connections"]
+    verbs: ["manage"]
+{{- range $key, $role := $roles }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hybridteam-members-{{ $key }}
+  namespace: {{ $project }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: {{ first $role }}
+  name: {{ last $role }}
+# Project operators manage subjects at runtime. Helm owns the role reference.
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hybridteam-project-access-manager
+  namespace: {{ $project }}
+rules:
+  - apiGroups: ["hybridteam.local"]
+    resources: ["catalogentries"]
+    verbs: ["list", "get"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    resourceNames:
+    {{- range $key, $_ := $roles }}
+      - hybridteam-members-{{ $key }}
+    {{- end }}
+    verbs: ["get", "patch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles"]
+    resourceNames: ["hybridteam-project-reader", "hybridteam-task-author", "hybridteam-project-connections"]
+    verbs: ["bind"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["{{ .Release.Name }}-curator", "{{ .Release.Name }}-reviewer"]
+    verbs: ["bind"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ .Release.Name }}-{{ .Release.Namespace }}.members.hybridteam.local
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["rolebindings"]
+        resourceNames:
+        {{- range $key, $_ := $roles }}
+          - hybridteam-members-{{ $key }}
+        {{- end }}
+        scope: Namespaced
+  validations:
+    - expression: >-
+        !has(object.subjects) || object.subjects.all(s, s.kind == 'User' &&
+        s.apiGroup == 'rbac.authorization.k8s.io' && size(s.name) > 0 && !s.name.startsWith('system:'))
+      message: Individual HybridTeam assignments require a project user identity.
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ .Release.Name }}-{{ .Release.Namespace }}.members.hybridteam.local
+spec:
+  policyName: {{ .Release.Name }}-{{ .Release.Namespace }}.members.hybridteam.local
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: {{ $project }}}
+{{- end }}

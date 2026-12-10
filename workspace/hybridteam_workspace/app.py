@@ -9,6 +9,7 @@ import uuid
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -16,7 +17,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from .catalog import catalog_router
 from .automation import INTERVALS, Scheduler, approved_request, contract
+from .permissions import register_access
 from .rancher import Rancher, phase, task_summary
 from .sources import Sources
 from .store import Store, digest, now
@@ -45,11 +48,18 @@ class Brief(Input):
     acceptance: str = Field(min_length=1, max_length=3000)
 
 
-class Requirements(Input):
+class ReportRequirements(Input):
     source: str = Field(pattern="^(supplied|project)$")
     includeMarker: bool
     record: str = Field(default="", max_length=150)
     report: str = Field(default="", max_length=12000)
+
+
+class EngineeringRequirements(Input):
+    source: Literal["brief"]
+    materials: str = Field(default="", max_length=12000)
+    preferredAgent: str = Field(default="", max_length=253)
+    requiredSkills: list[str] = Field(default_factory=list, max_length=16)
 
 
 class TaskAction(Input):
@@ -58,9 +68,16 @@ class TaskAction(Input):
     action: str = Field(pattern="^(reply|plan|run|evaluate)$")
     answer: str = Field(default="", max_length=5000)
     brief: Brief | None = None
-    requirements: Requirements | None = None
+    requirements: ReportRequirements | EngineeringRequirements | None = None
     verdict: str = Field(default="", pattern="^(|accepted|needs-work)$")
     comment: str = Field(default="", max_length=3000)
+
+
+class ActivityRevision(Input):
+    name: str = Field(min_length=1, max_length=253, pattern=r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
+    uid: str = Field(min_length=1, max_length=128)
+    generation: int = Field(ge=1)
+    version: str = Field(min_length=1, max_length=254)
 
 
 class Connection(Input):
@@ -68,6 +85,12 @@ class Connection(Input):
     site: str = Field(max_length=90)
     project: str = Field(min_length=1, max_length=220)
     ref: str = Field(default="", max_length=150)
+    catalogRevision: ActivityRevision | None = None
+
+
+class AdoptSource(Input):
+    revision: int = Field(ge=1)
+    catalogRevision: ActivityRevision
 
 
 class StateChange(Input):
@@ -162,6 +185,12 @@ def create_app():
             "token": store.decrypt(rec["token"]),
         }
 
+    def require_workspace(token):
+        if not rancher.permitted(token, "list", "engineeringtasks") and not rancher.permitted(token, "list", "catalogentries"):
+            raise HTTPException(403, "Read access to this project's tasks or catalog is required.")
+
+    register_access(app, rancher, session, os.environ.get("HT_CATALOG_RELEASE", "hybridteam-catalog"))
+
     def reader(user=Depends(session)):
         rancher.require(user["token"], "list", "engineeringtasks")
         return user
@@ -171,10 +200,10 @@ def create_app():
         return user
 
     def connection(key):
-        c = store.one("SELECT * FROM connections WHERE id=?", (key,))
-        if not c:
+        rows = store.connections(key)
+        if not rows:
             raise HTTPException(404, "Connection not found.")
-        return c
+        return rows[0]
 
     def project_info():
         return {
@@ -199,7 +228,7 @@ def create_app():
         token = rancher.login(body.username, body.password)
         try:
             owner = rancher.who(token)
-            rancher.require(token, "list", "engineeringtasks")
+            require_workspace(token)
             sid = secrets.token_urlsafe(36)
             with store.db(write=True) as db:
                 db.execute("DELETE FROM sessions WHERE expires<=?", (now(),))
@@ -237,8 +266,10 @@ def create_app():
         return {"signedOut": True}
 
     @app.get("/api/session")
-    def me(user=Depends(reader)):
+    def me(user=Depends(session)):
+        require_workspace(user["token"])
         return {
+            "readTasks": rancher.permitted(user["token"], "list", "engineeringtasks"),
             **project_info(),
             "owner": user["owner"],
             "display": user["display"],
@@ -296,8 +327,9 @@ def create_app():
             and body.requirements
         ):
             req = body.requirements.model_dump()
-            if not req["report" if req["source"] == "supplied" else "record"].strip():
+            if req["source"] != "brief" and not req["report" if req["source"] == "supplied" else "record"].strip():
                 raise HTTPException(422, "Provide the selected report or project record.")
+            req.update({k: None for k in spec.get("requirements", {}) if k not in req})
             fields = {
                 "action": "plan",
                 "brief": body.brief.model_dump(),
@@ -318,24 +350,35 @@ def create_app():
             raise HTTPException(409, "This action is unavailable on the current task revision.")
         return rancher.patch(user["token"], t, fields)
 
-    @app.get("/api/catalog")
-    def catalog(user=Depends(session)):
-        return [
-            {"name": e["metadata"]["name"], "uid": e["metadata"]["uid"], "spec": e["spec"]}
-            for e in rancher.items(user["token"], "catalogentries")
-        ]
+    app.include_router(catalog_router(rancher, session))
+
+    @app.get("/api/connection-sites")
+    def connection_sites(user=Depends(session)):
+        rancher.require(user["token"], "list", "catalogentries")
+        return {"sites": sources.options()}
 
     @app.get("/api/connections")
     def connections(user=Depends(reader)):
+        try:
+            integrations = sources.catalog_options(rancher, user["token"])
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+            integrations = []
         return {
             "sites": sources.options(),
-            "connections": store.rows("""SELECT c.*,count(a.id) AS activities FROM connections c
-               LEFT JOIN activity a ON a.connection=c.id GROUP BY c.id ORDER BY c.name"""),
+            "integrations": integrations,
+            "connections": store.connections(),
         }
 
     @app.post("/api/connections", status_code=201)
     def connect(body: Connection, user=Depends(curator)):
-        sources.validate(body.site, body.project, body.ref)
+        site = sources.validate(body.site, body.project, body.ref)
+        pin = body.catalogRevision.model_dump() if body.catalogRevision else None
+        if pin:
+            sources.require_revision(rancher, user["token"], pin, body.model_dump())
+        elif site["kind"] != "git":
+            raise HTTPException(422, "Select an approved activity source from the project catalog.")
         key = uuid.uuid4().hex
         try:
             with store.db(write=True) as db:
@@ -343,13 +386,31 @@ def create_app():
                     "INSERT INTO connections(id,name,site,project,ref,owner) VALUES(?,?,?,?,?,?)",
                     (key, body.name, body.site, body.project, body.ref, user["owner"]),
                 )
+                if pin:
+                    store.pin_connection(db, key, pin)
         except sqlite3.IntegrityError as exc:
             raise HTTPException(409, "A connection with this name or repository already exists.") from exc
         return connection(key)
 
     @app.post("/api/connections/{key}/sync")
     def sync(key: str, user=Depends(curator)):
-        return {"read": sources.sync(store, connection(key))}
+        return {"read": sources.sync(store, key, rancher, user["token"])}
+
+    @app.post("/api/connections/{key}/revision")
+    def adopt_source(key: str, body: AdoptSource, user=Depends(curator)):
+        current = connection(key)
+        pin = body.catalogRevision.model_dump()
+        bound = current["catalogRevision"]
+        if bound and bound["name"] != pin["name"]:
+            raise HTTPException(409, "Choose a revision of the integration bound to this connection.")
+        sources.require_revision(rancher, user["token"], pin, current)
+        with store.db(write=True) as db:
+            updated = db.execute("UPDATE connections SET revision=revision+1 WHERE id=? AND revision=?",
+                                 (key, body.revision))
+            if updated.rowcount != 1:
+                raise HTTPException(409, "This connection changed. Reload and review the current revision.")
+            store.pin_connection(db, key, pin)
+        return connection(key)
 
     @app.post("/api/connections/{key}/state")
     def connection_state(key: str, body: StateChange, user=Depends(curator)):
@@ -411,7 +472,7 @@ def create_app():
             target = connection(body.target)
             if not target["enabled"]:
                 raise HTTPException(409, "Connect the source before scheduling it.")
-            saved = {}
+            saved = {"catalogRevision": target["catalogRevision"]}
         key = uuid.uuid4().hex
         with store.db(write=True) as db:
             db.execute(

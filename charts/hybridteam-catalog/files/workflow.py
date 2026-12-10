@@ -12,8 +12,11 @@ import threading
 import urllib.error
 import urllib.request
 
-from elicitation import FIT_METHOD, classify_brief, elicit
-from planner import plan_task
+from adaptation import GUARD, choices, engineering_plan, guard_current
+from component_review import GUARD as COMPONENT_GUARD, component_catalog, component_guard_current
+from elicitation import FIT_METHOD, classify_brief, classify_engineering, elicit
+from planner import digest, plan_task
+from run_substrate import question_message
 
 NAMESPACE = os.environ["PROJECT_NAMESPACE"]
 API = "/apis/hybridteam.local/v1alpha1/namespaces/" + NAMESPACE
@@ -57,12 +60,41 @@ def update_status(task, status):
 
 
 def catalog():
-    return {e["metadata"]["name"]: e for e in kube(API + "/catalogentries")["items"]}
+    entries = {e["metadata"]["name"]: e for e in kube(API + "/catalogentries")["items"]}
+    try:
+        baseline = json.loads(Path("/etc/hybridteam/catalog/baseline.json").read_text())
+    except (OSError, ValueError):
+        baseline = {}
+    guarded = any(e["spec"].get("reviewRequired") for e in entries.values())
+    active = guarded and review_active(COMPONENT_GUARD, component_guard_current)
+    return component_catalog(entries, NAMESPACE, baseline, active)
 
 
-def resolve_plan(spec, classification):
+def review_active(name, verify):
+    api = "/apis/admissionregistration.k8s.io/v1/"
+    try:
+        policy = kube(api + "validatingadmissionpolicies/" + name)
+        binding = kube(api + "validatingadmissionpolicybindings/" + name)
+        return verify(policy, binding)
+    except (OSError, ValueError):
+        return False
+
+
+def memory_state():
+    if os.getenv("ORGANIZATIONAL_MEMORY", "").lower() != "true":
+        return "disabled"
+    return "enabled" if review_active(GUARD, guard_current) else "review policy unavailable"
+
+
+def resolve_plan(spec, fit, entries):
     from run_substrate import resolve
-    return plan_task(spec, classification, catalog(), access_check, lambda plan: resolve(plan, NAMESPACE))
+
+    def verify(plan):
+        return resolve(plan, NAMESPACE)
+
+    if fit["classification"] == "engineering":
+        return engineering_plan(spec, fit, entries, verify, memory_state())
+    return plan_task(spec, fit["classification"], entries, access_check, verify)
 
 
 def finish_run(task, status):
@@ -80,24 +112,47 @@ def finish_run(task, status):
             task = fresh
 
 
+def legacy_question(status):
+    if status.get("phase") == "Succeeded" and status.get("plan", {}).get("source") == "brief":
+        receipt = status.get("run", {})
+        if not any(e.get("outputContract") for e in receipt.get("evidence", [])):
+            return question_message(receipt.get("result", ""))
+    return ""
+
+
 def reconcile(task):
     spec, meta = task["spec"], task["metadata"]
     status = task.get("status", {})
     action = spec["action"]
     try:
-        if action == "elicit":
+        if missing := legacy_question(status):
+            receipt = status["run"]
+            checks = [{**c, "passed": False, "observed": "Executor requested input."}
+                      if c["label"] == "Artifact returned for owner review" else c for c in receipt["checks"]]
+            next_status = {**status, "phase": "Failed", "run": {**receipt, "checks": checks, "missingInput": missing},
+                           "message": "This historical run returned a question in place of an artifact. Its original reply is preserved."}
+        elif action == "elicit":
             next_status = elicit(spec, status, catalog(), os.environ["OLLAMA_URL"], os.environ["MODEL"])
         elif action == "plan":
             if status.get("phase") not in ("AwaitingConfirmation", "Planned", "Blocked", "Failed"):
                 raise ValueError("Answer the elicitor and review its brief before confirming.")
             fit = status.get("fit")
-            if not fit or fit.get("method") != FIT_METHOD or spec.get("brief") != status.get("brief"):
-                fit = classify_brief(os.environ["OLLAMA_URL"], os.environ["MODEL"], spec["brief"])
-            plan = resolve_plan(spec, fit["classification"])
+            entries = catalog()
+            options = choices(entries)
+            inputs = spec["requirements"]
+            key = digest([spec["brief"], inputs.get("source"), inputs.get("materials", ""), options["skills"]])
+            if not fit or fit.get("method") != FIT_METHOD or fit.get("inputDigest") != key:
+                url, model = os.environ["OLLAMA_URL"], os.environ["MODEL"]
+                if inputs["source"] == "brief":
+                    fit = classify_engineering(url, model, spec["brief"], inputs.get("materials", ""), options["skills"])
+                else:
+                    fit = classify_brief(url, model, spec["brief"])
+                fit["inputDigest"] = key
+            plan = resolve_plan(spec, fit, entries)
             if not plan["ready"] and fit["classification"] == "unsupported":
                 plan["gaps"].append(fit["reason"])
             next_status = {**status, "brief": spec.get("brief", {}), "phase": "Planned" if plan["ready"] else "Blocked",
-                           "classification": fit["classification"], "fit": fit, "plan": plan,
+                           "classification": fit["classification"], "fit": fit, "plan": plan, "executorChoices": options,
                            "confirmedBy": spec["requestedBy"], "confirmedAt": now()}
         elif status.get("run") and status["phase"] in ("Succeeded", "Failed"):
             next_status = dict(status)
@@ -108,7 +163,7 @@ def reconcile(task):
             next_status = {**status, "phase": "Failed", "message":
                            "The controller restarted during the managed run. Inspect the recorded execution ID before starting a new task."}
         elif status.get("phase") == "Planned" and status.get("plan", {}).get("ready"):
-            current = resolve_plan(spec, status.get("classification"))
+            current = resolve_plan(spec, status.get("fit") or {"classification": status.get("classification")}, catalog())
             if not current["ready"] or current["fingerprint"] != status["plan"]["fingerprint"]:
                 next_status = {**status, "phase": "Blocked", "plan": current, "message":
                                "The configuration or destination access changed. Review the updated plan before running."}
@@ -127,8 +182,10 @@ def reconcile(task):
                     passed = bool(checked) and all(c.get("passed") is True for c in checked)
                     next_status = {**running, "phase": "Succeeded" if passed else "Failed",
                                    "run": receipt, "finishedAt": now()}
-                    if not passed:
-                        next_status["message"] = "The managed run finished and its output did not meet every acceptance check."
+                    if receipt.get("missingInput"):
+                        next_status["message"] = "The executor stopped. Include the missing input in a revised task: " + receipt["missingInput"]
+                    elif not passed:
+                        next_status["message"] = "The managed run finished and its output did not meet every execution check."
                 except Exception as exc:
                     next_status = {**running, "phase": "Failed", "finishedAt": now(),
                                    "message": "Managed execution: " + str(exc)[:1200]}
@@ -172,7 +229,8 @@ def main():
                     meta, status = task["metadata"], task.get("status", {})
                     if meta.get("deletionTimestamp") or meta["uid"] in running:
                         continue
-                    if status.get("observedGeneration") == meta["generation"] and status.get("phase") != "Running":
+                    if (status.get("observedGeneration") == meta["generation"] and status.get("phase") != "Running"
+                            and not legacy_question(status)):
                         continue
                     running[meta["uid"]] = pool.submit(reconcile, task)
             except (OSError, ValueError) as exc:

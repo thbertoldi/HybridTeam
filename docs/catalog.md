@@ -1,4 +1,16 @@
-# Agent packages
+# Project catalog and agent packages
+
+## Read a skill and trace its use
+
+In **Task Studio → Agent catalog**, select **Skill** and open an entry. **Skill instructions** shows the text the executor receives when that revision is selected. The project stores the active record as a namespaced Kubernetes `CatalogEntry` with category `Skill`. Its `spec.settings.instructions` contains the instructions, `spec.capabilities` describes what they support, and `spec.version` identifies the catalog version. The Blueprint installs initial entries from Helm. Registrations made in the Studio are persisted through the project API. [Catalog schema](../charts/hybridteam-catalog/crds/catalogentries.yaml) · [Shipped entries](../charts/hybridteam-catalog/templates/project-components.yaml)
+
+**Register component** is available to a project curator. A reviewer opens the record and chooses **Approve generation** or **Reject revision**. Each spec change requires a new review. The planner accepts the exact definitions shipped by the installed Blueprint and enabled registrations with current human approval. An executor profile pins named component versions. The plan also records the resolved Kubernetes UID and generation, the skill instructions and the physical runtime revision. The run receipt records the instruction digest and actual tool calls. [Component review](../charts/hybridteam-catalog/files/component_review.py) · [Project access](product.md#what-the-project-controls)
+
+## Compose an executor from a prior Case
+
+When organizational memory is enabled, an approved Case can offer a baseline by listing the executor profile and component names in `spec.components` and their catalog versions in `spec.componentVersions`. It must share a required skill with a viable profile in the same namespace. The planner checks the admission guard, Case UID, reviewed generation, reviewer, component availability and physical bindings. Among equally sufficient configurations it prefers applicable Case skills. The task records which pins it retained, added or omitted. The developer can choose another compatible profile or require a particular skill and rebuild before dispatch. Cases with only narrative evidence remain available for inspection. [Adaptation rules](../charts/hybridteam-catalog/files/adaptation.py)
+
+## File-based sharing
 
 Store each package at `catalog/<name>/<version>/package.yaml`. The [manifest schema](../schemas/agent-package-v1alpha1.json) defines the owner, stage, task types, agent definition and skills. Each asset has a SHA-256 digest.
 

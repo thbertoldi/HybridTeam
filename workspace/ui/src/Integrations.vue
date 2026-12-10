@@ -15,6 +15,7 @@ import { api, useAction, when, taskLink, catalogLink } from './shared.js'
 const props = defineProps({ page: String, session: Object, selected: String })
 const { busy, error, act } = useAction()
 const sites = ref([]),
+  integrations = ref([]),
   connections = ref([]),
   activity = ref([]),
   loaded = ref(false),
@@ -26,8 +27,25 @@ const sites = ref([]),
   branch = ref(''),
   filter = ref('All'),
   query = ref('')
-const provider = computed(() => sites.value.find((s) => s.id === site.value))
+const integration = computed(() =>
+  integrations.value.find((e) => 'catalog:' + e.catalogRevision.name === site.value)
+)
+const localSites = computed(() => sites.value.filter((s) => s.kind === 'git'))
+const provider = computed(() => sites.value.find((s) => s.id === (integration.value?.site || site.value)))
 const siteName = (id) => sites.value.find((s) => s.id === id)?.name || id
+const revisionLabel = (r) => r.version + ' · revision ' + r.generation
+const matches = (c) =>
+  integrations.value.filter(
+    (e) =>
+      e.site === c.site &&
+      e.project === c.project &&
+      e.ref === c.ref &&
+      (!c.catalogRevision || c.catalogRevision.name === e.catalogRevision.name)
+  )
+const current = (c, e) =>
+  c.catalogRevision?.uid === e.catalogRevision.uid &&
+  c.catalogRevision?.generation === e.catalogRevision.generation
+const needsReview = (c) => c.catalogRevision && !matches(c).some((e) => current(c, e))
 const filtered = computed(() =>
   activity.value.filter(
     (e) =>
@@ -38,14 +56,18 @@ const filtered = computed(() =>
   )
 )
 watch(site, () => {
-  project.value = provider.value?.projects[0] || ''
-  branch.value = ''
+  project.value = integration.value?.project || provider.value?.projects[0] || ''
+  branch.value = integration.value?.ref || ''
 })
 async function load() {
   const data = await api('connections')
   sites.value = data.sites
+  integrations.value = data.integrations
   connections.value = data.connections
-  if (!site.value) site.value = sites.value[0]?.id || ''
+  if (!provider.value)
+    site.value = integrations.value.length
+      ? 'catalog:' + integrations.value[0].catalogRevision.name
+      : localSites.value[0]?.id || ''
   if (props.page === 'activity') activity.value = await api('activity')
 }
 onMounted(() =>
@@ -61,13 +83,24 @@ function add() {
   act(async () => {
     await api('connections', {
       name: name.value,
-      site: site.value,
-      project: project.value,
-      ref: branch.value,
+      site: provider.value.id,
+      project: integration.value?.project || project.value,
+      ref: integration.value?.ref ?? branch.value,
+      catalogRevision: integration.value?.catalogRevision || null,
     })
     name.value = ''
     show.value = false
     notice.value = 'Connection saved. Sync to import activity.'
+    await load()
+  })
+}
+function adopt(c, e) {
+  act(async () => {
+    await api('connections/' + c.id + '/revision', {
+      revision: c.revision,
+      catalogRevision: e.catalogRevision,
+    })
+    notice.value = 'Connection bound to ' + e.displayName + ' · ' + revisionLabel(e.catalogRevision) + '.'
     await load()
   })
 }
@@ -115,33 +148,40 @@ function state(c) {
       /></label>
       <label
         >Provider<select v-model="site" aria-label="Provider">
-          <option v-for="s in sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+          <optgroup v-if="integrations.length" label="Approved activity sources">
+            <option
+              v-for="e in integrations"
+              :key="e.catalogRevision.name"
+              :value="'catalog:' + e.catalogRevision.name"
+            >
+              {{ e.displayName }} · {{ revisionLabel(e.catalogRevision) }}
+            </option>
+          </optgroup>
+          <optgroup v-if="localSites.length" label="Operator-provisioned Git">
+            <option v-for="s in localSites" :key="s.id" :value="s.id">{{ s.name }}</option>
+          </optgroup>
         </select></label
       >
-      <label
-        >{{ provider?.kind === 'jira' ? 'Jira project' : 'Repository'
-        }}<select
-          :aria-label="provider?.kind === 'jira' ? 'Jira project' : 'Repository'"
-          v-if="provider?.projects.length"
-          v-model="project"
-          required
-        >
-          <option v-for="p in provider.projects" :key="p">{{ p }}</option></select
-        ><input
-          v-else
-          v-model="project"
-          :placeholder="provider?.kind === 'jira' ? 'tenant/PROJECT' : 'owner/repository'"
-          required
-          maxlength="220"
-      /></label>
-      <p v-if="provider?.kind === 'jira' && !provider?.projects.length" class="meta">
-        Use tenant/PROJECT for a publicly readable Jira Cloud project. A private project needs a registered
-        site credential.
+      <p class="meta">
+        Manage remote activity sources and their approved scope in the
+        <a href="#/catalog">project catalog</a>.
       </p>
-      <label v-if="provider?.kind !== 'jira'"
-        >Branch (optional)<input v-model="branch" placeholder="Default branch" maxlength="150"
-      /></label>
-      <button class="btn primary" :disabled="busy">Save connection</button>
+      <p v-if="integration">
+        {{ siteName(integration.site) }} · {{ integration.project
+        }}{{ integration.ref ? ' · ' + integration.ref : '' }} ·
+        <a :href="catalogLink(integration.catalogRevision.name)">Inspect revision</a>
+      </p>
+      <template v-else-if="provider">
+        <label
+          >Repository<select aria-label="Repository" v-model="project" required>
+            <option v-for="p in provider.projects" :key="p">{{ p }}</option>
+          </select></label
+        >
+        <label
+          >Branch (optional)<input v-model="branch" placeholder="Default branch" maxlength="150"
+        /></label>
+      </template>
+      <button class="btn primary" :disabled="busy || !provider">Save connection</button>
     </form>
     <p v-if="loaded && !connections.length && !show" class="empty">No sources connected yet.</p>
     <div class="cards">
@@ -150,11 +190,27 @@ function state(c) {
         ><small>{{ siteName(c.site) }} · {{ c.enabled ? 'Connected' : 'Paused' }}</small>
         <h2>{{ c.name }}</h2>
         <p>{{ c.project }}{{ c.ref ? ' · ' + c.ref : '' }}</p>
+        <p v-if="c.catalogRevision">
+          <a :href="catalogLink(c.catalogRevision.name)">{{ c.catalogRevision.name }}</a> ·
+          {{ revisionLabel(c.catalogRevision) }}
+        </p>
+        <p v-if="needsReview(c)" class="notice">
+          Sync requires a current approved revision for this destination.
+        </p>
         <div class="connection-stats">
           {{ c.activities }} activities · {{ c.synced ? 'Synced ' + when(c.synced) : 'Awaiting first sync' }}
         </div>
         <div v-if="session.curate" class="actions">
-          <button class="btn" @click="sync(c)" :disabled="busy || !c.enabled">
+          <button
+            v-for="option in matches(c).filter((e) => !current(c, e))"
+            :key="option.catalogRevision.name"
+            class="btn"
+            @click="adopt(c, option)"
+            :disabled="busy"
+          >
+            Use {{ option.displayName }} · {{ revisionLabel(option.catalogRevision) }}
+          </button>
+          <button class="btn" @click="sync(c)" :disabled="busy || !c.enabled || needsReview(c)">
             <RefreshCw :size="14" />Sync now</button
           ><button class="text-btn" :disabled="busy" @click="state(c)">
             {{ c.enabled ? 'Pause' : 'Resume' }}

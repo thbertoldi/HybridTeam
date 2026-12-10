@@ -8,6 +8,7 @@ import threading
 from fastapi import HTTPException
 
 from .rancher import phase
+from .sources import SourceReviewRequired
 from .store import now
 
 LOG = logging.getLogger(__name__)
@@ -90,6 +91,16 @@ class Scheduler:
                 self.rancher.require(session_token, "create", "engineeringtasks")
             else:
                 self.rancher.require_source_manager(session_token)
+                rows = self.store.connections(rule["target"])
+                if not rows or not rows[0]["enabled"]:
+                    raise HTTPException(409, "The source connection is offline.")
+                pin = json.loads(rule["snapshot"]).get("catalogRevision")
+                if rows[0]["catalogRevision"] != pin:
+                    raise HTTPException(
+                        409, "The source revision changed. Create a schedule for the current connection."
+                    )
+                if pin:
+                    self.sources.require_revision(self.rancher, session_token, pin, rows[0])
             if rule["key_id"]:
                 try:
                     self.rancher.revoke(session_token, rule["key_id"])
@@ -189,8 +200,9 @@ class Scheduler:
         if rule["kind"] == "sync":
             self.rancher.require(token, "list", "engineeringtasks")
             self.rancher.require_source_manager(token)
-            connection = self.store.one("SELECT * FROM connections WHERE id=?", (rule["target"],))
-            count = self.sources.sync(self.store, connection)
+            count = self.sources.sync(
+                self.store, rule["target"], self.rancher, token, schedule=json.loads(rule["snapshot"])
+            )
             self.finish(tick["id"], "Succeeded", f"Read {count} activities.")
             return
         saved = json.loads(rule["snapshot"])
@@ -279,6 +291,8 @@ class Scheduler:
                     if rule["expires"] <= stamp:
                         raise HTTPException(401, "The delegated credential expired.")
                     self.advance(rule, tick)
+                except SourceReviewRequired as exc:
+                    self.finish(tick["id"], "Needs review", exc.detail)
                 except HTTPException as exc:
                     if exc.status_code in (401, 403):
                         with self.store.db(write=True) as db:

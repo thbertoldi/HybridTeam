@@ -77,14 +77,15 @@
 
   const exampleComponents = [
     ["Model", "qwen-coder"], ["Harnesses", "elicitation-harness", "kagent-default"], ["Runtime", "substrate-gvisor"],
-    ["Skills", "clarify-task", "summarize-ci", "cite-marker"], ["Project source", "project-ci-report"],
+    ["Skills", "compare-designs", "review-change", "write-documentation", "clarify-task", "summarize-ci", "cite-marker"], ["Project source", "project-ci-report"],
     ["Tool", "read-ci-report"], ["Grant", "ci-read-grant"]
   ];
   function exampleCatalog(cluster) {
-    return h("aside", { class: "ht-stack", "aria-label": "Inspect the CI example" }, [
-      panel("Inspect the CI example", [
+    return h("aside", { class: "ht-stack", "aria-label": "Inspect the project executors" }, [
+      panel("Inspect the project executors", [
         h("p", { class: "ht-muted" }, "Open a project record to see its version, configuration and dependencies."),
         h("div", { class: "ht-agent-line" }, [entryLink(cluster, "task-elicitor", "Task elicitor", "Agent"), h("small", "Clarifies the request")]),
+        h("div", { class: "ht-agent-line" }, [entryLink(cluster, "engineering-executor", "Software engineering executor", "Agent"), h("small", "Adapts its skills to the confirmed deliverable")]),
         h("div", { class: "ht-agent-line" }, [entryLink(cluster, "ci-brief-reader", "Attached CI report reader", "Agent"), h("small", "Summarizes a supplied report")]),
         h("div", { class: "ht-agent-line" }, [entryLink(cluster, "ci-summarizer", "CI report analyst", "Agent"), h("small", "Can read a project record and cite its evidence marker")]),
         h("details", { class: "ht-disclosure" }, [h("summary", "Example components"),
@@ -158,6 +159,7 @@
                   placeholder: "Describe the outcome you need…", onInput: event => this.setRequest(event.target.value) })),
                 this.example && h("p", { class: "ht-hint" }, ["Synthetic CI example for ", h("code", exampleRecord), ". You can edit the request before sending it."]),
                 h("div", { class: "ht-actions" }, [h("button", { class: "btn role-primary", type: "submit", disabled: this.creating || !this.text.trim() }, this.creating ? "Starting…" : "Start conversation"),
+                  button("Try a design task", () => { this.setRequest("Compare cursor and offset pagination for a read-only catalog API with frequent inserts. We need a recommendation for a mobile client."); }, this.creating),
                   button("Use synthetic CI example", () => { this.setRequest("Summarize a CI run for the engineering handoff."); this.example = true; }, this.creating)]),
                 this.createError && h("p", { class: "ht-error", role: "alert" }, this.createError)
               ])

@@ -2,8 +2,8 @@ apiVersion: v2
 name: hybridteam-rancher
 description: Rancher Dashboard extension for the HybridTeam software factory
 type: application
-version: 0.1.1
-appVersion: "0.2.3"
+version: 0.2.0
+appVersion: "0.3.0"
 annotations:
   catalog.cattle.io/display-name: HybridTeam
   catalog.cattle.io/ui-component: plugins

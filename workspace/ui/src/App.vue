@@ -8,6 +8,7 @@ import {
   Timer,
   ArrowUpRight,
   PanelsTopLeft,
+  UsersRound,
   LogOut,
   Menu,
   X,
@@ -20,6 +21,7 @@ import Studio from './Studio.vue'
 import TaskDetail from './TaskDetail.vue'
 import Catalog from './Catalog.vue'
 import Integrations from './Integrations.vue'
+import Permissions from './Permissions.vue'
 import Automations from './Automations.vue'
 
 const route = useRoute(),
@@ -35,7 +37,14 @@ const nav = [
   { id: 'activity', title: 'Activity', icon: GitPullRequest },
   { id: 'connections', title: 'Connections', icon: Cable },
   { id: 'automations', title: 'Automations', icon: Timer },
+  { id: 'permissions', title: 'Project access', icon: UsersRound },
 ]
+const navigation = computed(() => session.value?.readTasks === false
+  ? nav.filter((item) => ['catalog', 'permissions'].includes(item.id))
+  : nav)
+watch([session, route], ([value, next]) => {
+  if (value?.readTasks === false && !['catalog', 'permissions'].includes(next.page)) location.hash = '#/catalog'
+})
 const active = computed(() => (route.value.page === 'task' ? 'studio' : route.value.page))
 const section = computed(() => nav.find((n) => n.id === active.value)?.title || 'Workspace')
 function expired() {
@@ -115,7 +124,7 @@ watch(route, () => (menu.value = false))
       <a href="#/studio" class="brand-link" aria-label="HybridTeam home"><Brand /></a>
       <nav aria-label="Workspace">
         <a
-          v-for="n in nav"
+          v-for="n in navigation"
           :key="n.id"
           :href="'#/' + n.id"
           :class="{ active: active === n.id }"
@@ -160,6 +169,7 @@ watch(route, () => (menu.value = false))
           :page="route.page"
           :session="session"
         />
+        <Permissions v-else-if="route.page === 'permissions'" />
         <Automations v-else-if="route.page === 'automations'" :session="session" />
         <div v-else class="panel">
           <h1>Page unavailable</h1>

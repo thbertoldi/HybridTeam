@@ -1,4 +1,4 @@
-"""Select the least sufficient pinned CI executor in a project's live catalog."""
+"""Select a sufficient pinned executor in a project's live catalog."""
 
 from functools import lru_cache
 import hashlib
@@ -77,14 +77,19 @@ def rank_group(group, needed):
     return len(group), len(capabilities - needed), tuple(item["name"] for item in group)
 
 
-def skill_set(pool, required):
-    choices = [v for v in pool.values() if v["category"] == "Skill" and required.intersection(v["capabilities"])]
-    for size in range(1, min(len(choices), len(required)) + 1):
+def skill_set(pool, required, forced=(), preferred=()):
+    fixed = [pool[n] for n in sorted(set(forced)) if n in pool and pool[n]["category"] == "Skill"]
+    remaining = required - {c for item in fixed for c in item["capabilities"]}
+    if not remaining:
+        return fixed
+    choices = [v for v in pool.values() if v["category"] == "Skill" and remaining.intersection(v["capabilities"])]
+    for size in range(1, min(len(choices), len(remaining)) + 1):
         covers = (group for group in combinations(choices, size)
-                  if required <= {cap for item in group for cap in item["capabilities"]})
-        best = min(covers, key=lambda g: rank_group(g, required), default=None)
+                  if remaining <= {cap for item in group for cap in item["capabilities"]})
+        best = min(covers, key=lambda g: (rank_group(g, required)[:2], -sum(i["name"] in preferred for i in g),
+                                         tuple(i["name"] for i in g)), default=None)
         if best:
-            return list(best)
+            return fixed + list(best)
     return []
 
 
@@ -143,7 +148,7 @@ def record_access(pool, record, namespace, check):
     return [((), denied)], problems
 
 
-def evaluate(profile, entries, requirements, skill_caps, agent_caps, check):
+def evaluate(profile, entries, requirements, skill_caps, agent_caps, check, forced=(), preferred=()):
     meta, data = profile["metadata"], profile["spec"]
     settings, source = data.get("settings", {}), requirements["source"]
     namespace = settings.get("namespace")
@@ -159,7 +164,10 @@ def evaluate(profile, entries, requirements, skill_caps, agent_caps, check):
     stacks = execution_stacks(pool, namespace)
     if not stacks:
         gaps.append("No enabled pinned model, harness and isolated runtime share compatible execution bindings.")
-    skills = skill_set(pool, skill_caps)
+    for name in forced:
+        if name not in pool or pool[name]["category"] != "Skill":
+            gaps.append("The requested skill is unavailable at the pinned version on this profile: " + name + ".")
+    skills = skill_set(pool, skill_caps, forced, preferred)
     if not skills:
         gaps.append("No enabled pinned instruction set covers " + ", ".join(sorted(skill_caps)) + ".")
     sources = [((), {})]
@@ -172,7 +180,9 @@ def evaluate(profile, entries, requirements, skill_caps, agent_caps, check):
         components = []
         for item in [*stack, *skills, *external]:
             reason = REASONS.get(item["category"])
-            if item["category"] == "Skill":
+            if source == "brief" and item["category"] == "Skill":
+                reason = entries[item["name"]]["spec"].get("description") or "Apply the selected engineering skill."
+            elif item["category"] == "Skill":
                 covered = skill_caps.intersection(item["capabilities"])
                 reason = "Extract the check and its outcome." if SUMMARY in covered else ""
                 if MARKER in covered:
@@ -228,7 +238,7 @@ def plan_task(spec, classification, entries, destination_access, verify_binding=
               "templateRef": "", "components": [], "destinationAccess": {}, "gaps": gaps}
     if not gaps:
         check = lru_cache(maxsize=None)(destination_access)
-        profiles = [p for p in entries.values() if p.get("spec", {}).get("category") == "Agent"
+        profiles = [p for p in entries.values() if p.get("spec", {}).get("category") == "Agent" and p["spec"].get("settings", {}).get(source + "Template")
                     and p["spec"].get("enabled") and p["spec"].get("settings", {}).get("role") == "Executor"]
         if profiles:
             candidates = (candidate for profile in profiles
