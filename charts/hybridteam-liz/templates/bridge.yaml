@@ -1,0 +1,112 @@
+{{- $tls := required "Set tls.secretName to a kubernetes.io/tls Secret for the bridge" .Values.tls.secretName }}
+{{- $cluster := required "Set project.cluster to the downstream Rancher cluster ID" .Values.project.cluster }}
+{{- $namespace := required "Set project.namespace to the HybridTeam project namespace" .Values.project.namespace }}
+{{- $studio := required "Set studio.origin to the Task Studio origin" .Values.studio.origin }}
+{{- if not (hasPrefix "https://" .Values.rancher.url) }}
+{{- fail "rancher.url must use HTTPS" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-code
+  labels: {app.kubernetes.io/name: hybridteam-liz, app.kubernetes.io/instance: {{ .Release.Name }}}
+data:
+  bridge.py: |-
+{{ .Files.Get "files/bridge.py" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels: {app.kubernetes.io/name: hybridteam-liz, app.kubernetes.io/instance: {{ .Release.Name }}}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: hybridteam-liz, app.kubernetes.io/instance: {{ .Release.Name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: hybridteam-liz, app.kubernetes.io/instance: {{ .Release.Name }}}
+      annotations:
+        checksum/code: {{ .Files.Get "files/bridge.py" | sha256sum }}
+    spec:
+      # The bridge acts only with each caller's Rancher credential and holds none of its own.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: bridge
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-I", "-u", "/app/bridge.py"]
+          env:
+            - {name: HT_RANCHER_API, value: {{ .Values.rancher.url | quote }}}
+            {{- if .Values.rancher.caSecret }}
+            - {name: HT_RANCHER_CA, value: /etc/hybridteam/rancher-ca/ca.crt}
+            {{- end }}
+            - {name: HT_CLUSTER, value: {{ $cluster | quote }}}
+            - {name: HT_NAMESPACE, value: {{ $namespace | quote }}}
+            - {name: HT_STUDIO_ORIGIN, value: {{ $studio | quote }}}
+            - {name: HT_TLS_CERT, value: /etc/hybridteam/tls/tls.crt}
+            - {name: HT_TLS_KEY, value: /etc/hybridteam/tls/tls.key}
+            - {name: HT_PORT, value: "8443"}
+          ports: [{name: https, containerPort: 8443}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: https, scheme: HTTPS}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: https, scheme: HTTPS}
+            periodSeconds: 20
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: tls, mountPath: /etc/hybridteam/tls, readOnly: true}
+            {{- if .Values.rancher.caSecret }}
+            - {name: rancher-ca, mountPath: /etc/hybridteam/rancher-ca, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: code
+          configMap: {name: {{ .Release.Name }}-code}
+        - name: tls
+          secret:
+            secretName: {{ $tls | quote }}
+            items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
+        {{- if .Values.rancher.caSecret }}
+        - name: rancher-ca
+          secret:
+            secretName: {{ .Values.rancher.caSecret | quote }}
+            items: [{key: {{ .Values.rancher.caKey | quote }}, path: ca.crt}]
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels: {app.kubernetes.io/name: hybridteam-liz, app.kubernetes.io/instance: {{ .Release.Name }}}
+spec:
+  selector: {app.kubernetes.io/name: hybridteam-liz, app.kubernetes.io/instance: {{ .Release.Name }}}
+  ports: [{name: https, port: {{ .Values.service.port }}, targetPort: https}]
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-ingress
+  labels: {app.kubernetes.io/name: hybridteam-liz, app.kubernetes.io/instance: {{ .Release.Name }}}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: hybridteam-liz, app.kubernetes.io/instance: {{ .Release.Name }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- toYaml .Values.networkPolicy.clientPodLabels | nindent 14 }}
+      ports: [{protocol: TCP, port: 8443}]
+{{- end }}

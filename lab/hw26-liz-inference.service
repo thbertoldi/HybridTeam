@@ -1,0 +1,22 @@
+[Unit]
+Description=Rancher AI lab inference for HybridTeam task intake
+After=network.target
+
+[Service]
+Type=exec
+RuntimeDirectory=hw26-liz-inference
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+Environment=OLLAMA_HOST=172.20.0.1:11436
+Environment=OLLAMA_MODELS=%t/hw26-liz-inference/models
+Environment=OLLAMA_CONTEXT_LENGTH=8192
+Environment=OLLAMA_NUM_PARALLEL=1
+Environment=OLLAMA_KEEP_ALIVE=2m
+Environment=HYBRIDTEAM_LIZ_MODEL=qwen3:4b-instruct-2507-q4_K_M
+ExecStart=/usr/local/bin/ollama serve
+ExecStartPost=/usr/bin/curl --noproxy * --fail --silent --show-error --retry-connrefused --retry 15 --retry-delay 1 --max-time 5 --output /dev/null http://${OLLAMA_HOST}/api/version
+ExecStartPost=/bin/sh -ec '/usr/local/bin/ollama show "$$HYBRIDTEAM_LIZ_MODEL" >/dev/null 2>&1 || /usr/local/bin/ollama pull "$$HYBRIDTEAM_LIZ_MODEL" >/dev/null 2>&1'
+TimeoutStartSec=15min
+Nice=8
+Restart=on-failure
+RestartSec=5

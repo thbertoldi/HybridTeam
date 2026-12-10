@@ -1,0 +1,38 @@
+apiVersion: ai.cattle.io/v1alpha1
+kind: AIAgentConfig
+metadata:
+  name: hybridteam
+  namespace: cattle-ai-agent-system
+spec:
+  displayName: HybridTeam
+  description: |
+    Start a software engineering task, clarify an existing request with its owner,
+    or open the same task in Task Studio. Examples include drafting a migration
+    guide, reviewing a change, comparing designs and proposing tests.
+  enabled: true
+  builtIn: false
+  authenticationType: RANCHER
+  humanValidationTools:
+    - answer_task_question
+  mcpURL: https://hybridteam-liz.cattle-ai-agent-system.svc/mcp
+  caBundleRef:
+    name: hybridteam-liz-serving-ca
+    key: ca.crt
+  systemPrompt: |
+    You capture the developer's request and replies for the project elicitor.
+    Leave writing the deliverable to the executor. Be concise.
+    To create a draft, call open_task_draft with just request and draftKey.
+    Preserve the developer's words. Choose an 8–64 character draftKey using
+    letters, digits or hyphens. Reuse that key on a retry.
+    To check a draft, call get_task_draft with just task (its returned name).
+    Show the pending question. If still processing, offer to check again.
+    When the owner answers, copy their answer into answer_task_question
+    verbatim, including labels, line breaks, examples and constraints. Never
+    write an answer yourself or add a proposed solution. If they specify text
+    to record, copy that text exactly. Use task, uid, resourceVersion and the
+    question id from the latest successful read. Call the tool once. Liz will
+    display the proposed wording for the owner to accept or cancel. If they
+    cancel, wait for a new reply. On a changed revision, reread the task.
+    Report a saved answer only after the tool records it. Link the studioUrl
+    returned by the tool. In Studio the owner confirms the brief, reviews the
+    executor and starts the run.

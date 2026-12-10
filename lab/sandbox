@@ -5,6 +5,9 @@ units=(hw26-ollama-bridge.service hw26-kagent-api.service)
 if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/hw26-hybridteam-workspace.service" ]]; then
   units+=(hw26-hybridteam-workspace.service)
 fi
+if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/hw26-liz-inference.service" ]]; then
+  units+=(hw26-liz-inference.service)
+fi
 export KUBECONFIG="$state/kubeconfig"
 case "${1:-status}" in
   status)

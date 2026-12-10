@@ -11,6 +11,12 @@
 
 On this workstation the controller uses `config.substrate.apiEndpoint=passthrough:///api.ate-system.svc:443`. The Service DNS name and TLS verification are retained.
 
+## Liz task intake
+
+Open the NovaDocs migration-note task in Studio with the local Rancher presenter account. Rancher AI 1.1.1 opened the draft from a chat request and relayed the project elicitor's question. The demo account canceled a proposal for a Java example, then accepted a reply asking for two curl examples, an unchanged v1 and the literal placeholder `<nextCursor>`. The project task contains the accepted wording. Its owner can review the brief before planning or running the executor. [Open the NovaDocs task](http://127.0.0.1:18471/#/task/studio-11b82694-bc17-54fc-b969-798bc4c3086c) · [Same task in Rancher](https://127.0.0.1:19443/dashboard/c/c-42dx9/hybridteam/tasks?task=studio-11b82694-bc17-54fc-b969-798bc4c3086c)
+
+The workstation runs Rancher Community 2.14.2. The rehearsal used the installed Rancher AI backend with the project account and the released chat protocol. The official **Ask Liz** panel is available on Rancher Prime. [Prime walkthrough, deployment and handoff diagram](../deploy/rancher-ai/README.md) · [Official UI edition check](https://github.com/rancher/rancher-ai-ui/blob/rancher-ai-ui-1.1.1/pkg/rancher-ai-ui/index.ts)
+
 ## Standalone task studio
 
 Open the workstation's Task studio in a separate tab and sign in with the local Rancher project account. **Task studio** and **Agent catalog** use the same downstream tasks and catalog entries as the extension. In **Activity**, open **Review the CI report before release → Draft task** to begin with the demonstration Git commit. The task owner clarifies the request, confirms the brief and inspects the agent before dispatch. [Open Task studio](http://127.0.0.1:18471/#/studio) · [Workspace setup and walkthrough](../workspace/README.md)

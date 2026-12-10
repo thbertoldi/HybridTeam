@@ -1,0 +1,7 @@
+apiVersion: v2
+name: hybridteam-liz
+description: Streamable HTTP MCP bridge that lets Liz (Rancher AI) open and clarify HybridTeam tasks as the signed-in Rancher user
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.25.0-0"

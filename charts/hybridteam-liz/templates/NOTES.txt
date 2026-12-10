@@ -1,0 +1,8 @@
+HybridTeam Liz bridge serves MCP at:
+
+  https://{{ .Release.Name }}.{{ .Release.Namespace }}.svc{{ if ne (int .Values.service.port) 443 }}:{{ .Values.service.port }}{{ end }}/mcp
+
+Enroll it with an AIAgentConfig in {{ .Release.Namespace }}: authenticationType RANCHER, that mcpURL, and
+caBundleRef naming a Secret that holds the CA which issued {{ .Values.tls.secretName }}.
+Keep MCP_URL and RANCHER_API_TOKEN unset on the Liz deployment; either overrides the per-user R_token route.
+Tasks are created in cluster {{ .Values.project.cluster }}, namespace {{ .Values.project.namespace }}.

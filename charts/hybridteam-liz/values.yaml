@@ -1,0 +1,42 @@
+# Install in the Liz namespace on the Rancher management cluster, with the release name
+# hybridteam-liz, so the MCP URL is https://hybridteam-liz.cattle-ai-agent-system.svc/mcp.
+
+# The pinned upstream Python image also used by hybridteam-catalog. The bridge uses only its standard library.
+image: docker.io/library/python@sha256:f78d4aeebc7903c6a445e7480e2d765dc0f67e6d235564e66f1f556172e60612
+
+# Trusted Rancher API that authenticates the R_token Liz forwards for the signed-in user.
+rancher:
+  url: https://rancher.cattle-system
+  # Optional Secret in the release namespace holding the PEM CA that signed the Rancher certificate.
+  # Leave empty to trust the image's public CA bundle only.
+  caSecret: ""
+  caKey: ca.crt
+
+# The one downstream cluster and project namespace whose EngineeringTasks the bridge serves.
+project:
+  cluster: ""
+  namespace: hybridteam-demo
+
+# Task Studio origin used for handoff links, for example https://studio.example.com.
+# Loopback http origins are accepted for a workstation-hosted Studio.
+studio:
+  origin: ""
+
+# Required kubernetes.io/tls Secret in the release namespace with tls.crt and tls.key. Its certificate
+# needs the SAN hybridteam-liz.cattle-ai-agent-system.svc (the release's service DNS name).
+# Give Liz the issuing CA through AIAgentConfig spec.caBundleRef.
+tls:
+  secretName: ""
+
+service:
+  port: 443
+
+# Accept connections only from the Liz agent pods in the release namespace.
+networkPolicy:
+  enabled: true
+  clientPodLabels:
+    app: rancher-ai-agent
+
+resources:
+  requests: {cpu: 10m, memory: 32Mi}
+  limits: {memory: 96Mi}
