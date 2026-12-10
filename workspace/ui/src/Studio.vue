@@ -93,6 +93,7 @@ function start() {
       <section class="section">
         <div class="section-header">
           <h2>Project tasks</h2>
+          <a class="text-link" href="/api/metrics" target="_blank" rel="noopener">Usage metrics <ArrowUpRight :size="14" /></a>
           <button class="icon" aria-label="Refresh tasks" :disabled="busy" @click="act(refresh)">
             <RotateCw :size="16" />
           </button>
