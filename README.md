@@ -7,7 +7,7 @@ A request to review a pagination function can start with the function and its co
 ```mermaid
 flowchart LR
   A["Developer or imported work item"] --> B["Confirm the engineering brief"]
-  B --> C["Inspect the proposed executor"]
+  B --> C["Inspect or revise the proposed executor"]
   P["Project catalog and approved Cases"] --> C
   C -->|Run| K["kagent session on Substrate"]
   K --> E["Artifact and observed tool calls"]
@@ -33,5 +33,5 @@ The standalone Task Studio and the Rancher extension share the project's Kuberne
 | [Project controller and catalog](charts/hybridteam-catalog) | Kubernetes schemas, admission policies, planner and runtime adapter |
 | [Task Studio](workspace) | Developer interface, Rancher session handling, activity connections and schedules |
 | [Rancher extension](charts/hybridteam-rancher) | Project tasks, agent and component inspection, Case review |
-| [Package format](docs/catalog.md) | Export and inspect agent packages for sharing |
+| [Package format](docs/catalog.md) | Export and inspect agent packages for sharing. [Versioned JSON schema](schemas/agent-package-v1alpha1.json) |
 | [Deployment](deploy/ai-factory) | Factory Blueprints and versioned Helm charts |
