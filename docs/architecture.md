@@ -136,4 +136,4 @@ Use the existing Rancher session for the installed Factory workload, the compone
 
 ## Future SUSE Observability StackPack
 
-A proposed StackPack would correlate infrastructure, agent and tool metrics and traces by execution. It would also provide a place to compare compute use with task outcomes. The demonstration currently uses its own run receipts.
+A proposed StackPack would correlate infrastructure, agent and tool metrics and traces by execution. The Studio already exports a project snapshot of executor token usage and observed tool calls from its run receipts. Continuous collection, per-stage instrumenting, budget reservations and a cross-stack execution view have separate acceptance criteria. [Project usage and budget controls](usage.md)

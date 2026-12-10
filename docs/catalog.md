@@ -14,12 +14,12 @@ When organizational memory is enabled, an approved Case can offer a baseline by 
 
 Store each package at `catalog/<name>/<version>/package.yaml`. The [manifest schema](../schemas/agent-package-v1alpha1.json) defines the owner, stage, task types, agent definition and skills. Each asset has a SHA-256 digest.
 
-The Python CLI requires PyYAML and jsonschema. Run it from the repository root.
+The file-package CLI uses PyYAML and jsonschema. Point it at a directory containing your own packages. A clean checkout ships the project components as Helm manifests. With the default empty package directory, `verify` reports `0 packages`. To inspect the installed catalog, use **Agent catalog** in the Studio or query `catalogentries.hybridteam.local` in the project namespace. [Preview the shipped components locally](../README.md#try-it)
 
 ```sh
-uv run tools/catalog.py list
-uv run tools/catalog.py verify
-uv run tools/catalog.py render-kagent NAME@VERSION --namespace PROJECT --model-config MODEL --harness HARNESS
+uv run tools/catalog.py --catalog "$PACKAGE_DIRECTORY" list
+uv run tools/catalog.py --catalog "$PACKAGE_DIRECTORY" verify
+uv run tools/catalog.py --catalog "$PACKAGE_DIRECTORY" render-kagent NAME@VERSION --namespace PROJECT --model-config MODEL --harness HARNESS
 ```
 
 The renderer outputs an AgentTemplate and an Agent. Model credentials stay in the target cluster. A package's stage is metadata. Kubernetes roles govern the catalog entry and its approval.

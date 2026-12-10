@@ -1,8 +1,26 @@
 # HybridTeam
 
-HybridTeam is a workspace for giving software engineering work to an agent on a shared Kubernetes cluster. A developer describes the outcome, supplies the project context and agrees on how to judge the result. Before anything runs, the developer can see which agent, model, skills and permissions the project proposes for that task.
+HybridTeam helps engineering teams delegate work to agents they can inspect and govern. Describe the outcome, see which model, skills, tools and permissions the task needs, and run the approved configuration on shared Kubernetes infrastructure. The team gets an artifact, a record of what the agent actually used and a place to judge the result.
 
 A request to review a pagination function can start with the function and its contract. A request to write a migration guide needs the old and new interfaces and an intended audience. The developer can change the brief or request an additional skill, inspect the revised plan, then run it. The finished task keeps the artifact, the runtime session and the owner's assessment together. [Product walkthrough and responsibilities](docs/product.md)
+
+![Task Studio project catalog showing the available agents, their component types and revisions](docs/images/studio-catalog.png)
+
+## Try it
+
+**With a configured project**, sign in to **Task Studio** with your Rancher local account. Open **Agent catalog**, set **Category** to **Skill** and select **Revise supplied code** to read its instructions. Under **Task studio**, paste a short function and its contract, then ask for a change with a checkable example. Confirm the brief, inspect **Agent configuration**, and select **Run in Substrate**. The result and execution evidence stay in the task. The Studio and HybridTeam extension both work on the Community edition used in the lab. The official **Ask Liz** panel requires Rancher Prime. [Studio setup and walkthrough](workspace/README.md) · [Liz integration](deploy/rancher-ai/README.md)
+
+**With only Helm and a checkout**, preview the components that a project can install. Run this command from the repository root. Find `engineering-executor`, its pinned components and the instructions in `revise-code`. This renders manifests locally. A live run also needs the target cluster, model and runtime.
+
+```sh
+helm template preview charts/hybridteam-catalog \
+  --kube-version 1.30.0 --set workflow.enabled=true \
+  --show-only templates/project-components.yaml
+```
+
+**To install a project**, follow the Factory guide for the management and target clusters, then start the Studio with its own project data directory. The workstation rehearsal scripts assume the named Hack Week lab already exists. [Factory installation](deploy/ai-factory/README.md) · [Run a Studio for an existing project](workspace/README.md#run-a-studio-for-an-existing-project)
+
+**Hack Week scope.** The lab has delivered code, documentation, a design decision and a scoped CI read. It also demonstrates a blocked repository write. The Git source uses fixture commits, the model API and MCP registration examples await review, and the two API configurations use the same local model. [What works, what was tested and what needs provisioning](docs/capabilities.md) · [Project usage and budget roadmap](docs/usage.md)
 
 ```mermaid
 flowchart LR
@@ -33,5 +51,5 @@ The standalone Task Studio and the Rancher extension share the project's Kuberne
 | [Project controller and catalog](charts/hybridteam-catalog) | Kubernetes schemas, admission policies, planner and runtime adapter |
 | [Task Studio](workspace) | Developer interface, Rancher session handling, activity connections and schedules |
 | [Rancher extension](charts/hybridteam-rancher) | Project tasks, agent and component inspection, Case review |
-| [Package format](docs/catalog.md) | Export and inspect agent packages for sharing. [Versioned JSON schema](schemas/agent-package-v1alpha1.json) |
+| [Package format](docs/catalog.md) | Inspect and verify file-backed packages, and render supported runtime bindings. The installed project catalog lives in Kubernetes. [Versioned JSON schema](schemas/agent-package-v1alpha1.json) |
 | [Deployment](deploy/ai-factory) | Factory Blueprints and versioned Helm charts |

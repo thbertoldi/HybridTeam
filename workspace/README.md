@@ -39,6 +39,38 @@ A line such as `HybridTeam-Run: ht-…` supplies an explicit reference. A match 
 
 The connection records the catalog name, UID, generation and version. Sync checks the enforcing review policy, human approval and destination scope before calling the provider and checks the revision again before storing results. Disabling, rejecting or replacing a bound entry blocks new imports. Already imported activities retain their identity. Existing connections created before catalog binding and operator-provisioned local Git checkouts remain usable. A manager can adopt a matching reviewed integration on an existing connection. New remote connections require a reviewed source. [Connector](hybridteam_workspace/sources.py) · [Jira source integration tests](tests/test_catalog_sources.py)
 
+## Run a Studio for an existing project
+
+Use a checkout that includes `workspace/`, Python 3.12 or later, uv, Node.js 22.12 or later and npm. The target project needs the HybridTeam Blueprint, a reachable Rancher HTTPS endpoint, and a local Rancher account with access to its namespace. The Factory guide describes the cluster-side prerequisites. [Install the project](../deploy/ai-factory/README.md)
+
+From the repository root, build the browser client and install the locked backend dependencies.
+
+```sh
+cd workspace
+uv sync --frozen --no-install-project
+npm --prefix ui ci
+npm --prefix ui run build
+```
+
+Set your Rancher URL, downstream cluster ID and namespace. If Rancher uses a private CA, also export `HT_RANCHER_CA` with the path to its CA certificate. Choose a private directory for this project. Keep its key across restarts so existing sessions and schedule credentials can be decrypted.
+
+```sh
+export HT_RANCHER_API=https://rancher.example.org
+export HT_CLUSTER=c-your-cluster HT_NAMESPACE=your-project
+export HT_ORIGIN=http://127.0.0.1:18471
+export HT_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hybridteam/$HT_CLUSTER/$HT_NAMESPACE"
+umask 077
+mkdir -p "$HT_DATA"
+export HT_SOURCES="$HT_DATA/sources.json"
+test -e "$HT_SOURCES" || printf '%s\n' '{"sites":[]}' > "$HT_SOURCES"
+test -e "$HT_DATA/workspace.key" || .venv/bin/python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())' > "$HT_DATA/workspace.key"
+read -r HT_WORKSPACE_KEY < "$HT_DATA/workspace.key"
+export HT_WORKSPACE_KEY
+.venv/bin/uvicorn hybridteam_workspace.app:create_app --factory --host 127.0.0.1 --port 18471 --no-access-log
+```
+
+Open the configured Studio origin and sign in. **Catalog** and **Task studio** read the project's cluster records. The new Studio starts with an empty activity inbox and schedule database. A connector can be provisioned later. [Project capabilities](../docs/capabilities.md) · [Read execution metrics](../docs/usage.md)
+
 ## Install or restart in this lab
 
 Run `./workspace/lab/setup` from the project root after the Rancher/AI Factory lab is available. Setup uses Python 3.12+, uv, Node with npm, systemd user services, the lab kubeconfig and its existing presenter identity. It builds the Vue client, prepares an isolated Git fixture, binds the new project-scoped connection-manager permission to that presenter and starts the loopback user service. The workstation serves this client. The Blueprint and Substrate workloads stay on their existing clusters. To restart the client alone, run `systemctl --user restart hw26-hybridteam-workspace.service`.
