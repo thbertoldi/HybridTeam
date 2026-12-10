@@ -7,6 +7,18 @@
   const exampleRecord = "ci-run-4821";
   const phaseLabels = { Clarifying: "Clarifying", AwaitingConfirmation: "Brief to confirm", Planned: "Planned", Blocked: "Blocked", Running: "Running", Succeeded: "Succeeded", Failed: "Failed" };
 
+  function workspaceLink(cluster, namespace, name) {
+    const config = window.HybridTeamWorkspaceConfig;
+    if (!config?.origin || config.cluster !== cluster || config.namespace !== namespace) return null;
+    let url;
+    try { url = new URL(config.origin); } catch { return null; }
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if ((url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
+        url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+    url.hash = name ? "/task/" + encodeURIComponent(name) : "/studio";
+    return h("a", { href: url.href, target: "_blank", rel: "noopener noreferrer", class: "ht-workspace-link" }, "Open in Task Studio");
+  }
+
   function clusterApi(cluster) { return `/k8s/clusters/${encodeURIComponent(cluster)}/apis`; }
   function collection(cluster, namespace) {
     return `${clusterApi(cluster)}/${apiVersion}/namespaces/${encodeURIComponent(namespace)}/engineeringtasks`;
@@ -137,7 +149,7 @@
       },
       landing() {
         return [
-          h("header", { class: "ht-head" }, [h("h1", "Tasks"), h("p", { class: "ht-context" }, ["Project namespace ", h("code", this.namespace)])]),
+          h("header", { class: "ht-head" }, [h("h1", "Tasks"), h("p", { class: "ht-context" }, ["Project namespace ", h("code", this.namespace)]), workspaceLink(this.cluster, this.namespace)]),
           h("div", { class: "ht-columns" }, [h("div", { class: "ht-stack" }, [
             panel("Start a task", [
               h("p", ["Describe the work in your own words. The ", entryLink(this.cluster, "task-elicitor", "task elicitor"), " will ask for the details it needs."]),
@@ -172,6 +184,6 @@
       return h("section", { class: "ht-tasks" }, [h("style", styles), content]);
     }
   };
-  window.HybridTeamTaskUI = { Tasks, styles, apiVersion, syntheticReport, exampleRecord, collection, request, inScope, currentUser,
+  window.HybridTeamTaskUI = { Tasks, styles, workspaceLink, apiVersion, syntheticReport, exampleRecord, collection, request, inScope, currentUser,
     statusCode, errorText, link, entryLink, button, panel, field, phaseBadge, observed, phaseOf, namedTask };
 })();

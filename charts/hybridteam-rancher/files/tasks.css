@@ -75,3 +75,5 @@
 .ht-tasks .ht-warning ul, .ht-tasks .ht-changes ul { padding-left: 1.2em; }
 @media (max-width: 880px) { .ht-tasks .ht-columns { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) { .ht-tasks .ht-brief-grid { grid-template-columns: 1fr; } .ht-tasks .ht-head, .ht-tasks .ht-task-list li { flex-wrap: wrap; } .ht-tasks .ht-facts { grid-template-columns: minmax(0, 1fr); } .ht-tasks .ht-facts dd + dt { margin-top: 5px; } }
+
+.ht-back .ht-workspace-link { margin-inline-start: 1rem; }

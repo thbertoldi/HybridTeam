@@ -16,7 +16,7 @@ config:
 ---
 flowchart TB
   accTitle: HybridTeam deployment in the Hack Week lab
-  accDescr: The Rancher extension reaches the downstream project API through the user proxy. Factory installs the controller. The controller clarifies with Ollama and dispatches through kagent to a Substrate sandbox. Only a project read uses the CI connector.
+  accDescr: Both the Rancher extension and the standalone workspace reach the downstream project API with the user’s permissions. Factory installs the controller. The controller clarifies with Ollama and dispatches through kagent to a Substrate sandbox. Only a project read uses the CI connector.
   subgraph Management["Management cluster"]
     UI["Rancher Dashboard<br/>HybridTeam extension"]
     Factory["SUSE AI Factory<br/>Fleet and Helm"]
@@ -32,7 +32,9 @@ flowchart TB
     K -->|run actor| S
     S -->|optional MCP call| T
   end
+  W["Standalone task studio<br/>Vue and FastAPI on lab host"]
   O["Lab host · Ollama<br/>Qwen2.5-Coder 7B"]
+  W -->|Rancher user proxy| API
   UI -->|Rancher user proxy| API
   Factory -.->|install or upgrade| Core
   Core -->|clarify| O
@@ -45,8 +47,8 @@ flowchart TB
 
 | Component | Responsibility in this installation |
 | --- | --- |
-| Rancher Dashboard 2.14.2 and HybridTeam extension 0.2.2 | Show Tasks, Agents, Catalog and Cases. Requests use the signed-in person's access to the selected project namespace. Kubernetes admission verifies who owns the task when it is created or changed. [Dashboard client](../charts/hybridteam-rancher/files/tasks.js) · [Rancher authentication proxy](https://ranchermanager.docs.rancher.com/v2.14/reference-guides/rancher-manager-architecture/communicating-with-downstream-user-clusters) |
-| SUSE AI Factory 2.4.0, Fleet and Helm | The administrator installs or upgrades the HybridTeam Blueprint. Fleet delivers the chart to the target cluster and reports readiness. Blueprint 0.2.1 installs the project workflow on an existing kagent and Substrate runtime. [Blueprint](../deploy/ai-factory/blueprints/hybridteam-0.2.1.yaml) |
+| Rancher Dashboard 2.14.2 and HybridTeam extension 0.2.3 | Show Tasks, Agents, Catalog and Cases. Requests use the signed-in person's access to the selected project namespace. Kubernetes admission verifies who owns the task when it is created or changed. [Dashboard client](../charts/hybridteam-rancher/files/tasks.js) · [Rancher authentication proxy](https://ranchermanager.docs.rancher.com/v2.14/reference-guides/rancher-manager-architecture/communicating-with-downstream-user-clusters) |
+| SUSE AI Factory 2.4.0, Fleet and Helm | The administrator installs or upgrades the HybridTeam Blueprint. Fleet delivers the chart to the target cluster and reports readiness. Blueprint 0.2.2 installs the project workflow on an existing kagent and Substrate runtime. [Blueprint](../deploy/ai-factory/blueprints/hybridteam-0.2.2.yaml) |
 | Project API and catalog | Two namespaced Kubernetes resources form the application contract. `EngineeringTask` holds the request, confirmed brief, plan, run receipt and owner evaluation. `CatalogEntry` describes versioned components and Cases. The project curator manages which component revisions are available. [Task schema](../charts/hybridteam-catalog/crds/engineeringtasks.yaml) · [Catalog schema](../charts/hybridteam-catalog/crds/catalogentries.yaml) |
 | HybridTeam workflow controller | A Python controller reads tasks and updates their status. Its elicitor calls Ollama with the project's clarification skill, asks for missing information and identifies the task type. The owner confirms the brief. A deterministic planner checks enabled profiles, component pins, capabilities, live runtime bindings and destination permissions. It checks again before dispatch. [Elicitor](../charts/hybridteam-catalog/files/elicitation.py) · [Planner](../charts/hybridteam-catalog/files/planner.py) · [Controller](../charts/hybridteam-catalog/files/workflow.py) |
 | kagent 1.0.1 and the agent harness | A kagent `Agent` binds an `AgentTemplate` (model configuration and exposed tools) to a `Harness` (how the agent runs and which worker pool it uses). The controller prepares the revision and opens a session. The CI executor uses the Go ADK harness to call the model and handle its tool requests. [kagent configuration](https://github.com/kagent-dev/kagent/blob/v1.0.1/docs/architecture/configuration-and-compilation.md) · [HybridTeam runtime adapter](../charts/hybridteam-catalog/files/run_substrate.py) |
@@ -105,19 +107,19 @@ In the 9 December lab inspection, kagent's actor defaults were **1 CPU and 1 GiB
 
 These are single runs of different tasks. The token counts cover the executor and the durations start at dispatch. Elicitation costs, GPU usage and monetary cost were outside that measurement. To evaluate an optimization, replay the same brief and acceptance criteria on alternative eligible configurations. Record quality, model calls and tokens across both stages, elapsed time, host inference usage and worker consumption per accepted delivery. [Inspect the lab measurements](../lab/README.md#inspect-execution-and-resource-settings)
 
-## Later clients and authentication
+## Developer workspace and authentication
 
-The **application backend already runs outside Rancher Dashboard**. A second client can use the same project API and controller. Today the extension obtains the authenticated request function, cluster and namespace from Dashboard. A separately hosted application still needs a supported way to authenticate the person and present that identity to the project API. Admission checks the actual caller against the task owner. [Current client boundary](../charts/hybridteam-rancher/files/tasks.js) · [Task admission](../charts/hybridteam-catalog/templates/workflow.yaml)
+The developer can start in the standalone task studio or in the Rancher extension. Both use the same project namespace, task UID, catalog and execution receipt. The standalone UI hosts the elicitation conversation, editable brief, agent composition and review. Rancher hosts the native Factory installation, cluster administration, component curation and Case approval. The task detail views link to each other. The extension offers the link for the configured project namespace and cluster. [Open Task studio](http://127.0.0.1:18471/#/studio) · [Project admission](../charts/hybridteam-catalog/templates/workflow.yaml)
 
-**Design proposal for discussion.** Give developers a task workspace with its own visual identity. Keep the question and answer beside an editable brief showing outcome, context, constraints and acceptance. When the brief is ready, show the proposed agent, why each capability is needed, and the effect of changing a requirement. After execution show the result against the agreed criteria. A link on each component opens its technical record in Rancher. Installation, cluster capacity, permission changes and project administration stay in the operator's Rancher views.
+The Vue and FastAPI client runs as a loopback service on the lab workstation. The user signs in with a local Rancher account in the workspace. FastAPI proxies project requests with that identity. SQLite holds source metadata, explicit run references and timer occurrences. The downstream Kubernetes controller still performs elicitation, selects the sufficient configuration and dispatches to Substrate. Production hosting, federation through an external identity provider and a Herdr client remain architectural options. [Workspace guide](../workspace/README.md)
 
-A first prototype could mount that workspace inside the extension and reuse its authenticated session. The same views could later run in a standalone application, with a thin backend if needed to map the signed-in user to the correct tenant and project. Both clients should see the same task ID, permitted operations and approval history. Standalone OIDC, an identity provider such as Authentik and a Herdr client remain options for the target architecture. The Rancher-only Hack Week presentation remains the implemented route.
+Connections import Git activity or work items into an editable task draft. An explicit run reference can be resolved against the project execution receipt. A timer can sync a connection or repeat a previously completed task. Repetition rechecks the saved configuration and uses an expiring credential scoped to the owner's cluster. The task owner evaluates the delivery. [Connector support](../workspace/README.md#activity-and-attribution) · [Schedule handling](../workspace/hybridteam_workspace/automation.py)
 
 The target catalog gives each tenant views of its knowledge sources, organizational memory and retained Cases. Publishing a new agent or skill for shared use requires approval. The division of responsibilities in a possible HybridTeam infrastructure layer remains open.
 
 ## Organizational memory and cases
 
-Each organization chooses whether to enable organizational memory. In the target workflow a high-capacity model proposes a candidate Case from the procedure and its supporting evidence. The task owner evaluates the delivery. One person with the project's Case approval permission can approve the **exact revision** for reuse. This may be the owner or another authorized curator. The recorded approver and the revision remain inspectable. The lab demonstrates Case review independently. Selection from approved Cases, automatic post-run proposals and a live Jira integration remain future work. [Review and revision policy](catalog.md#approve-a-case-revision)
+Each organization chooses whether to enable organizational memory. In the target workflow a high-capacity model proposes a candidate Case from the procedure and its supporting evidence. The task owner evaluates the delivery. One person with the project's Case approval permission can approve the **exact revision** for reuse. This may be the owner or another authorized curator. The recorded approver and the revision remain inspectable. The lab demonstrates Case review independently. Selection from approved Cases, automatic post-run proposals and acceptance against a live Jira tenant remain future work. The workspace includes a Jira Cloud issue reader. [Review and revision policy](catalog.md#approve-a-case-revision)
 
 ## Final Hack Week presentation
 

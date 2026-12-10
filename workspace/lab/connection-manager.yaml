@@ -1,0 +1,8 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hybridteam-workspace-connection-manager
+rules:
+  - apiGroups: ["workspace.hybridteam.local"]
+    resources: ["connections"]
+    verbs: ["manage"]

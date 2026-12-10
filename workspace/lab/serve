@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+workspace="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+state="${XDG_DATA_HOME:-$HOME/.local/share}/hackweek-26-agents/workspace-demo"
+set -a
+source "$state/workspace.env"
+set +a
+cd "$workspace"
+umask 077
+exec .venv/bin/uvicorn hybridteam_workspace.app:create_app --factory --host 127.0.0.1 --port 18471 --no-access-log

@@ -303,7 +303,7 @@
     render() {
       const task = this.task;
       return [
-        h("nav", { class: "ht-back", "aria-label": "Task navigation" }, [link(this.cluster, "tasks", "All tasks")]),
+        h("nav", { class: "ht-back", "aria-label": "Task navigation" }, [link(this.cluster, "tasks", "All tasks"), task && ui.workspaceLink(this.cluster, this.namespace, task.metadata.name)]),
         h("header", { class: "ht-head" }, [h("div", [h("h1", task?.spec.request || "Task"), h("p", { class: "ht-context" }, ["Project namespace ", h("code", this.namespace)])]),
           button("Reload task", () => this.refresh(true), this.saving || this.loading)]),
         this.error && h("p", { role: "alert", class: "ht-error" }, this.error), this.identityError && h("p", { role: "alert", class: "ht-error" }, this.identityError),

@@ -1,0 +1,107 @@
+import { ref, onMounted, onUnmounted } from 'vue'
+
+export async function api(path, body) {
+  const options = { headers: { Accept: 'application/json' }, cache: 'no-store' }
+  if (body !== undefined) {
+    options.method = 'POST'
+    options.headers['Content-Type'] = 'application/json'
+    options.headers['X-HybridTeam-Workspace'] = '1'
+    options.body = JSON.stringify(body)
+  }
+  let response
+  try {
+    response = await fetch('/api/' + path, options)
+  } catch {
+    throw new Error('The workspace is unreachable. Check the connection and try again.')
+  }
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    if (response.status === 401 && !['login', 'session'].includes(path))
+      window.dispatchEvent(new Event('workspace-session-ended'))
+    const detail = Array.isArray(data.detail) ? data.detail.map((e) => e.msg).join('. ') : data.detail
+    throw Object.assign(new Error(detail || 'The workspace could not complete this request.'), {
+      status: response.status,
+    })
+  }
+  return data
+}
+
+export function useAction() {
+  const busy = ref(false),
+    error = ref('')
+  async function act(fn) {
+    if (busy.value) return
+    busy.value = true
+    error.value = ''
+    try {
+      await fn()
+    } catch (e) {
+      error.value = e.message
+    } finally {
+      busy.value = false
+    }
+  }
+  return { busy, error, act }
+}
+
+function readRoute() {
+  const [path, query] = (window.location.hash.slice(1) || '/studio').split('?')
+  const [, page = 'studio', id = ''] = path.split('/')
+  return { page, id: decodeURIComponent(id), query: new URLSearchParams(query) }
+}
+
+export function useRoute() {
+  const route = ref(readRoute())
+  function update() {
+    route.value = readRoute()
+    window.scrollTo(0, 0)
+  }
+  onMounted(() => window.addEventListener('hashchange', update))
+  onUnmounted(() => window.removeEventListener('hashchange', update))
+  return route
+}
+
+export const labels = {
+  Processing: 'Updating',
+  Clarifying: 'Needs a reply',
+  AwaitingConfirmation: 'Review brief',
+  Planned: 'Ready to run',
+  Blocked: 'Needs review',
+  Running: 'Running',
+  Succeeded: 'Completed',
+  Failed: 'Failed',
+}
+export const fieldNames = {
+  outcome: 'Outcome',
+  context: 'Context',
+  constraints: 'Constraints',
+  acceptance: 'Acceptance criteria',
+}
+export const duration = {
+  1: 'Every minute',
+  15: 'Every 15 minutes',
+  60: 'Hourly',
+  360: 'Every 6 hours',
+  1440: 'Daily',
+  10080: 'Weekly',
+}
+export const when = (value) =>
+  value
+    ? new Intl.DateTimeFormat('en', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      }).format(new Date(typeof value === 'number' ? value * 1000 : value))
+    : '—'
+export const label = (entry) => entry.spec.displayName || entry.name
+export const taskTitle = (request) =>
+  (request || '')
+    .split('\n')[0]
+    .replace(/^Outcome:\s*/i, '')
+    .trim()
+export const catalogLink = (name) => '#/catalog/' + encodeURIComponent(name)
+export const taskLink = (name) => '#/task/' + encodeURIComponent(name)
+export function taskPhase(task) {
+  return task.metadata.generation === task.status?.observedGeneration ? task.status.phase : 'Processing'
+}

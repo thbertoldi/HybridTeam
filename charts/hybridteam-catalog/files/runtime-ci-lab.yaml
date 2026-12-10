@@ -276,6 +276,7 @@ spec:
     {{- end }}
     Return a JSON object with check, outcome and marker. Use null for missing information and
     for the marker when the task does not request it. Do not speculate about the cause.
+    Return only the JSON object, without Markdown fences.
   {{- if eq $mode "reader" }}
   tools:
     - mcp:

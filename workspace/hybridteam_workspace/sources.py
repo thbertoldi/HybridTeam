@@ -1,0 +1,296 @@
+"""Read commit and work-item metadata from project-approved sources."""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import subprocess
+from datetime import datetime, timezone
+from urllib.parse import quote, urlsplit
+
+import httpx
+from fastapi import HTTPException
+
+RUN_REFERENCE = re.compile(r"^HybridTeam-Run:[ \t]*(ht-[0-9a-f]{22})[ \t]*$", re.I | re.M)
+SLUG = re.compile(r"^[\w.-]+(?:/[\w.-]+)*$", re.ASCII)
+
+
+def identifiers(text):
+    return list(dict.fromkeys(v.lower() for v in RUN_REFERENCE.findall(text.replace("\r\n", "\n"))))[:15]
+
+
+def content(value):
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, dict):
+        return ""
+    if value.get("type") == "text":
+        return str(value.get("text", ""))
+    sep = "" if value.get("type") in ("paragraph", "heading") else "\n"
+    return sep.join(content(item) for item in value.get("content", []))
+
+
+def item(kind, key, title, body, recorded, link=""):
+    safe_link = link if isinstance(link, str) and urlsplit(link).scheme == "https" else ""
+    source = str(body or "")[:64000]
+    try:
+        recorded = (
+            datetime.fromisoformat(str(recorded).replace("Z", "+00:00"))
+            .astimezone(timezone.utc)
+            .isoformat()
+        )
+    except (TypeError, ValueError):
+        recorded = ""
+    return {
+        "kind": kind,
+        "key": str(key)[:180],
+        "title": str(title or "Untitled")[:500],
+        "body": source[:4000],
+        "recorded": str(recorded or "")[:40],
+        "url": safe_link[:1600],
+        "references": identifiers(str(title or "") + "\n" + source),
+    }
+
+
+class Sources:
+    def __init__(self, sites, transport=None):
+        self.sites = {s["id"]: s for s in sites}
+        self.transport = transport
+        self.tls = httpx.create_ssl_context(trust_env=False)
+
+    def options(self):
+        return [
+            {"id": s["id"], "name": s["name"], "kind": s["kind"], "projects": list(s.get("projects", {}))}
+            for s in self.sites.values()
+        ]
+
+    def validate(self, site_id, project, ref):
+        site = self.sites.get(site_id)
+        if not site or not SLUG.fullmatch(project) or any(p in (".", "..") for p in project.split("/")):
+            raise HTTPException(422, "Choose an available source and enter a valid project.")
+        projects = site.get("projects", {})
+        if (site["kind"] == "git" or projects or site.get("tokenEnv")) and project not in projects:
+            raise HTTPException(
+                422, "This repository or project is outside the configured connection scope."
+            )
+        if site["kind"] == "jira":
+            pattern = r"([a-z0-9][a-z0-9-]{0,60}[a-z0-9]|[a-z0-9])/" if site.get("tenantProject") else ""
+            if not re.fullmatch(pattern + r"[A-Z][A-Z0-9_]{0,64}", project) or ref:
+                raise HTTPException(422, "Choose a Jira site and project key, without a branch.")
+        if site["kind"] in ("github", "gitlab") and (
+            "/" not in project or site["kind"] == "github" and project.count("/") != 1
+        ):
+            raise HTTPException(422, "Use the repository path, including its owner or group.")
+        if ref and (
+            not SLUG.fullmatch(ref) or ref.startswith("-") or ".." in ref or ref.endswith(("/", "."))
+        ):
+            raise HTTPException(422, "Enter a branch such as main.")
+        return site
+
+    def read(self, cfg):
+        site = self.validate(cfg["site"], cfg["project"], cfg["ref"])
+        if site["kind"] == "git":
+            return self.git(site["projects"][cfg["project"]], cfg["ref"])
+        project = cfg["project"]
+        if site["kind"] == "jira" and site.get("tenantProject"):
+            tenant, project = project.split("/")
+            base = "https://" + tenant + ".atlassian.net"
+        else:
+            base = site["base"].rstrip("/")
+        if urlsplit(base).scheme != "https" and self.transport is None:
+            raise HTTPException(503, "The remote provider needs a configured HTTPS endpoint.")
+        headers = {"Accept": "application/json"}
+        if site.get("tokenEnv"):
+            token = os.environ.get(site["tokenEnv"])
+            if not token:
+                raise HTTPException(503, "The provider credential is unavailable.")
+            if site["kind"] == "jira" and site.get("email"):
+                headers["Authorization"] = (
+                    "Basic " + base64.b64encode((site["email"] + ":" + token).encode()).decode()
+                )
+            else:
+                headers["Authorization"] = "Bearer " + token
+        with httpx.Client(
+            base_url=base,
+            headers=headers,
+            timeout=12,
+            trust_env=False,
+            follow_redirects=False,
+            verify=self.tls,
+            transport=self.transport,
+        ) as client:
+
+            def get(path, **params):
+                try:
+                    with client.stream("GET", path, params=params) as response:
+                        if response.status_code != 200:
+                            raise HTTPException(
+                                502,
+                                f"The provider returned HTTP {response.status_code}. Check the project and its credential.",
+                            )
+                        data = bytearray()
+                        for chunk in response.iter_bytes():
+                            data.extend(chunk)
+                            if len(data) > 8_000_000:
+                                raise HTTPException(
+                                    502, "The provider response exceeded the import window."
+                                )
+                    return json.loads(data)
+                except (httpx.RequestError, ValueError) as exc:
+                    raise HTTPException(502, "The provider could not return its activity.") from exc
+
+            if site["kind"] == "github":
+                path = "/repos/" + quote(project, safe="/")
+                params = {"sha": cfg["ref"]} if cfg["ref"] else {}
+                commits = get(path + "/commits", per_page=50, **params)
+                issues = get(path + "/issues", per_page=50, state="all", sort="updated", direction="desc")
+                records = []
+                for c in commits:
+                    message = c["commit"]["message"]
+                    records.append(
+                        item(
+                            "commit",
+                            c["sha"],
+                            message.split("\n", 1)[0],
+                            message,
+                            c["commit"]["committer"]["date"],
+                            c["html_url"],
+                        )
+                    )
+                return records + [
+                    item(
+                        "pull request" if "pull_request" in i else "issue",
+                        i["number"],
+                        i["title"],
+                        i.get("body"),
+                        i["updated_at"],
+                        i["html_url"],
+                    )
+                    for i in issues
+                ]
+            if site["kind"] == "gitlab":
+                path = "/projects/" + quote(project, safe="")
+                params = {"ref_name": cfg["ref"]} if cfg["ref"] else {}
+                commits = get(path + "/repository/commits", per_page=50, **params)
+                records = [
+                    item("commit", c["id"], c["title"], c["message"], c["committed_date"], c["web_url"])
+                    for c in commits
+                ]
+                for endpoint, kind in (("issues", "issue"), ("merge_requests", "merge request")):
+                    for i in get(
+                        path + "/" + endpoint,
+                        per_page=50,
+                        scope="all",
+                        order_by="updated_at",
+                        sort="desc",
+                    ):
+                        records.append(
+                            item(
+                                kind,
+                                i["iid"],
+                                i["title"],
+                                i.get("description"),
+                                i["updated_at"],
+                                i["web_url"],
+                            )
+                        )
+                return records
+            if site["kind"] == "jira":
+                result = get(
+                    "/rest/api/3/search/jql",
+                    jql='project = "' + project + '" ORDER BY updated DESC',
+                    fields="summary,description,updated",
+                    maxResults=50,
+                )
+                return [
+                    item(
+                        "issue",
+                        i["key"],
+                        i["fields"]["summary"],
+                        content(i["fields"].get("description")),
+                        i["fields"]["updated"],
+                        base + "/browse/" + quote(i["key"], safe=""),
+                    )
+                    for i in result["issues"]
+                ]
+            raise HTTPException(422, "Unknown provider.")
+
+    @staticmethod
+    def git(repo, ref):
+        revision = "refs/heads/" + ref if ref else "HEAD"
+        try:
+            result = subprocess.run(
+                [
+                    "git",
+                    "--no-pager",
+                    "--no-replace-objects",
+                    "-C",
+                    repo,
+                    "-c",
+                    "log.showSignature=false",
+                    "log",
+                    "-50",
+                    "-z",
+                    "--no-decorate",
+                    "--notes=hybridteam",
+                    "--format=%H%x00%cI%x00%s%x00%b%x00%N",
+                    revision,
+                    "--",
+                ],
+                capture_output=True,
+                timeout=12,
+                check=True,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise HTTPException(
+                502, "The registered Git repository or branch could not be read."
+            ) from exc
+        fields = result.stdout.decode("utf-8", "replace").split("\0")
+        values = []
+        for index in range(0, len(fields) - 4, 5):
+            sha, date, title, body, notes = fields[index : index + 5]
+            if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+                values.append(item("commit", sha, title, body + "\n" + notes, date))
+        return values
+
+    def sync(self, store, connection):
+        if not connection or not connection["enabled"]:
+            raise HTTPException(409, "This connection is offline.")
+        try:
+            records = self.read(connection)
+        except (KeyError, TypeError, IndexError, AttributeError) as exc:
+            raise HTTPException(502, "The provider returned an unexpected activity format.") from exc
+        from .store import now
+
+        with store.db(write=True) as db:
+            current = db.execute(
+                "SELECT revision,enabled FROM connections WHERE id=?", (connection["id"],)
+            ).fetchone()
+            if not current or not current["enabled"] or current["revision"] != connection["revision"]:
+                raise HTTPException(409, "The connection changed during sync. Review its settings.")
+            for record in records:
+                identity = hashlib.sha256(
+                    json.dumps([connection["id"], record["kind"], record["key"]]).encode()
+                ).hexdigest()[:32]
+                db.execute(
+                    """INSERT INTO activity(id,connection,kind,source_key,title,body,url,recorded,run_ref)
+                           VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(connection,kind,source_key) DO UPDATE SET
+                           title=excluded.title,body=excluded.body,url=excluded.url,recorded=excluded.recorded,run_ref=excluded.run_ref""",
+                    (
+                        identity,
+                        connection["id"],
+                        record["kind"],
+                        record["key"],
+                        record["title"],
+                        record["body"],
+                        record["url"],
+                        record["recorded"],
+                        json.dumps(record["references"]),
+                    ),
+                )
+            db.execute(
+                "UPDATE connections SET synced=?,message=? WHERE id=?",
+                (now(), f"Read {len(records)} activities.", connection["id"]),
+            )
+        return len(records)

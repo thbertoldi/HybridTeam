@@ -7,6 +7,7 @@ In the Hack Week lab, an attached CI report needs four components and zero exter
 | Component | Implementation |
 | --- | --- |
 | Catalog, task API, planner and permissions | [Kubernetes resources and controller](charts/hybridteam-catalog) |
+| Standalone developer workspace, source connections and schedules | [Open the workspace guide](workspace/README.md) |
 | Rancher extension | [JavaScript module and Helm chart](charts/hybridteam-rancher) |
 | Agent packages | [Python CLI and package format](docs/catalog.md) |
 | Installation | [SUSE AI Factory Blueprint](deploy/ai-factory/README.md) |

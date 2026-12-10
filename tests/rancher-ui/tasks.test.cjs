@@ -338,3 +338,18 @@ test("a direct-linked run is inspectable by another reader and a system identity
   await page.getByRole("alert").filter({ hasText: "verify a signed-in user" }).waitFor();
   assert.equal(state.writes.length, 0);
 });
+
+test("the standalone task link requires the configured cluster, namespace and trusted origin", async t => {
+  const { page } = await openDashboard(browser, t, fixture());
+  const result = await page.evaluate(({cluster, ns}) => {
+    const to = (c, n) => window.HybridTeamTaskUI.workspaceLink(c, n, "demo")?.props.href || null;
+    const config = { origin: "http://127.0.0.1:18471", cluster, namespace: ns };
+    const empty = to(cluster, ns);
+    window.HybridTeamWorkspaceConfig = config;
+    const target = to(cluster, ns);
+    const other = [to(cluster, "elsewhere"), to("another-cluster", ns)];
+    window.HybridTeamWorkspaceConfig = { ...config, origin: "http://example.test" };
+    return { empty, target, other, insecure: to(cluster, ns) };
+  }, { cluster, ns });
+  assert.deepEqual(result, { empty: null, target: "http://127.0.0.1:18471/#/task/demo", other: [null, null], insecure: null });
+});

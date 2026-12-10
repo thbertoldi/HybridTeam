@@ -1,3 +1,6 @@
 In Rancher Cluster Explorer, open HybridTeam > Tasks and select a namespace.
 Start a request or open a project task to review its conversation, plan and run.
 Open Agents, Catalog or Cases in the same menu to inspect project resources.
+{{- if .Values.workspace.origin }}
+In {{ .Values.workspace.cluster }}/{{ .Values.workspace.namespace }}, Open in Task Studio opens the same project task in the standalone workspace.
+{{- end }}

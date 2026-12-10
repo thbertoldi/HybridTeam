@@ -4,6 +4,7 @@ metadata:
   name: {{ .Release.Name }}-assets
 data:
   hybridteam-{{ .Chart.AppVersion }}.umd.min.js: |
+    window.HybridTeamWorkspaceConfig = {{ .Values.workspace | toJson }};
     {{- .Files.Get "files/catalog-view.js" | nindent 4 }}
     {{- .Files.Get "files/tasks.js" | replace "__HYBRIDTEAM_TASK_CSS__" (.Files.Get "files/tasks.css" | toJson) | nindent 4 }}
     {{- .Files.Get "files/task-detail.js" | nindent 4 }}

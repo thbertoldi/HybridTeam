@@ -1,0 +1,28 @@
+apiVersion: ai-factory.suse.com/v1alpha1
+kind: Blueprint
+metadata:
+  name: hybridteam-0-2-2
+  labels:
+    ai-factory.suse.com/blueprint-name: hybridteam
+    ai-factory.suse.com/blueprint-version: 0.2.2
+    ai-factory.suse.com/catalog: hybridteam
+spec:
+  displayName: HybridTeam
+  version: 0.2.2
+  source: Custom
+  description: |
+    Elicit an engineering task, inspect its proposed agent and components,
+    and run the confirmed configuration in the project's managed environment.
+    This version installs the HybridTeam application on a cluster that already
+    runs Substrate 1.0.0 and kagent 1.0.1 with a configured model.
+    Install the HybridTeam Rancher extension on the management cluster.
+  components:
+    - chartRepo: hybridteam-catalog
+      chartName: hybridteam-catalog
+      chartVersion: 0.2.2
+      releaseName: hybridteam-catalog
+      targetNamespace: hybridteam-system
+      values:
+        workflow:
+          enabled: true
+          projectNamespace: hybridteam-demo

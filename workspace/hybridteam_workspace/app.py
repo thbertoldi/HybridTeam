@@ -1,0 +1,438 @@
+"""Standalone task studio, using the signed-in Rancher user's project access."""
+
+import json
+import os
+import secrets
+import sqlite3
+import threading
+import uuid
+from collections import deque
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+
+from .automation import INTERVALS, Scheduler, approved_request, contract
+from .rancher import Rancher, phase, task_summary
+from .sources import Sources
+from .store import Store, digest, now
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Login(Input):
+    username: str = Field(min_length=1, max_length=160)
+    password: str = Field(min_length=1, max_length=1024)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+
+class Start(Input):
+    request: str = Field(min_length=1, max_length=8000)
+    key: uuid.UUID
+    source: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
+
+
+class Brief(Input):
+    outcome: str = Field(min_length=1, max_length=3000)
+    context: str = Field(min_length=1, max_length=3000)
+    constraints: str = Field(min_length=1, max_length=3000)
+    acceptance: str = Field(min_length=1, max_length=3000)
+
+
+class Requirements(Input):
+    source: str = Field(pattern="^(supplied|project)$")
+    includeMarker: bool
+    record: str = Field(default="", max_length=150)
+    report: str = Field(default="", max_length=12000)
+
+
+class TaskAction(Input):
+    uid: str
+    revision: str
+    action: str = Field(pattern="^(reply|plan|run|evaluate)$")
+    answer: str = Field(default="", max_length=5000)
+    brief: Brief | None = None
+    requirements: Requirements | None = None
+    verdict: str = Field(default="", pattern="^(|accepted|needs-work)$")
+    comment: str = Field(default="", max_length=3000)
+
+
+class Connection(Input):
+    name: str = Field(min_length=1, max_length=90)
+    site: str = Field(max_length=90)
+    project: str = Field(min_length=1, max_length=220)
+    ref: str = Field(default="", max_length=150)
+
+
+class StateChange(Input):
+    enabled: bool
+    revision: int = Field(ge=1)
+
+
+class Schedule(Input):
+    name: str = Field(min_length=1, max_length=90)
+    kind: str = Field(pattern="^(repeat|sync)$")
+    target: str = Field(min_length=1, max_length=180)
+    minutes: int
+
+
+def public_rule(rule):
+    return {
+        k: rule[k]
+        for k in (
+            "id",
+            "name",
+            "kind",
+            "target",
+            "minutes",
+            "enabled",
+            "next_due",
+            "expires",
+            "message",
+            "revision",
+        )
+    }
+
+
+def create_app():
+    cluster = os.environ["HT_CLUSTER"]
+    namespace = os.environ["HT_NAMESPACE"]
+    origin = os.environ["HT_ORIGIN"].rstrip("/")
+    rancher = Rancher(os.environ["HT_RANCHER_API"], cluster, namespace, os.environ.get("HT_RANCHER_CA"))
+    public = os.environ.get("HT_RANCHER_PUBLIC", os.environ["HT_RANCHER_API"]).rstrip("/")
+    store = Store(
+        os.environ["HT_DATA"], os.environ["HT_WORKSPACE_KEY"], public + "/" + cluster + "/" + namespace
+    )
+    sites = json.loads(Path(os.environ["HT_SOURCES"]).read_text())["sites"]
+    sources = Sources(sites)
+    scheduler = Scheduler(store, rancher, sources)
+    attempts = deque(maxlen=48)
+    attempt_lock = threading.Lock()
+
+    @asynccontextmanager
+    async def lifespan(_):
+        worker = threading.Thread(target=scheduler.serve, name="workspace-schedules", daemon=True)
+        worker.start()
+        yield
+        scheduler.stop.set()
+        worker.join(timeout=25)
+        rancher.http.close()
+
+    app = FastAPI(
+        title="HybridTeam workspace", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    )
+
+    @app.middleware("http")
+    async def browser_boundary(request, call_next):
+        if request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD"):
+            if (
+                request.headers.get("origin") != origin
+                or request.headers.get("x-hybridteam-workspace") != "1"
+            ):
+                return JSONResponse({"detail": "Submit changes from this workspace."}, status_code=403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'"
+        )
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def session(request: Request):
+        sid = request.cookies.get("ht_session", "")
+        rec = (
+            store.one("SELECT * FROM sessions WHERE id=? AND expires>?", (digest(sid), now()))
+            if sid
+            else None
+        )
+        if not rec:
+            raise HTTPException(401, "Sign in to your project workspace.")
+        return {
+            "id": rec["id"],
+            "owner": rec["owner"],
+            "display": rec["display"],
+            "token": store.decrypt(rec["token"]),
+        }
+
+    def reader(user=Depends(session)):
+        rancher.require(user["token"], "list", "engineeringtasks")
+        return user
+
+    def curator(user=Depends(reader)):
+        rancher.require_source_manager(user["token"])
+        return user
+
+    def connection(key):
+        c = store.one("SELECT * FROM connections WHERE id=?", (key,))
+        if not c:
+            raise HTTPException(404, "Connection not found.")
+        return c
+
+    def project_info():
+        return {
+            "namespace": namespace,
+            "cluster": cluster,
+            "rancher": public + "/dashboard/c/" + cluster + "/hybridteam",
+            "projectName": os.environ.get("HT_PROJECT_NAME", namespace),
+        }
+
+    @app.get("/healthz")
+    def health():
+        return {"ready": True}
+
+    @app.post("/api/login")
+    def login(body: Login, response: Response):
+        with attempt_lock:
+            while attempts and attempts[0] < now() - 60:
+                attempts.popleft()
+            if len(attempts) >= 20:
+                raise HTTPException(429, "Too many sign-in attempts. Try again in a minute.")
+            attempts.append(now())
+        token = rancher.login(body.username, body.password)
+        try:
+            owner = rancher.who(token)
+            rancher.require(token, "list", "engineeringtasks")
+            sid = secrets.token_urlsafe(36)
+            with store.db(write=True) as db:
+                db.execute("DELETE FROM sessions WHERE expires<=?", (now(),))
+                db.execute(
+                    "INSERT INTO sessions VALUES(?,?,?,?,?)",
+                    (digest(sid), owner, body.username, store.encrypt(token), now() + 8 * 3600),
+                )
+        except Exception:
+            if ":" in token:
+                try:
+                    rancher.logout(token)
+                except HTTPException:
+                    pass
+            raise
+        response.set_cookie(
+            "ht_session",
+            sid,
+            max_age=8 * 3600,
+            httponly=True,
+            samesite="strict",
+            secure=urlsplit(origin).scheme == "https",
+            path="/",
+        )
+        return {"owner": owner}
+
+    @app.post("/api/logout")
+    def logout(response: Response, user=Depends(session)):
+        with store.db(write=True) as db:
+            db.execute("DELETE FROM sessions WHERE id=?", (user["id"],))
+        response.delete_cookie("ht_session", path="/")
+        try:
+            rancher.logout(user["token"])
+        except HTTPException:
+            pass
+        return {"signedOut": True}
+
+    @app.get("/api/session")
+    def me(user=Depends(reader)):
+        return {
+            **project_info(),
+            "owner": user["owner"],
+            "display": user["display"],
+            "curate": rancher.manages_sources(user["token"]),
+            "author": rancher.permitted(user["token"], "create", "engineeringtasks"),
+        }
+
+    @app.get("/api/tasks")
+    def tasks(user=Depends(session)):
+        return sorted(
+            (task_summary(t) for t in rancher.items(user["token"], "engineeringtasks")),
+            key=lambda t: t["created"],
+            reverse=True,
+        )
+
+    @app.get("/api/tasks/{name}")
+    def get_task(name: str, user=Depends(session)):
+        return rancher.task(user["token"], name)
+
+    @app.post("/api/tasks", status_code=201)
+    def start(body: Start, user=Depends(session)):
+        annotations = {}
+        if body.source:
+            event = store.one("SELECT id,connection FROM activity WHERE id=?", (body.source,))
+            if not event:
+                raise HTTPException(404, "Imported activity not found.")
+            annotations = {
+                "hybridteam.local/source": body.source,
+                "hybridteam.local/connection": event["connection"],
+            }
+        name = "studio-" + str(body.key)
+        return rancher.create(user["token"], user["owner"], name, body.request, annotations)
+
+    @app.post("/api/tasks/{name}/actions")
+    def act(name: str, body: TaskAction, user=Depends(session)):
+        t = rancher.task(user["token"], name)
+        meta, spec, status = t["metadata"], t["spec"], t.get("status", {})
+        if user["owner"] != spec["requestedBy"]:
+            raise HTTPException(403, "Only the task owner can make this change.")
+        if body.uid != meta["uid"] or body.revision != meta["resourceVersion"]:
+            raise HTTPException(409, "The task changed. Reload the current revision.")
+        p = phase(t)
+        if body.action == "reply" and p == "Clarifying" and body.answer:
+            fields = {
+                "action": "elicit",
+                "answers": [
+                    *spec.get("answers", []),
+                    {"questionId": status["question"]["id"], "answer": body.answer},
+                ],
+            }
+        elif (
+            body.action == "plan"
+            and p in ("AwaitingConfirmation", "Planned", "Blocked")
+            and body.brief
+            and body.requirements
+        ):
+            req = body.requirements.model_dump()
+            if not req["report" if req["source"] == "supplied" else "record"].strip():
+                raise HTTPException(422, "Provide the selected report or project record.")
+            fields = {
+                "action": "plan",
+                "brief": body.brief.model_dump(),
+                "requirements": req,
+                "planRevision": spec.get("planRevision", 0) + 1,
+            }
+        elif body.action == "run" and p == "Planned" and status.get("plan", {}).get("ready"):
+            fields = {"action": "run"}
+        elif (
+            body.action == "evaluate"
+            and p in ("Succeeded", "Failed")
+            and status.get("run")
+            and body.verdict
+            and body.comment
+        ):
+            fields = {"evaluation": {"verdict": body.verdict, "comment": body.comment}}
+        else:
+            raise HTTPException(409, "This action is unavailable on the current task revision.")
+        return rancher.patch(user["token"], t, fields)
+
+    @app.get("/api/catalog")
+    def catalog(user=Depends(session)):
+        return [
+            {"name": e["metadata"]["name"], "uid": e["metadata"]["uid"], "spec": e["spec"]}
+            for e in rancher.items(user["token"], "catalogentries")
+        ]
+
+    @app.get("/api/connections")
+    def connections(user=Depends(reader)):
+        return {
+            "sites": sources.options(),
+            "connections": store.rows("""SELECT c.*,count(a.id) AS activities FROM connections c
+               LEFT JOIN activity a ON a.connection=c.id GROUP BY c.id ORDER BY c.name"""),
+        }
+
+    @app.post("/api/connections", status_code=201)
+    def connect(body: Connection, user=Depends(curator)):
+        sources.validate(body.site, body.project, body.ref)
+        key = uuid.uuid4().hex
+        try:
+            with store.db(write=True) as db:
+                db.execute(
+                    "INSERT INTO connections(id,name,site,project,ref,owner) VALUES(?,?,?,?,?,?)",
+                    (key, body.name, body.site, body.project, body.ref, user["owner"]),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "A connection with this name or repository already exists.") from exc
+        return connection(key)
+
+    @app.post("/api/connections/{key}/sync")
+    def sync(key: str, user=Depends(curator)):
+        return {"read": sources.sync(store, connection(key))}
+
+    @app.post("/api/connections/{key}/state")
+    def connection_state(key: str, body: StateChange, user=Depends(curator)):
+        with store.db(write=True) as db:
+            r = db.execute(
+                "UPDATE connections SET enabled=?,revision=revision+1 WHERE id=? AND revision=?",
+                (body.enabled, key, body.revision),
+            )
+            if r.rowcount != 1:
+                raise HTTPException(409, "Refresh this connection before changing it.")
+        return connection(key)
+
+    @app.get("/api/activity")
+    def activity(user=Depends(reader)):
+        executed = {
+            t.get("status", {}).get("executionId"): task_summary(t)
+            for t in rancher.items(user["token"], "engineeringtasks")
+            if t.get("status", {}).get("run", {}).get("taskId")
+        }
+        events = store.rows("""SELECT a.*,c.name AS connection_name,c.site AS site FROM activity a
+                          JOIN connections c ON a.connection=c.id ORDER BY a.recorded DESC,a.id LIMIT 250""")
+        for event in events:
+            event["refs"] = [
+                {
+                    "id": ref,
+                    "task": executed[ref]["name"] if ref in executed else None,
+                    "agent": executed[ref]["agent"] if ref in executed else None,
+                    "runtimeAgent": executed[ref]["runtimeAgent"] if ref in executed else None,
+                }
+                for ref in json.loads(event.pop("run_ref"))
+            ]
+        return events
+
+    @app.get("/api/automations")
+    def automations(user=Depends(reader)):
+        rows = store.rows("SELECT * FROM automations WHERE owner=? ORDER BY name", (user["owner"],))
+        result = []
+        for row in rows:
+            summary = public_rule(row)
+            summary["occurrences"] = store.rows(
+                """SELECT id,due,trigger,state,task,message,finished FROM occurrences
+                      WHERE automation=? ORDER BY due DESC LIMIT 10""",
+                (row["id"],),
+            )
+            result.append(summary)
+        return result
+
+    @app.post("/api/automations", status_code=201)
+    def new_rule(body: Schedule, user=Depends(reader)):
+        if body.minutes not in INTERVALS:
+            raise HTTPException(422, "Choose an available interval.")
+        if body.kind == "repeat":
+            rancher.require(user["token"], "create", "engineeringtasks")
+            saved = contract(rancher.task(user["token"], body.target), user["owner"])
+            if len(approved_request(saved)) > 8000:
+                raise HTTPException(422, "This brief exceeds the scheduled task input limit.")
+        else:
+            rancher.require_source_manager(user["token"])
+            target = connection(body.target)
+            if not target["enabled"]:
+                raise HTTPException(409, "Connect the source before scheduling it.")
+            saved = {}
+        key = uuid.uuid4().hex
+        with store.db(write=True) as db:
+            db.execute(
+                """INSERT INTO automations(id,name,owner,kind,target,minutes,snapshot,enabled,next_due)
+                      VALUES(?,?,?,?,?,?,?,0,0)""",
+                (key, body.name, user["owner"], body.kind, body.target, body.minutes, json.dumps(saved)),
+            )
+        return public_rule(scheduler.rule(key, user["owner"]))
+
+    @app.post("/api/automations/{key}/state")
+    def rule_state(key: str, body: StateChange, user=Depends(reader)):
+        if body.enabled:
+            scheduler.enable(key, user["token"], user["owner"], body.revision)
+        else:
+            scheduler.pause(key, user["owner"], user["token"], body.revision)
+        return public_rule(scheduler.rule(key, user["owner"]))
+
+    @app.post("/api/automations/{key}/run")
+    def run_rule(key: str, user=Depends(reader)):
+        return {"occurrence": scheduler.queue_now(key, user["owner"])}
+
+    static_dir = os.environ.get("HT_STATIC", str(Path(__file__).resolve().parents[1] / "ui/dist"))
+    app.mount("/", StaticFiles(directory=static_dir, html=True), name="workspace")
+    return app

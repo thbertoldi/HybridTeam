@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Install the standalone lab client and its project-scoped connection manager.
+set -euo pipefail
+workspace="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+state="${XDG_DATA_HOME:-$HOME/.local/share}/hackweek-26-agents"
+project="${HYBRIDTEAM_NAMESPACE:-hybridteam-demo}"
+role=hybridteam-workspace-connection-manager
+unit=hw26-hybridteam-workspace.service
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+cd "$workspace"
+uv sync --frozen --no-install-project
+npm --prefix ui ci --no-audit --no-fund
+npm --prefix ui run build
+.venv/bin/python lab/prepare.py
+manager="$(jq -er '.userId' "$state/factory-demo/presenter.json")"
+../lab/sandbox kubectl -n "$project" apply -f lab/connection-manager.yaml
+../lab/sandbox kubectl -n "$project" create rolebinding "$role" --role="$role" --user="$manager" --dry-run=client -o yaml |
+  ../lab/sandbox kubectl apply -f -
+mkdir -p "$unit_dir"
+cat > "$unit_dir/$unit" <<UNIT
+[Unit]
+Description=HybridTeam standalone project workspace
+After=network.target
+
+[Service]
+ExecStart="$workspace/lab/serve"
+UMask=0077
+Restart=on-failure
+RestartSec=3
+UNIT
+systemctl --user daemon-reload
+systemctl --user restart "$unit"
+echo "Task studio is available at http://127.0.0.1:18471/"
