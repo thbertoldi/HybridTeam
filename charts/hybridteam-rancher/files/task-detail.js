@@ -8,7 +8,9 @@
 
   function briefOf(task) {
     const brief = task.spec.brief || task.status?.brief || {};
-    return Object.fromEntries(Object.keys(briefLabels).map(key => [key, brief[key] || ""]));
+    return Object.fromEntries(Object.keys(briefLabels).map(key => [
+      key, brief[key] || (key === "acceptance" ? task.status?.acceptanceProposal || "" : "")
+    ]));
   }
   function requirementsOf(task) {
     const saved = task.spec.requirements || task.status?.suggestedRequirements || {};
@@ -214,7 +216,8 @@
         return active ? panel("Conversation", children) : disclosure("Conversation", children);
       },
       briefFields() {
-        return h("div", { class: "ht-brief-grid" }, Object.entries(briefLabels).map(([key, label]) => field(label,
+        return h("div", { class: "ht-brief-grid" }, Object.entries(briefLabels).map(([key, label]) => field(
+          key === "acceptance" && this.status.acceptanceProposal && !this.task.spec.brief ? label + " (editable suggestion)" : label,
           editor(this.brief[key], value => { this.brief[key] = value; }, this.locked, 3000))));
       },
       inputs() {

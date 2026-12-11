@@ -43,8 +43,13 @@ function setMode(mode) {
     ? { source: 'brief', materials: '', preferredAgent: '', requiredSkills: [] }
     : { source: 'supplied', includeMarker: false, record: '', report: '' }
 }
+function briefFor(task) {
+  const draft = { ...(task.spec.brief || task.status?.brief || {}) }
+  if (!draft.acceptance && task.status?.acceptanceProposal) draft.acceptance = task.status.acceptanceProposal
+  return draft
+}
 const dirty = computed(() => task.value && (
-  JSON.stringify(brief.value) !== JSON.stringify(task.value.spec.brief || status.value.brief || {}) ||
+  JSON.stringify(brief.value) !== JSON.stringify(briefFor(task.value)) ||
   JSON.stringify(requirements.value) !== JSON.stringify(inputsFor(task.value))))
 const parsed = computed(() => {
   try {
@@ -74,7 +79,7 @@ function assign(t, force = false) {
     ':' +
     (t.status?.suggestedRequirements?.source || Boolean(t.status?.brief))
   if (force || formKey !== key) {
-    if (t.spec.brief || t.status?.brief) brief.value = { ...(t.spec.brief || t.status.brief) }
+    if (t.spec.brief || t.status?.brief) brief.value = briefFor(t)
     requirements.value = inputsFor(t)
     formKey = key
   }
@@ -230,7 +235,7 @@ function change(action, fields = {}) {
           <h2>Task brief</h2>
           <form v-if="editable" class="stack-form" @submit.prevent="change('plan', { brief, requirements })">
             <label v-for="(title, k) in fieldNames" :key="k"
-              >{{ title }}<textarea v-model="brief[k]" rows="2" maxlength="3000" required></textarea>
+              >{{ title }}<small v-if="k === 'acceptance' && status.acceptanceProposal && !task.spec.brief">Suggested by the elicitor. Edit or keep this check when you confirm.</small><textarea v-model="brief[k]" rows="2" maxlength="3000" required></textarea>
             </label>
             <label v-if="status.executorChoices">Delivery mode
               <select :value="requirements.source === 'brief' ? 'brief' : 'report'" @change="setMode($event.target.value)">

@@ -9,7 +9,7 @@ spec:
     sourceType: Blueprint
     blueprint:
       name: hybridteam
-      version: 0.3.3
+      version: 0.3.4
   targetNamespace: hybridteam-system
   targetClusters:
     - local

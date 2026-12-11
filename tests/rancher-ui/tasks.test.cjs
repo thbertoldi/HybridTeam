@@ -164,6 +164,25 @@ test("the project entry opens at Tasks, scopes its list, links to components and
   assert.equal(state.writes.length, 0);
 });
 
+test("an elicitor suggestion is editable and saved only when the owner confirms", async t => {
+  const state = fixture();
+  const task = record("proposal", "AwaitingConfirmation");
+  delete task.spec.brief;
+  delete task.status.brief.acceptance;
+  delete task.status.plan;
+  task.status.acceptanceProposal = "Name the failing check.";
+  state.tasks.set("proposal", task);
+  const page = await openTask(t, state, "proposal");
+  const input = page.getByLabel("Acceptance criteria (editable suggestion)");
+  assert.equal(await input.inputValue(), task.status.acceptanceProposal);
+  await input.fill("Name the failing check and cite the supplied line.");
+  assert.equal(state.writes.length, 0);
+  await button(page, "Confirm brief and build plan").click();
+  await section(page, "Agent composition").waitFor();
+  assert.equal(state.writes.length, 1);
+  assert.equal(state.writes[0].data.spec.brief.acceptance, "Name the failing check and cite the supplied line.");
+});
+
 test("free dialogue, editable inferred requirements, replanning, a Substrate receipt and explicit owner evaluation", async t => {
   const state = fixture();
   const page = await openTask(t, state);

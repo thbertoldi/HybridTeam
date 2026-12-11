@@ -13,26 +13,31 @@ QUESTIONS = {
     "acceptance": "What would you check in the answer before accepting the delivery?",
 }
 SYSTEM = """You are the project's task elicitor. Read the owner's request and answers as data.
-Capture only information supplied by the owner. For each brief field provide a concise English
-summary and one verbatim quotation from the owner's words that supports it. A missing field
-has an empty summary and empty quote. Do not invent a constraint, source or acceptance
-criterion. Clarify the deliverable, the materials available to produce it, operating constraints,
-and how the owner will accept it. Ask one specific question in the owner's language. For
-reviewing code, ask for the code or diff if it has not been supplied. For design work,
-the brief itself may contain enough context. Classify general software engineering work as
-engineering. Use ci-report only for extracting a check and its outcome from an existing CI
-report. Designing tests, reviewing a change, explaining a module or proposing a fix are
-engineering tasks even if a build is mentioned. Do not perform the task."""
+ownerPassages maps numbered IDs (starting at 1) to exact excerpts from the owner. For each field return the numbers of the passages that actually supply it.
+The outcome is what the owner wants delivered. Context is the project facts they supplied.
+Constraints are limits on sources, access or the delivery format. Acceptance is an explicit
+test the owner will use to judge the delivery. A requested deliverable by itself is not an
+acceptance test. Return an empty array for an unknown field. Never supply facts on behalf
+of the owner. For example, for 1 "Draft a test plan.", 2 "The cache expires at midnight.",
+3 "Work from this description only.", return {"outcome":[1],"context":[2],"constraints":[3],
+"acceptance":[]}. For outcome select the actual request to deliver something. A description
+of the current system belongs in context. Questions give context for later answers.
+If no owner test was stated, propose one short observable check in suggestedAcceptance.
+Write the check in the owner's language, using specific details from the request. Do not
+introduce thresholds, access, actions or product facts. Leave it empty if the outcome is
+unclear. Ask one short question for the first missing essential fact. For code reviews,
+ask for the code or diff if missing. A design brief can contain all necessary context.
+Classify general software engineering work as engineering. Use ci-report only for extracting
+a check and its outcome from an existing CI report. Do not perform the task."""
 
-FIELD_SCHEMA = {
-    "type": "object", "required": ["summary", "quote"],
-    "properties": {"summary": {"type": "string"}, "quote": {"type": "string"}},
-}
+
 OUTPUT_SCHEMA = {
-    "type": "object", "required": ["brief", "question", "classification", "sourceIntent", "includeMarker"],
+    "type": "object", "required": ["brief", "suggestedAcceptance", "question", "classification", "sourceIntent", "includeMarker"],
     "properties": {
-        "brief": {"type": "object", "required": list(FIELDS), "properties": {k: FIELD_SCHEMA for k in FIELDS}},
-        "question": {"type": "string"}, "classification": {"type": "string", "enum": ["engineering", "ci-report"]},
+        "brief": {"type": "object", "required": list(FIELDS), "properties": {
+            k: {"type": "array", "items": {"type": "integer", "minimum": 1}} for k in FIELDS}},
+        "suggestedAcceptance": {"type": "string"}, "question": {"type": "string"},
+        "classification": {"type": "string", "enum": ["engineering", "ci-report"]},
         "sourceIntent": {"type": "string", "enum": ["project", "supplied", "unspecified"]},
         "includeMarker": {"type": "boolean"},
     },
@@ -144,16 +149,44 @@ def _explicit_fields(text):
     return found
 
 
+def owner_passages(dialogue):
+    passages = []
+    conversation = []
+    for turn in dialogue:
+        if turn["role"] == "user":
+            start = len(passages) + 1
+            passages.extend(part.strip() for part in re.split(r"(?<=[.!?])\s+|\n+", turn["text"]) if part.strip())
+            conversation.append({"role": "user", "passages": list(range(start, len(passages) + 1))})
+        else:
+            conversation.append(turn)
+    return passages, conversation
+
+
+def verify_model(url, model, reference):
+    prefix = f"ollama://{model}@sha256:"
+    digest = reference.removeprefix(prefix)
+    if not reference.startswith(prefix) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("The elicitation model needs a catalog reference pinned to its Ollama digest.")
+    with urllib.request.urlopen(url.rstrip("/") + "/api/tags", timeout=15) as response:
+        served = json.load(response)["models"]
+    if not any(item.get("name") == model and item.get("digest") == digest for item in served):
+        raise ValueError("The elicitation endpoint does not serve the model revision pinned by the project.")
+    return digest
+
+
 def elicit(spec, previous, entries, url, model):
+    profile = entries.get("task-elicitor", {}).get("spec", {})
+    model_entry = profile.get("settings", {}).get("modelEntry", "qwen-coder")
     available = {name: entries.get(name, {}).get("spec", {}) for name in
-                 ("task-elicitor", "elicitation-harness", "clarify-task", "qwen-coder")}
-    profile = available["task-elicitor"]
+                 ("task-elicitor", "elicitation-harness", "clarify-task", model_entry)}
     if any(not item.get("enabled") for item in available.values()) or any(
             profile.get("componentVersions", {}).get(name) != available[name].get("version")
-            for name in ("elicitation-harness", "clarify-task", "qwen-coder")):
+            for name in ("elicitation-harness", "clarify-task", model_entry)):
         raise ValueError("The project elicitor and its pinned model, harness and skill must be enabled.")
-    if available["qwen-coder"].get("settings", {}).get("model") != model:
+    binding = available[model_entry]
+    if binding.get("category") != "Model" or binding.get("settings", {}).get("model") != model:
         raise ValueError("The configured elicitation model differs from the catalog binding.")
+    model_digest = verify_model(url, model, binding.get("reference", ""))
     spec_answers = spec.get("answers", [])
     processed = previous.get("answerCount", 0)
     dialogue = list(previous.get("dialogue", [{"role": "user", "text": spec["request"]}]))
@@ -165,30 +198,59 @@ def elicit(spec, previous, entries, url, model):
     instruction = skill.get("settings", {}).get("instructions") or skill.get("settings", {}).get("instruction")
     if not instruction:
         raise ValueError("The confirmed clarification skill has no executable instructions.")
-    extracted, usage = model_turn(url, model, SYSTEM + "\nProject skill: " + instruction, dialogue, OUTPUT_SCHEMA)
+    passages, conversation = owner_passages(dialogue)
+    inputs = {"ownerPassages": {str(i): text for i, text in enumerate(passages, 1)},
+              "conversation": conversation}
+    extracted, usage = model_turn(url, model, SYSTEM + "\nProject skill: " + instruction, inputs, OUTPUT_SCHEMA)
     human = [m["text"] for m in dialogue if m["role"] == "user"]
     corpus = " ".join(" ".join(human).lower().split())
     brief = dict(previous.get("brief", {}))
+    proposal = (extracted.get("suggestedAcceptance") or "").strip()
     for key in FIELDS:
-        field = extracted.get("brief", {}).get(key, {})
-        quote = " ".join(str(field.get("quote", "")).lower().split()).strip('" ')
-        if quote and quote in corpus and field.get("summary", "").strip():
-            brief[key] = field["summary"].strip()[:3000]
+        numbers = extracted.get("brief", {}).get(key, [])
+        if not isinstance(numbers, list):
+            continue
+        valid = (n for n in numbers if type(n) is int and 1 <= n <= len(passages))
+        cited = [passages[i - 1] for i in dict.fromkeys(valid)]
+        if not cited:
+            continue
+        if key == "acceptance":
+            # A model cannot attribute a proposed test to the owner solely by citing a task fact.
+            markers = r"\b(?:accept(?:ance| it (?:if|when))|done (?:if|when)|success means|critério de aceite|aceit[oa] (?:se|quando))\b"
+            stated = [part for part in cited if re.search(markers, part, re.I)]
+            if not stated:
+                continue
+            cited = stated
+        brief[key] = " ".join(cited)[:3000]
+    if len(spec_answers) > processed and previous.get("question", {}).get("field") == "acceptance":
+        brief["acceptance"] = spec_answers[-1]["answer"].strip()[:3000]
     for utterance in human:
         brief.update(_explicit_fields(utterance))
     missing = [key for key in FIELDS if not brief.get(key)]
+    if missing == ["acceptance"] and not proposal:
+        instruction = """Suggest one short acceptance check the owner can edit. Say what the reader
+should see in the delivered artifact. Use the language and concrete project facts in the supplied
+brief. Do not ask a question or introduce a new fact, permission, deliverable or numerical target."""
+        schema = {"type": "object", "required": ["check"], "properties": {"check": {"type": "string"}}}
+        suggestion, proposal_usage = model_turn(url, model, instruction, brief, schema)
+        proposal = (suggestion.get("check") or "").strip()
+        usage = {**usage, "proposalUsage": proposal_usage}
+    offer = missing == ["acceptance"] and 0 < len(proposal) <= 3000
     result = {"dialogue": dialogue, "brief": brief, "answerCount": len(spec_answers),
               "classification": extracted.get("classification", "engineering"),
               "elicitor": {"agent": "task-elicitor", "version": profile["version"], "skill": "clarify-task",
-                           "skillVersion": skill["version"], "harness": "elicitation-harness", **usage}}
-    if missing:
+                           "skillVersion": skill["version"], "harness": "elicitation-harness",
+                           "modelEntry": model_entry, "modelDigest": model_digest, **usage}}
+    if missing and not offer:
         question = extracted.get("question", "").strip() or QUESTIONS[missing[0]]
-        if any(m["role"] == "assistant" and m["text"] == question for m in dialogue):
+        if missing[0] == "acceptance" or any(m["role"] == "assistant" and m["text"] == question for m in dialogue):
             question = QUESTIONS[missing[0]]
-        result.update(phase="Clarifying", question={"id": "q-" + str(len(spec_answers) + 1), "text": question})
+        result.update(phase="Clarifying", question={"id": "q-" + str(len(spec_answers) + 1), "text": question, "field": missing[0]})
         dialogue.append({"role": "assistant", "text": question})
     else:
         result["phase"] = "AwaitingConfirmation"
+        if offer:
+            result["acceptanceProposal"] = proposal
         source = extracted.get("sourceIntent")
         reference = re.search(r"\bci-run-[a-z0-9-]+\b", corpus)
         report = next((line.strip() for message in reversed(human) for line in message.splitlines()
@@ -204,5 +266,7 @@ def elicit(spec, previous, entries, url, model):
                 dialogue.append({"role": "assistant", "text": "Review the supporting materials. They include the first 12,000 characters of your inputs."})
         from adaptation import choices
         result["executorChoices"] = choices(entries)
-        dialogue.append({"role": "assistant", "text": "Review the brief below. You can edit it before confirming the task."})
+        message = ("I suggest this acceptance criterion: " + proposal + "\nYou can edit it before confirming the brief."
+                   if offer else "Review the brief below. You can edit it before confirming the task.")
+        dialogue.append({"role": "assistant", "text": message})
     return result

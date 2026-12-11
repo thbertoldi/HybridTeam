@@ -132,7 +132,8 @@ def reconcile(task):
             next_status = {**status, "phase": "Failed", "run": {**receipt, "checks": checks, "missingInput": missing},
                            "message": "This historical run returned a question in place of an artifact. Its original reply is preserved."}
         elif action == "elicit":
-            next_status = elicit(spec, status, catalog(), os.environ["OLLAMA_URL"], os.environ["MODEL"])
+            next_status = elicit(spec, status, catalog(), os.getenv("ELICITATION_URL", os.environ["OLLAMA_URL"]),
+                                 os.getenv("ELICITATION_MODEL", os.environ["MODEL"]))
         elif action == "plan":
             if status.get("phase") not in ("AwaitingConfirmation", "Planned", "Blocked", "Failed"):
                 raise ValueError("Answer the elicitor and review its brief before confirming.")

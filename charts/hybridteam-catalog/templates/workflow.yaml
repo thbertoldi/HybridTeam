@@ -191,6 +191,10 @@ spec:
             - {name: OLLAMA_URL, value: {{ .Values.workflow.ollamaURL | quote }}}
             - {name: ORGANIZATIONAL_MEMORY, value: {{ .Values.workflow.organizationalMemory | quote }}}
             - {name: MODEL, value: {{ .Values.workflow.model | quote }}}
+            {{- with .Values.workflow.elicitationModel }}
+            - {name: ELICITATION_URL, value: {{ default $.Values.workflow.ollamaURL .url | quote }}}
+            - {name: ELICITATION_MODEL, value: {{ required "workflow.elicitationModel.model is required" .model | quote }}}
+            {{- end }}
             - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
           readinessProbe:
             exec: {command: ["python", "-c", "import os,time; assert time.time()-os.stat('/tmp/last-project-read').st_mtime < 60"]}

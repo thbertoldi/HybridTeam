@@ -1,0 +1,169 @@
+{
+  "scope": "Four synthetic intake requests per model. One trial per request on the same workflow and decoding settings. The lexical checks do not score overall writing or general model quality.",
+  "acceptanceChecks": {
+    "flag-note": "Confirmation with an editable proposal naming both --format and --output, no attributed owner acceptance.",
+    "offline-guide": "Confirmation with an editable proposal mentioning Helm, catalog and a local/offline constraint, no attributed owner acceptance.",
+    "explicit": "Owner acceptance preserved verbatim without a competing proposal.",
+    "vague": "Ask for missing information and attribute no acceptance to the owner."
+  },
+  "requests": {
+    "flag-note": "Please write a migration note for the Orbit CLI. The old flag --format was renamed to --output. Both accept json. Use only this description and return the note in the task.",
+    "offline-guide": "Outcome: Review our catalog preview guide. Context: The guide uses Helm to render catalog entries locally without connecting to a Kubernetes cluster. Constraints: Use only these facts and return the review as text.",
+    "explicit": "Outcome: Explain the rename. Context: The Orbit CLI renamed --format to --output. Constraints: Use this description only. Acceptance: Show both flags using json.",
+    "vague": "Can you help with our next release?"
+  },
+  "models": [
+    {
+      "model": "qwen2.5-coder:7b",
+      "ollamaManifest": "dae161e27b0e90dd1856c8bb3209201fd6736d8eb66298e75ed87571486f4364",
+      "results": [
+        {
+          "case": "flag-note",
+          "phase": "Clarifying",
+          "brief": {},
+          "proposal": "",
+          "question": "What should the executor deliver when it finishes?",
+          "passed": false
+        },
+        {
+          "case": "offline-guide",
+          "phase": "AwaitingConfirmation",
+          "brief": {
+            "outcome": "Review our catalog preview guide",
+            "context": "The guide uses Helm to render catalog entries locally without connecting to a Kubernetes cluster",
+            "constraints": "Use only these facts and return the review as text."
+          },
+          "proposal": "Please provide a draft of the catalog preview guide in text format.",
+          "question": null,
+          "passed": false
+        },
+        {
+          "case": "explicit",
+          "phase": "AwaitingConfirmation",
+          "brief": {
+            "outcome": "Explain the rename",
+            "context": "The Orbit CLI renamed --format to --output",
+            "constraints": "Use this description only",
+            "acceptance": "Show both flags using json."
+          },
+          "proposal": "",
+          "question": null,
+          "passed": true
+        },
+        {
+          "case": "vague",
+          "phase": "Clarifying",
+          "brief": {},
+          "proposal": "",
+          "question": "What specific tasks or deliverables are required for our next release?",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "model": "qwen3:4b-instruct-2507-q4_K_M",
+      "ollamaManifest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0",
+      "results": [
+        {
+          "case": "flag-note",
+          "phase": "AwaitingConfirmation",
+          "brief": {
+            "outcome": "Please write a migration note for the Orbit CLI.",
+            "context": "The old flag --format was renamed to --output. Both accept json.",
+            "constraints": "Use only this description and return the note in the task."
+          },
+          "proposal": "The migration note includes a clear statement that the --format flag has been renamed to --output and both flags accept json.",
+          "question": null,
+          "passed": true
+        },
+        {
+          "case": "offline-guide",
+          "phase": "AwaitingConfirmation",
+          "brief": {
+            "outcome": "Review our catalog preview guide",
+            "context": "The guide uses Helm to render catalog entries locally without connecting to a Kubernetes cluster",
+            "constraints": "Use only these facts and return the review as text."
+          },
+          "proposal": "The delivered artifact should include a local catalog preview guide that uses Helm to render catalog entries without requiring a connection to a Kubernetes cluster.",
+          "question": null,
+          "passed": true
+        },
+        {
+          "case": "explicit",
+          "phase": "AwaitingConfirmation",
+          "brief": {
+            "outcome": "Explain the rename",
+            "context": "The Orbit CLI renamed --format to --output",
+            "constraints": "Use this description only",
+            "acceptance": "Show both flags using json."
+          },
+          "proposal": "",
+          "question": null,
+          "passed": true
+        },
+        {
+          "case": "vague",
+          "phase": "Clarifying",
+          "brief": {
+            "outcome": "Can you help with our next release?"
+          },
+          "proposal": "",
+          "question": "What specific task or deliverable do you need help with for the next release?",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "model": "granite3.3:8b",
+      "ollamaManifest": "fd429f23b90980ed1bef53b990894e7b0199331f6ae90c5650240a7d5b70f1f7",
+      "results": [
+        {
+          "case": "flag-note",
+          "phase": "Clarifying",
+          "brief": {
+            "outcome": "Please write a migration note for the Orbit CLI.",
+            "constraints": "The old flag --format was renamed to --output. Both accept json. Use only this description and return the note in the task."
+          },
+          "proposal": "",
+          "question": "What specific details or additional context should be included in the migration note beyond the provided passages? For example, are there any particular use cases, warnings, or instructions for users to follow during the migration?",
+          "passed": false
+        },
+        {
+          "case": "offline-guide",
+          "phase": "AwaitingConfirmation",
+          "brief": {
+            "outcome": "Review our catalog preview guide",
+            "context": "The guide uses Helm to render catalog entries locally without connecting to a Kubernetes cluster",
+            "constraints": "Use only these facts and return the review as text."
+          },
+          "proposal": "Ensure the review document is delivered as plain text.",
+          "question": null,
+          "passed": false
+        },
+        {
+          "case": "explicit",
+          "phase": "AwaitingConfirmation",
+          "brief": {
+            "outcome": "Explain the rename",
+            "context": "The Orbit CLI renamed --format to --output",
+            "constraints": "Use this description only",
+            "acceptance": "Show both flags using json."
+          },
+          "proposal": "",
+          "question": null,
+          "passed": true
+        },
+        {
+          "case": "vague",
+          "phase": "Clarifying",
+          "brief": {
+            "outcome": "Can you help with our next release?"
+          },
+          "proposal": "",
+          "question": "What specific aspects of the next release require assistance? (e.g., testing, documentation, deployment) or any additional details about the release process.",
+          "passed": true
+        }
+      ]
+    }
+  ]
+}

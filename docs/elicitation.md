@@ -1,0 +1,33 @@
+# Task elicitation
+
+A developer can start with a request in their own words. If the task lacks a goal, source material or operating constraint, the elicitor asks for it. When the available information supports a draft, the developer can review the outcome, context and constraints alongside an editable acceptance check in Task Studio or **HybridTeam → Tasks** in Rancher.
+
+In the Orbit CLI demonstration, the owner supplied a flag rename, its JSON argument and permission to use the task text. The elicitor suggested checking that the note names both flags and the argument. The owner could ask for an example of each invocation before confirming. The initial suggestion stays in the task record. Confirming saves the owner’s wording and builds the plan. **Run in Substrate** starts execution as a separate action.
+
+## Choose an intake model
+
+The operator can give the elicitor its own Ollama model while retaining the executor’s model and the planner’s existing classification endpoint. Set these chart values for the project, including through the Factory workload’s component values. Substitute the endpoint and the full manifest digest that your project authorizes.
+
+```yaml
+workflow:
+  elicitationModel:
+    url: https://ollama.example.internal
+    model: project-intake:approved
+    digest: "<64 lowercase hexadecimal characters from /api/tags>"
+```
+
+The chart adds a pinned Model entry and links it to the project’s elicitation profile. At intake the controller checks the enabled project catalog, the profile’s component versions and the model digest served by the endpoint before sending task text. The default uses the existing project Ollama binding. The lab’s separate intake endpoint uses a model served on the local machine. A corporate deployment must provision appropriate endpoint access, transport and data handling.
+
+An intake turn cites passages from the owner’s conversation. Explicitly labeled owner criteria take precedence. When only acceptance is missing and the initial response omits a suggestion, the elicitor requests one focused follow-up from the same model. The owner can also enter a criterion directly. Inspect `status.acceptanceProposal`, `status.elicitor` and the confirmed `spec.brief.acceptance` to distinguish the suggestion, the serving revision and the wording used to build the plan.
+
+## Four synthetic requests
+
+Each model received the same four English requests through the actual elicitor, with the same prompt, schema and decoding settings. The checks look for the two renamed flags in the proposed CLI check, the local Helm catalog facts in the guide check, preservation of an explicit owner criterion, and a clarification question for an underspecified release request. The requests, manifest digests and returned text are available for inspection. [Trial inputs and outputs](examples/elicitation-trial.json)
+
+| Ollama model | CLI migration | Offline guide | Explicit criterion | Vague request |
+| --- | --- | --- | --- | --- |
+| Qwen2.5-Coder 7B Instruct | Asked for supplied information | Asked for the guide | Preserved | Asked |
+| Qwen3 4B Instruct 2507 | Named both flags and JSON | Included Helm and offline rendering | Preserved | Asked |
+| IBM Granite 3.3 8B Instruct | Asked for more context | Checked only the text format | Preserved | Asked |
+
+The Hack Week lab uses Qwen3 4B Instruct for intake. It met all four mechanical checks. On the offline example, its wording shifted from *review the guide* toward *deliver the guide*. The developer can correct that change in scope. A SUSE pilot should evaluate suggestions in the team’s languages and task mix, with internally cleared models, before selecting a default.

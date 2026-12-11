@@ -14,3 +14,6 @@ workflow:
   # kagent egress policies identify model API destinations by DNS name.
   compatibleAPIBase: http://hybridteam-ollama.kagent.svc.cluster.local:11435/v1
   model: qwen2.5-coder:7b
+  # Optional separate Ollama binding for intake. Supply model and its 64-character
+  # manifest digest. Set url when this model is served at a different endpoint.
+  elicitationModel: {}

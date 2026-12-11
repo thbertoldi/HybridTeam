@@ -1,7 +1,7 @@
 {{- with .Values.workflow }}
 {{- if .enabled }}
 {{- $namespace := required "workflow.projectNamespace is required when enabling the project workflow" .projectNamespace }}
-{{- $entries := include "hybridteam.projectComponentSpecs" $namespace | fromYaml }}
+{{- $entries := include "hybridteam.projectComponentSpecs" . | fromYaml }}
 {{- range $name, $spec := $entries }}
 {{- if $spec.components }}
 {{- $pins := dict }}
@@ -104,16 +104,32 @@ ci-summarizer:
 task-elicitor:
   category: Agent
   displayName: Task elicitor
-  version: "0.3.0"
-  description: Ask the developer for the missing task details and prepare an engineering brief they can confirm before selecting an executor.
-  reference: hybridteam://profiles/task-elicitor/0.3.0
+  version: "0.4.0"
+  description: Clarify the task and propose an editable acceptance check for the developer to confirm.
+  reference: hybridteam://profiles/task-elicitor/0.4.0
   capabilities: [task.clarify]
-  components: [qwen-coder, elicitation-harness, clarify-task]
+  components: [{{ if .elicitationModel }}elicitation-model{{ else }}qwen-coder{{ end }}, elicitation-harness, clarify-task]
   settings:
     role: Elicitation
+    modelEntry: {{ if .elicitationModel }}elicitation-model{{ else }}qwen-coder{{ end }}
     input: Developer request and clarification answers
     output: Outcome, context, operating constraints and acceptance criteria for confirmation
     externalTools: None
+{{- with .elicitationModel }}
+{{- $name := required "workflow.elicitationModel.model is required" .model }}
+{{- $digest := required "workflow.elicitationModel.digest is required" .digest }}
+{{- if not (regexMatch "^[a-f0-9]{64}$" $digest) }}{{ fail "workflow.elicitationModel.digest must be an Ollama SHA-256 manifest digest" }}{{ end }}
+elicitation-model:
+  category: Model
+  displayName: {{ printf "%s for task intake" $name | quote }}
+  version: {{ trunc 12 $digest | quote }}
+  description: The project operator's pinned Ollama model for task intake.
+  reference: {{ printf "ollama://%s@sha256:%s" $name $digest | quote }}
+  capabilities: [text.generate]
+  settings:
+    provider: Ollama
+    model: {{ $name | quote }}
+{{- end }}
 qwen-coder:
   category: Model
   displayName: Qwen2.5-Coder 7B
@@ -207,23 +223,23 @@ cite-marker:
 clarify-task:
   category: Skill
   displayName: Clarify the task brief
-  version: "1.1.0"
+  version: "1.2.0"
   description: Identify what the developer still needs to specify before an executor can be selected.
-  reference: hybridteam://skills/clarify-task/1.1.0
+  reference: hybridteam://skills/clarify-task/1.2.0
   capabilities: [task.clarify]
   settings:
     delivery: Elicitor instructions
-    instructions: Clarify the deliverable, available project materials, operating constraints and acceptance criteria. Ask about information needed to finish before execution.
+    instructions: Clarify the deliverable, available materials and constraints. Preserve acceptance checks supplied by the developer. When only acceptance is missing, propose an observable check the developer can edit and confirm.
 project-ci-report:
   category: KnowledgeSource
   displayName: Project CI report
   version: "1.0.0"
   description: Demonstration CI record ci-run-4821. When selected as task context, the executor must retrieve the report under the project's read grant.
-  reference: k8s://core/v1/namespaces/{{ . }}/configmaps/hybridteam-ci-report
+  reference: k8s://core/v1/namespaces/{{ .projectNamespace }}/configmaps/hybridteam-ci-report
   capabilities: [ci.source-report]
   settings:
     record: ci-run-4821
-    resource: {{ . }}/hybridteam-ci-report
+    resource: {{ .projectNamespace }}/hybridteam-ci-report
     key: report
     contentType: text/plain
 read-ci-report:
@@ -236,19 +252,19 @@ read-ci-report:
   settings:
     protocol: Model Context Protocol
     operation: read_ci_report
-    destination: {{ . }}/hybridteam-ci-report
+    destination: {{ .projectNamespace }}/hybridteam-ci-report
     requiredGrant: ci-read-grant
 ci-read-grant:
   category: Permission
   displayName: Read one CI report
   version: "1.0.0"
   description: The destination limits the connector identity to reading the named CI record in this namespace.
-  reference: k8s://rbac.authorization.k8s.io/v1/namespaces/{{ . }}/roles/hybridteam-ci-reader
+  reference: k8s://rbac.authorization.k8s.io/v1/namespaces/{{ .projectNamespace }}/roles/hybridteam-ci-reader
   capabilities: [ci.authorize-read]
   settings:
-    subject: system:serviceaccount:{{ . }}:hybridteam-ci-reader
+    subject: system:serviceaccount:{{ .projectNamespace }}:hybridteam-ci-reader
     verb: get
     resource: configmaps
     resourceName: hybridteam-ci-report
-    namespace: {{ . | quote }}
+    namespace: {{ .projectNamespace | quote }}
 {{- end }}

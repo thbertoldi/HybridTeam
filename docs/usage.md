@@ -23,6 +23,8 @@ For a scheduled textfile collection, check the exit status of both commands and 
 
 We asked the managed executor to implement `token_samples(run)` for HybridTeam's own usage exporter. The function reads input and output token counts from a receipt. It must preserve a reported zero and ignore missing or invalid counts. The original brief, the component revisions and the exact Python returned in `status.run.result` are available in this repository. The excerpt includes the runtime's 512 input tokens, 109 output tokens and empty tool-call list. [Read the first delivery](examples/usage-reader-receipt.json)
 
+The executor for this lab experiment used Qwen2.5-Coder-7B-Instruct. The local Ollama receipt identifies the manifest, and the distributor licenses those model weights under Apache 2.0. A SUSE pilot needs internal clearance for the endpoint, project data and intended code use. SUSE removed the AI-assistant section of its public open source policy in October 2025. That public change leaves the internal authorization question open. [Model license at the inspected revision](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/blob/c03e6d358207e414f1eca0bb1891e29f1db0e242/LICENSE) · [SUSE policy change](https://github.com/SUSE/open-source-policy/pull/79)
+
 | Delivery | Acceptance examples passed | What the checks found |
 | --- | ---: | --- |
 | First delivery, native model API | 6 of 8 | Correct ordinary and zero counts. Python's `isinstance(True, int)` also admitted a Boolean. |
