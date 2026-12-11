@@ -21,7 +21,22 @@ For a scheduled textfile collection, check the exit status of both commands and 
 
 ## What HybridTeam helped build
 
-We gave the managed engineering executor the contract for `token_samples(run)`, a function in this exporter. It returned source code in the task and used zero external tools. We tested three deliveries against the same eight examples. The first two passed six, including the ordinary input and output counts, but treated Python booleans as integers. The third passed three and misread the shape of a receipt. We integrated the first implementation with a stricter count check, added the project endpoint and verified all eight examples. The exercise consumed 2,663 reported executor input tokens and 458 output tokens. The integrated regression tests run outside the managed agent. The task status records completion of the runtime session. The independent checks establish whether the code meets the brief. [Exporter](../workspace/hybridteam_workspace/metrics.py) · [Regression tests](../workspace/tests/test_metrics.py)
+We asked the managed executor to implement `token_samples(run)` for HybridTeam's own usage exporter. The function reads input and output token counts from a receipt. It must preserve a reported zero and ignore missing or invalid counts. The original brief, the component revisions and the exact Python returned in `status.run.result` are available in this repository. The excerpt includes the runtime's 512 input tokens, 109 output tokens and empty tool-call list. [Read the first delivery](examples/usage-reader-receipt.json)
+
+| Delivery | Acceptance examples passed | What the checks found |
+| --- | ---: | --- |
+| First delivery, native model API | 6 of 8 | Correct ordinary and zero counts. Python's `isinstance(True, int)` also admitted a Boolean. |
+| Revision attempt, same profile | 6 of 8 | The Boolean defect persisted. |
+| Alternate, OpenAI-compatible API | 3 of 8 | The implementation expected an extra level of nesting in the receipt. |
+| Integrated helper | 8 of 8 | We kept the first delivery's approach and required the count's exact type to be `int`. |
+
+All three sessions completed on Substrate and returned their artifacts in the task. Together they reported 2,663 executor input tokens and 458 output tokens. Repository integration and acceptance testing happened in the checkout. Try the distinguishing example from the repository root with Python 3.
+
+```sh
+python3 -c 'from workspace.hybridteam_workspace.metrics import token_samples; print(token_samples({"usage": {"inputTokens": True, "outputTokens": 0}}))'
+```
+
+The integrated helper returns `[('output', 0)]`. The first delivery also returned `('input', True)`. You can inspect the exporter and its regression tests directly. [Integrated function](../workspace/hybridteam_workspace/metrics.py) · [Regression tests](../workspace/tests/test_metrics.py)
 
 ## Roadmap
 

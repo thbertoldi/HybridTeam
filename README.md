@@ -1,8 +1,10 @@
 # HybridTeam
 
-HybridTeam helps engineering teams delegate work to agents they can inspect and govern. Describe the outcome, see which model, skills, tools and permissions the task needs, and run the approved configuration on shared Kubernetes infrastructure. The team gets an artifact, a record of what the agent actually used and a place to judge the result.
+HybridTeam gives developers a ready-to-run environment for delegating engineering work. The organization chooses the models, curates the skills and controls the tools and permissions available to each project. A developer describes the outcome, inspects the proposed configuration and runs it on shared Kubernetes infrastructure. The task keeps the artifact, the tools actually called and the reported model usage together for review.
 
 A request to review a pagination function can start with the function and its contract. A request to write a migration guide needs the old and new interfaces and an intended audience. The developer can change the brief or request an additional skill, inspect the revised plan, then run it. The finished task keeps the artifact, the runtime session and the owner's assessment together. [Product walkthrough and responsibilities](docs/product.md)
+
+**See a delivery without running the lab.** HybridTeam wrote the first version of the token-count reader in its own usage exporter. You can read the original brief and returned Python, see the test that caught a bug, and inspect the integrated fix. [How HybridTeam helped build itself](docs/usage.md#what-hybridteam-helped-build)
 
 ![Task Studio project catalog showing the available agents, their component types and revisions](docs/images/studio-catalog.png)
 

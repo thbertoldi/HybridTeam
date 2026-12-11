@@ -1,0 +1,49 @@
+{
+  "spec": {
+    "brief": {
+      "acceptance": "Return a list of (direction, count) tuples in input then output order. A count must have type int exactly and be nonnegative. Keep zero. Ignore unknown keys, bool, float, string, negative and absent counts. Return [] when usage is missing or not a dict. With the supplied receipt return [('input',7),('output',0)].",
+      "constraints": "Use built-in Python only. Read the supplied dictionary. Return code in the task. No filesystem or external tools.",
+      "context": "A run is a Python dict from an EngineeringTask status.run. The supplied mock receipt has usage={\"inputTokens\":7,\"outputTokens\":0,\"totalTokens\":7}. Downstream aggregation consumes pairs of direction and token count.",
+      "outcome": "Implement the Python function token_samples(run) for HybridTeam's Prometheus receipt exporter. Deliver the complete function as source code in the task."
+    }
+  },
+  "status": {
+    "phase": "Succeeded",
+    "plan": {
+      "agent": "engineering-executor",
+      "components": [
+        {
+          "name": "qwen-artifact",
+          "version": "7b"
+        },
+        {
+          "name": "kagent-default",
+          "version": "1.0.1"
+        },
+        {
+          "name": "substrate-gvisor",
+          "version": "1.0.0"
+        },
+        {
+          "name": "revise-code",
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "run": {
+      "model": "qwen2.5-coder:7b",
+      "modelProvider": "Ollama",
+      "harness": "kagent/kagent-default",
+      "sandboxClass": "gvisor",
+      "toolCalls": [],
+      "usage": {
+        "cachedInputTokens": 0,
+        "inputTokens": 512,
+        "outputTokens": 109,
+        "reasoningTokens": 0,
+        "totalTokens": 621
+      },
+      "result": "```python\ndef token_samples(run):\n    if not isinstance(run, dict) or 'usage' not in run:\n        return []\n    \n    usage = run.get('usage')\n    if not isinstance(usage, dict):\n        return []\n    \n    result = []\n    for key, value in [('inputTokens', 'input'), ('outputTokens', 'output')]:\n        count = usage.get(key)\n        if isinstance(count, int) and count >= 0:\n            result.append((value, count))\n    \n    return result\n```"
+    }
+  }
+}
