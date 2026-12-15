@@ -8,7 +8,9 @@ A request to review a pagination function can start with the function and its co
 
 **Where the product is going.** The [roadmap](docs/roadmap.md) starts with two goals. Use a reviewed lesson from one task to improve the next brief, and give a second team a repeatable installation. It also defines how a project could delegate decisions to agents and measure the results. [Build a local package preview](docs/roadmap.md#build-a-local-package-preview)
 
-![Task Studio project catalog showing the available agents, their component types and revisions](docs/images/studio-catalog.png)
+![Task Studio with an engineering request, project tasks and the available agents](docs/images/studio-desktop.png)
+
+Explore the Studio with synthetic project data. [Sign in](docs/images/login-desktop.png) · [Reviewed Case suggestion](docs/images/studio-case-check.png) · [Dark theme](docs/images/studio-dark.png) · [Mobile layout](docs/images/studio-mobile.png)
 
 ## Try it
 
@@ -21,6 +23,8 @@ helm template preview charts/hybridteam-catalog \
   --kube-version 1.30.0 --set workflow.enabled=true \
   --show-only templates/project-components.yaml
 ```
+
+**To try Case reuse**, open a task from a synced activity or describe it in the Studio. With memory enabled and an applicable reviewed Case, the developer can add, edit or dismiss a proposed check before confirming the brief. [Try the two sample Cases](docs/elicitation.md#offer-an-acceptance-check-from-a-reviewed-case) · [Find an imported issue or commit](workspace/README.md#activity-and-attribution)
 
 **To install a project**, follow the Factory guide for the management and target clusters, then start the Studio with its own project data directory. The workstation rehearsal scripts assume the named Hack Week lab already exists. [Factory installation](deploy/ai-factory/README.md) · [Run a Studio for an existing project](workspace/README.md#run-a-studio-for-an-existing-project)
 

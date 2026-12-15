@@ -1,0 +1,40 @@
+# Synthetic proposals for an isolated project. Neither example carries an approval or executor pins.
+apiVersion: hybridteam.local/v1alpha1
+kind: CatalogEntry
+metadata:
+  name: example-count-reader
+spec:
+  category: Case
+  version: "1.0.0"
+  displayName: "Example · Validate integer counts"
+  enabled: true
+  reference: "example://hybridteam/usage-reader"
+  description: >-
+    In the usage-reader exercise, a Boolean passed an integer check.
+    Test zero and Boolean inputs independently. The integrated reader passed eight checks.
+  settings:
+    intakeRequiredTerms: "retry count, python, validate"
+    intakeExcludedTerms: "timeout, fractions, fractional, float, reject zero, not validate, review"
+    intakeQuestion: "Should zero be valid and should True be rejected?"
+    intakeReason: "Python treats True as an integer. A count validator can accept it by mistake."
+    intakeAcceptance: "Accept a retry count of 0 and reject True as a retry count."
+---
+apiVersion: hybridteam.local/v1alpha1
+kind: CatalogEntry
+metadata:
+  name: example-command-rename
+spec:
+  category: Case
+  version: "1.0.0"
+  displayName: "Example · Migrate a renamed command"
+  enabled: true
+  reference: "example://hybridteam/command-rename"
+  description: >-
+    Synthetic documentation exercise. An obsolete command survived in a script.
+    Compare both commands using the same input.
+  settings:
+    intakeRequiredTerms: "migration guide, command, rename"
+    intakeExcludedTerms: "flag, option, review"
+    intakeQuestion: "Should the guide compare the old and new commands?"
+    intakeReason: "A command rename can break existing scripts."
+    intakeAcceptance: "Show the old command and its replacement with the same argument."

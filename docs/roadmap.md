@@ -10,12 +10,13 @@ This is a proposed delivery order. [Current capabilities and limits](capabilitie
 | Now · [P1](#p1-give-a-second-team-an-installable-release) | A second team installs and operates a versioned build. | A clean install, upgrade and rollback preserve task history and approval boundaries. |
 | Next · [M2](#m2-make-experience-portable-across-agents-and-projects) | A team can reuse a procedure with a different approved executor. | A new project resolves its own capabilities, sources and grants. Revoking one stops the affected action. |
 | Next · [G1](#g1-govern-models-tools-and-spend) and [P2](#p2-qualify-the-runtime-under-load) | A project can bound spend and shared execution. | Concurrent requests respect limits. A restart or retry produces no duplicate side effect or charge. |
+| Next · [P3](#p3-run-an-integration-test-in-a-temporary-environment) | An agent can test a change in an isolated environment and return the evidence. | Success, cancellation and failure all clean up the resources owned by the run. |
 | Then · [A1 and A2](#a1-and-a2-delegate-one-decision-at-a-time) | A project can delegate individual decisions, including Case approval. | A shadow comparison precedes a limited live trial. Revocation restores human control. |
 | Throughout · [X1 and X2](#x1-and-x2-one-task-across-web-and-desktop) | Developers can finish work from their preferred client. | The same task, authority and evidence follow them across Studio, Rancher and a desktop client. |
 
 ## M1. Use one delivery to improve the next brief
 
-Today the elicitor suggests editable acceptance checks. Later, the engineering planner can use a compatible [approved Case with component pins](catalog.md#compose-an-executor-from-a-prior-case). Approval alone does not establish applicability. The specialized CI planner is a separate path.
+The first increment provides [an optional check from a reviewed Case](elicitation.md#offer-an-acceptance-check-from-a-reviewed-case). The author can accept, edit, dismiss or ignore it. Later, the engineering planner can use a compatible [approved Case with component pins](catalog.md#compose-an-executor-from-a-prior-case). These are separate contributions. Automatic Case drafting and a human assessment of reuse quality remain open. The specialized CI planner is a separate path.
 
 Start with [the token-count reader](usage.md#what-hybridteam-helped-build). Its first implementation accepted a Boolean as a Python integer. The integrated fix passed eight checks. Turn that correction into an example of what the next developer should learn.
 
@@ -73,6 +74,16 @@ Run `python3 tests/benchmark_planner.py` with Helm and PyYAML for a [repeatable 
 1. Sweep 1, 10 and 50 concurrent requests and 100, 1,000 and 5,000 Cases. Include both sparse and dense matches. Separate queue time, planning, Kubernetes calls, worker startup and inference. Record median and p95 latency, throughput, CPU, memory, failure rate, fairness and cost.
 2. Test indexed retrieval against the full candidate set for missed Cases. Compare polling with event-driven reconciliation. Exercise durable claims, per-project quotas, worker pool sizing, cancellation, retries, replica loss and storage contention.
 3. Agree on service objectives using the pilot workload. If profiling still identifies controller CPU or memory as the constraint, compare a small Go controller on the identical trace. Require equivalent decisions, permissions and evidence. Assess UI responsiveness separately with long catalogs and task histories.
+
+## P3. Run an integration test in a temporary environment
+
+Start with an approved Kubernetes test target. Give a developer one action to run the project's integration checks against a selected revision. Record the source, image digests, environment template, expected checks, quota and expiry before provisioning. The executor requests a scoped environment through the platform. A separate controller provisions it and enforces cleanup.
+
+1. Allocate a namespace with restricted credentials and a short lease. Deploy a fixture and run the tests. Record the actual target, test results, resource consumption and teardown receipt against the task.
+2. Interrupt setup, fail a test, cancel the task, retry the same request and restart the controller. Verify cleanup even when the agent never returns. A second project and pre-existing resources must remain untouched. Surface incomplete cleanup for an operator.
+3. Compare namespace isolation with a disposable cluster for cluster-wide changes. A future cloud adapter must also enforce an approved account, region, lifetime and budget, then reconcile charges after deletion. Validate locally before provisioning any paid infrastructure.
+
+**Shared core.** Keep identity, task state, evidence, approvals, resource leases and spending policy independent of a particular engineering tool. Git imports, repository changes, cluster setup and test reports can use adapters. Test this boundary later with one non-engineering workflow using the same API, decision records and project isolation.
 
 ## A1 and A2. Delegate one decision at a time
 

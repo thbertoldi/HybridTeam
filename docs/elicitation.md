@@ -4,6 +4,21 @@ A developer can start with a request in their own words. If the task lacks a goa
 
 In the Orbit CLI demonstration, the owner supplied a flag rename, its JSON argument and permission to use the task text. The elicitor suggested checking that the note names both flags and the argument. The owner could ask for an example of each invocation before confirming. The initial suggestion stays in the task record. Confirming saves the owner’s wording and builds the plan. **Run in Substrate** starts execution as a separate action.
 
+## Offer an acceptance check from a reviewed Case
+
+In a project with organizational memory enabled, the controller can offer one additional check when the draft brief is ready. The ordinary brief still works if memory is disabled, the admission guard is unavailable or the controller cannot identify one applicable approved revision. The intake model receives no Case narrative or evidence. A project reviewer controls the proposed question, reason and check.
+
+1. In an isolated project, inspect the [two synthetic Case proposals](examples/intake-cases.yaml). They carry no approval. Install them in that project's namespace with `kubectl -n "$project" apply -f docs/examples/intake-cases.yaml`. A person authorized to [review that revision](catalog.md#approve-a-case-revision) can inspect the settings under **HybridTeam → Cases** in Rancher.
+2. Try “Validate a Python retry count. The value comes from a configuration file. Return only a function.” The [count-reader example](usage.md#what-hybridteam-helped-build) proposes checking zero and Boolean inputs. A request about fractional timeouts should receive no such suggestion.
+3. Try “Write a migration guide. The command rename changes fetch to pull. Return plain text.” The second example proposes showing the old and new command with the same argument.
+4. In **Task Studio** or **HybridTeam → Tasks**, inspect the source and revision. **Add check** opens an editable extra line. **Dismiss** leaves existing criteria alone. **Undo** resets the choice. Confirming the brief saves the chosen text. Dispatch remains a separate action.
+
+The first comma-separated required phrase must occur in the outcome. All required terms must occur in the outcome or context. Exclusions veto a match. Use literal words and short phrases. This initial matcher cannot infer synonyms or reliably interpret negation. Review false positives and missed suggestions against real project language.
+
+![Synthetic Studio example with an editable check from a reviewed Case](images/studio-case-check.png)
+
+`status.caseSuggestion` identifies the offer and the exact reviewed revision. An explicit choice goes into `spec.caseDecision`. At planning time the controller checks applicability again and records whether it attributed use in `status.caseDecision.used`. The confirmed text belongs to the task owner even when the original Case is no longer eligible. [Configuration reuse](catalog.md#compose-an-executor-from-a-prior-case) separately requires compatible component pins. These examples contain none.
+
 ## Choose an intake model
 
 The operator can give the elicitor its own Ollama model while retaining the executor’s model and the planner’s existing classification endpoint. Set these chart values for the project, including through the Factory workload’s component values. Substitute the endpoint and the full manifest digest that your project authorizes.

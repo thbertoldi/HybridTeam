@@ -19,6 +19,10 @@ The timer runs inside one server process. SQLite preserves occurrences through a
 
 ## Activity and attribution
 
+**Open a draft directly.** In **Activity → Draft from a synced item**, paste a GitHub, GitLab or Jira HTTPS link, a Jira key such as `ENG-17`, or at least seven characters of a Git commit SHA. Choose the connection if several imports match. Review the editable text and select **Start a task**. The task links back to its original activity, including records outside the latest 250.
+
+The lookup searches this project's saved imports from active connections. It never fetches the pasted URL or triggers execution. If the item is missing, a connection manager can sync the source first. Opening a new task from an import checks the source binding again. Pausing a connection preserves existing history.
+
 | Provider | What the connector reads | Project identifier |
 | --- | --- | --- |
 | Local Git | Commit subject, body, time, SHA and the revision's Git note under `refs/notes/hybridteam` | An operator-registered checkout alias and optional branch |
@@ -92,6 +96,8 @@ By default the configuration, database, key and example checkout reside under `~
 The example belongs inside the file's `sites` array. GitHub and GitLab use the same `projects` and `tokenEnv` fields with their respective HTTPS API base URLs. Provider credentials stay on the server. All connectors issue read requests. To run the regression suite, use `cd workspace && .venv/bin/python -m unittest discover -s tests`. [Connector implementations](hybridteam_workspace/sources.py)
 
 ## Connect the Rancher extension
+
+For a browser check without credentials, build the Studio and install the Playwright dependencies in `tests/rancher-ui`. Run `node --test workspace/lab/check-intake.cjs` from the repository root. The synthetic exercise covers a work item, the editable draft and a Case check sent on confirmation. Set `CHROMIUM_EXECUTABLE_PATH` for an existing browser or `HT_STUDIO_DIST` for an alternate build directory.
 
 Configure the extension chart with the studio origin, downstream Rancher cluster ID and project namespace. All three settings must match before the extension offers a task link. Use HTTPS for a hosted workspace. The development service accepts HTTP on loopback. Both clients authenticate the person independently.
 

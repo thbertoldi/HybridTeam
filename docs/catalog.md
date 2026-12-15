@@ -8,6 +8,8 @@ In **Task Studio → Agent catalog**, select **Skill** and open an entry. **Skil
 
 ## Compose an executor from a prior Case
 
+A Case may also supply a [reviewed check during elicitation](elicitation.md#offer-an-acceptance-check-from-a-reviewed-case). A project can share a lesson even if the original executor is unavailable.
+
 When organizational memory is enabled, an approved Case can offer a baseline by listing the executor profile and component names in `spec.components` and their catalog versions in `spec.componentVersions`. It must share a required skill with a viable profile in the same namespace. The planner checks the admission guard, Case UID, reviewed generation, reviewer, component availability and physical bindings. Among equally sufficient configurations it prefers applicable Case skills. The task records which pins it retained, added or omitted. The developer can choose another compatible profile or require a particular skill and rebuild before dispatch. Cases with only narrative evidence remain available for inspection. [Adaptation rules](../charts/hybridteam-catalog/files/adaptation.py)
 
 ## File-based sharing
@@ -45,6 +47,12 @@ kubectl wait --for="jsonpath={.status.observedGeneration}=$generation" \
 kubectl get validatingadmissionpolicybinding "$guard" -o json |
   jq -e --arg name "$guard" '.spec.policyName == $name and (.spec.validationActions | index("Deny") != null)'
 kubectl apply -f charts/hybridteam-catalog/crds/catalogentries.yaml
+```
+
+For upgrades to 0.3.5, apply the task schema on the target before using Case suggestions. It adds the optional `spec.caseDecision` field. Older tasks remain readable.
+
+```sh
+kubectl apply -f charts/hybridteam-catalog/crds/engineeringtasks.yaml
 ```
 
 ## Approve a Case revision

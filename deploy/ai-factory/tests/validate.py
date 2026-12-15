@@ -41,7 +41,7 @@ SCHEMAS = {
     "blueprintcatalogs": "188e6e280d3d5694563b6aa0c489c6fe3abfc50fe0d43cd6da526b1868be844c",
 }
 EXPECTED = {
-    "hybridteam-catalog": "0.3.4",
+    "hybridteam-catalog": "0.3.5",
     "kagent": "1.0.1",
     "kagent-crds": "1.0.1",
     "substrate": "1.0.0",
