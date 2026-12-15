@@ -14,6 +14,8 @@ Explore the Studio with synthetic project data. [Sign in](docs/images/login-desk
 
 ## Try it
 
+**To try Studio without a cluster**, [build a local preview](docs/studio-package.md) with `./tools/package-preview.sh --with-studio ../hybridteam-preview`. In the extracted Studio directory, run `./studio smoke` to check the API, web assets and anonymous access restrictions. Run `./studio preview` and open the printed URL to see the sign-in page. Working with project data requires a configured Rancher connection.
+
 **With a configured project**, sign in to **Task Studio** with your Rancher local account. Open **Agent catalog**, set **Category** to **Skill** and select **Revise supplied code** to read its instructions. Under **Task studio**, paste a short function and its contract, then ask for a change with a checkable example. Confirm the brief, inspect **Agent configuration**, and select **Run in Substrate**. The result and execution evidence stay in the task. The Studio and HybridTeam extension both work on the Community edition used in the lab. The official **Ask Liz** panel requires Rancher Prime. [Studio setup and walkthrough](workspace/README.md) · [Liz integration](deploy/rancher-ai/README.md)
 
 **With only Helm and a checkout**, preview the components that a project can install. Run this command from the repository root. Find `engineering-executor`, its pinned components and the instructions in `revise-code`. This renders manifests locally. A live run also needs the target cluster, model and runtime.
@@ -24,7 +26,7 @@ helm template preview charts/hybridteam-catalog \
   --show-only templates/project-components.yaml
 ```
 
-**To try Case reuse**, open a task from a synced activity or describe it in the Studio. With memory enabled and an applicable reviewed Case, the developer can add, edit or dismiss a proposed check before confirming the brief. [Try the two sample Cases](docs/elicitation.md#offer-an-acceptance-check-from-a-reviewed-case) · [Find an imported issue or commit](workspace/README.md#activity-and-attribution)
+**To try Case reuse**, open a task from a synced activity or describe it in the Studio. With memory enabled and an applicable reviewed Case, the developer can add, edit or dismiss a proposed check before confirming the brief. [Try the two sample Cases](docs/elicitation.md#offer-an-acceptance-check-from-a-reviewed-case) · [Measure missed and unwanted suggestions offline](docs/intake-evaluation.md) · [Find an imported issue or commit](workspace/README.md#activity-and-attribution)
 
 **To install a project**, follow the Factory guide for the management and target clusters, then start the Studio with its own project data directory. The workstation rehearsal scripts assume the named Hack Week lab already exists. [Factory installation](deploy/ai-factory/README.md) · [Run a Studio for an existing project](workspace/README.md#run-a-studio-for-an-existing-project)
 

@@ -16,6 +16,8 @@ This is a proposed delivery order. [Current capabilities and limits](capabilitie
 
 ## M1. Use one delivery to improve the next brief
 
+**Retrieval baseline.** In the [17-task offline comparison](intake-evaluation.md), four of the eight automatic offers were relevant and four relevant requests received no offer. First test contradictions and which object the request changes. Keep the original criterion and the edited Case line separate so unrelated edits cannot inflate reuse counts. Repeat the comparison on held-out tasks before broadening the matcher.
+
 The first increment provides [an optional check from a reviewed Case](elicitation.md#offer-an-acceptance-check-from-a-reviewed-case). The author can accept, edit, dismiss or ignore it. Later, the engineering planner can use a compatible [approved Case with component pins](catalog.md#compose-an-executor-from-a-prior-case). These are separate contributions. Automatic Case drafting and a human assessment of reuse quality remain open. The specialized CI planner is a separate path.
 
 Start with [the token-count reader](usage.md#what-hybridteam-helped-build). Its first implementation accepted a Boolean as a Python integer. The integrated fix passed eight checks. Turn that correction into an example of what the next developer should learn.
@@ -46,7 +48,9 @@ From a checkout with Bash, Git, tar, Helm and `sha256sum` or `shasum`, choose a 
 (cd ../hybridteam-preview && sha256sum -c SHA256SUMS)
 ```
 
-On macOS use `shasum -a 256 -c SHA256SUMS`. The helper uses committed `HEAD`, lints and packages the three charts and includes the source archive, license, revision and checksums. Each chart keeps its own version. Studio is included as source. This local preview has no published tag, container images or signed release metadata. [Studio setup](../workspace/README.md)
+On macOS use `shasum -a 256 -c SHA256SUMS`. The helper uses committed `HEAD`, lints and packages the three charts and includes the source archive, license, revision and checksums. Each chart keeps its own version.
+
+Add [`--with-studio`](studio-package.md) before the output directory to include the compiled client, API, locked dependencies and a compatibility manifest. The build runs an isolated smoke check after extraction. The executable package needs a matching CPython 3.12 platform. Container images, signatures and recovery qualification remain open. [Studio setup](../workspace/README.md)
 
 ## M2. Make experience portable across agents and projects
 
@@ -76,6 +80,8 @@ Run `python3 tests/benchmark_planner.py` with Helm and PyYAML for a [repeatable 
 3. Agree on service objectives using the pilot workload. If profiling still identifies controller CPU or memory as the constraint, compare a small Go controller on the identical trace. Require equivalent decisions, permissions and evidence. Assess UI responsiveness separately with long catalogs and task histories.
 
 ## P3. Run an integration test in a temporary environment
+
+**Local pilot.** [Preview a restricted Job](temporary-environments.md) without a cluster, or opt in on the dedicated kind lab. The pilot checks a non-root identity, a read-only filesystem root and the absence of a mounted service account token. It records the task, namespace identity and cleanup result. Project test suites, network isolation and cleanup after process loss remain open.
 
 Start with an approved Kubernetes test target. Give a developer one action to run the project's integration checks against a selected revision. Record the source, image digests, environment template, expected checks, quota and expiry before provisioning. The executor requests a scoped environment through the platform. A separate controller provisions it and enforces cleanup.
 

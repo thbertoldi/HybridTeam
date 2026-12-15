@@ -6,6 +6,7 @@ const path = require('node:path')
 const tls = require('node:tls')
 const { createHash, X509Certificate } = require('node:crypto')
 const { chromium } = require('../../tests/rancher-ui/node_modules/playwright')
+const yaml = require('../../tests/rancher-ui/node_modules/yaml')
 
 process.umask(0o077)
 const state = path.join(
@@ -19,6 +20,11 @@ const cluster = JSON.parse(fs.readFileSync(path.join(state, 'factory-demo/factor
 const namespace = 'hybridteam-demo'
 const studio = 'http://127.0.0.1:18471'
 const rancher = 'https://127.0.0.1:19443'
+const project = yaml.parse(
+  fs.readFileSync(path.resolve(__dirname, '../../deploy/ai-factory/aiworkloads/hybridteam-project.yaml'), 'utf8')
+)
+const { name: blueprintName, version: blueprintVersion } = project.spec.source.blueprint
+const expectedBlueprint = `${blueprintName}-${blueprintVersion}`
 const demoRequest = 'Review the CI report before release for the Git handoff rehearsal.'
 const check = 'handoff-links'
 const json = async (response) => {
@@ -63,10 +69,10 @@ async function openFactory(ctx) {
   await row.first().waitFor()
   await row.first().getByText('Running', { exact: true }).waitFor()
   const summary = await row.first().innerText()
-  assert.match(summary, /hybridteam-0\.3\.2/)
+  assert.ok(summary.split(/\s+/).includes(expectedBlueprint), `Expected installed Blueprint ${expectedBlueprint}`)
   await screenshot(page, '08-factory-workload.png')
   console.log('Rancher login and installed Factory workload verified.')
-  return { url, summary }
+  return { url, blueprint: expectedBlueprint, summary }
 }
 
 async function verifiedPublicKey() {
@@ -173,6 +179,9 @@ async function runRehearsal() {
           )
         await button(page, 'Send reply').click()
       } else if (phase === 'AwaitingConfirmation') {
+        if (current.status.executorChoices) {
+          await page.getByRole('combobox', { name: 'Delivery mode' }).selectOption('report')
+        }
         await page.getByLabel('Supplied with the task').check()
         await page.getByLabel('Supplied report', { exact: true }).fill('check=' + check + ' result=passed')
         await button(page, 'Confirm brief & plan').click()

@@ -2,6 +2,8 @@
 
 The standalone client gives developers a place to describe a task, answer the elicitor, confirm the brief, inspect the proposed agent and evaluate a managed run. Open **Task studio** on the lab workstation and sign in with a local Rancher project account. The same task opens in the Rancher extension through **Open in Rancher**. The extension provides **Open in Task Studio** when its configured cluster and namespace match the selected project. [Task studio](http://127.0.0.1:18471/#/studio) · [Architecture and execution](../docs/architecture.md)
 
+For a local package with the compiled UI and API, see [Run the Studio package](../docs/studio-package.md). The anonymous preview works offline. A configured Studio uses the same project settings as the source checkout.
+
 ## Walkthrough
 
 1. Open **Task studio** to continue a project task or start a new one. The conversation and the editable outcome, context, constraints and acceptance criteria come from the project controller.

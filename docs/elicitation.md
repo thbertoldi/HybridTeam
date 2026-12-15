@@ -19,6 +19,8 @@ The first comma-separated required phrase must occur in the outcome. All require
 
 `status.caseSuggestion` identifies the offer and the exact reviewed revision. An explicit choice goes into `spec.caseDecision`. At planning time the controller checks applicability again and records whether it attributed use in `status.caseDecision.used`. The confirmed text belongs to the task owner even when the original Case is no longer eligible. [Configuration reuse](catalog.md#compose-an-executor-from-a-prior-case) separately requires compatible component pins. These examples contain none.
 
+Treat the receipt as a record of the developer's choice. The [offline comparison](intake-evaluation.md) showed that a declared edit such as “Keep the response concise” can receive credit even when it drops the original lesson. To assess benefit, compare the confirmed check with the proposed text and the delivery evidence.
+
 ## Choose an intake model
 
 The operator can give the elicitor its own Ollama model while retaining the executor’s model and the planner’s existing classification endpoint. Set these chart values for the project, including through the Factory workload’s component values. Substitute the endpoint and the full manifest digest that your project authorizes.
