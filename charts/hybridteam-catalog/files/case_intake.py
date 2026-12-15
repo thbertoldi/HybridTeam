@@ -124,9 +124,20 @@ def case_decision(spec, status, entries, namespace):
     exact = lines[-1].strip() == offer["acceptance"]
     if exact != (decision == "accepted"):
         return None
-    # Recheck exclusions against the owner's revised text, excluding the unchanged suggested line.
+    # Credit only the reviewed text, never a change to an unrelated part of the brief.
+    # A paraphrase stays in the brief even when literal retention cannot be demonstrated.
+    edited = choice.get("editedCheck")
+    retained = exact and edited is None
     owner_text = "\n".join(lines[:-1]) if exact else text
+    if decision == "edited" and filled(edited):
+        edited = edited.strip()
+        check = offer["acceptance"]
+        attached = text == edited or text.endswith("\n" + edited)
+        if attached and edited.startswith(check) and edited[len(check):len(check) + 1].isspace():
+            retained = True
+            # Additional instructions in the edit can still make the Case inapplicable.
+            owner_text = text[:-len(edited)] + edited[len(check):]
     current = _match(entries, namespace, brief, inputs.get("materials", "") + "\n" + owner_text)
-    used = (inputs.get("source") == "brief" and _check_digest(text) != offer["baselineDigest"]
+    used = (retained and inputs.get("source") == "brief" and _check_digest(text) != offer["baselineDigest"]
             and current is not None and digest({**current, "baselineDigest": offer["baselineDigest"]}) == offer["id"])
     return {"suggestionId": offer["id"], "decision": decision, "used": used}

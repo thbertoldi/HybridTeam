@@ -204,6 +204,7 @@
           const decision = this.caseChoice === "dismiss" ? "dismissed" :
             this.extraCheck.trim() === offer.acceptance ? "accepted" : "edited";
           fields.caseDecision = { suggestionId: offer.id, decision };
+          if (decision === "edited") fields.caseDecision.editedCheck = this.extraCheck.trim();
         } else if (this.task.spec.caseDecision && (this.task.spec.caseDecision.suggestionId !== offer?.id ||
           Object.keys(briefLabels).some(key => this.task.spec.brief?.[key] !== brief[key]))) {
           fields.caseDecision = null;
@@ -275,7 +276,7 @@
         if (this.phase !== "AwaitingConfirmation") {
           const decision = this.status.caseDecision;
           return decision?.suggestionId === offer.id && h("p", { class: "ht-hint" }, [
-            ...source, " · ", decision.decision, decision.used ? " · Reused in the brief" : " · No reuse credited"]);
+            ...source, " · ", decision.decision, decision.used ? " · Reuse credited" : " · No reuse credited"]);
         }
         return h("fieldset", { class: "ht-form" }, [
           h("legend", "Optional check from a reviewed Case"), h("small", source),

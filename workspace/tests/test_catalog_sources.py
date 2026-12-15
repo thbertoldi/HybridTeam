@@ -213,6 +213,12 @@ class CatalogActivity(unittest.TestCase):
             patch = self.rancher.patch.call_args.args[-1]
             self.assertEqual(patch["caseDecision"], action["caseDecision"])
             self.assertEqual(patch["brief"], brief)
+        action["caseDecision"].update(decision="edited", editedCheck="Check zero independently.")
+        self.assertEqual(self.post(endpoint, action).status_code, 200)
+        self.assertEqual(self.rancher.patch.call_args.args[-1]["caseDecision"], action["caseDecision"])
+        self.assertEqual(self.rancher.patch.call_args.args[-1]["brief"], brief)
+        excessive = {**action, "caseDecision": {**action["caseDecision"], "editedCheck": "X" * 3001}}
+        self.assertEqual(self.post(endpoint, excessive).status_code, 422)
         task["status"]["phase"] = "Planned"
         task["spec"].update(brief=deepcopy(brief), caseDecision=action.pop("caseDecision"))
         brief["acceptance"] = "Only check negative counts."

@@ -79,6 +79,8 @@ test('open synced activity as an editable draft, then modify a suggested check b
   const payload = (await sent).postDataJSON()
   assert.equal(payload.action, 'plan')
   assert.equal(payload.brief.acceptance, 'Reject negatives.\nAllow zero. Reject both Boolean values.')
-  assert.deepEqual(payload.caseDecision, { suggestionId: offer.id, decision: 'edited' })
+  assert.deepEqual(payload.caseDecision, {
+    suggestionId: offer.id, decision: 'edited', editedCheck: 'Allow zero. Reject both Boolean values.'
+  })
   assert.deepEqual(errors, [])
 })

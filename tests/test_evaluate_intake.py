@@ -84,6 +84,7 @@ class IntakeEvaluationTest(unittest.TestCase):
             self.assertFalse(plans["dismissed"]["receipt"]["used"])
             self.assertFalse(plans["dismissed"]["briefChanges"])
             self.assertNotIn(offer["acceptance"], plans["unrelatedEdit"]["acceptance"])
+            self.assertFalse(plans["unrelatedEdit"]["receipt"]["used"])
             for action in ("accepted", "edited"):
                 self.assertEqual(plans[action]["briefChanges"], ["acceptance"])
                 self.assertEqual(plans[action]["receipt"], {

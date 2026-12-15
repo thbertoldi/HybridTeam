@@ -217,7 +217,9 @@ for (const choice of ["accepted", "edited", "dismissed", "untouched"]) {
     const { spec } = state.writes[0].data;
     const suffix = choice === "accepted" ? "\n" + offer.acceptance : choice === "edited" ? "\nOnly accept integers." : "";
     assert.equal(spec.brief.acceptance, "Keep my original check." + suffix);
-    assert.deepEqual(spec.caseDecision, choice === "untouched" ? undefined : { suggestionId: offer.id, decision: choice });
+    assert.deepEqual(spec.caseDecision, choice === "untouched" ? undefined : {
+      suggestionId: offer.id, decision: choice, ...(choice === "edited" ? { editedCheck: "Only accept integers." } : {})
+    });
   });
 }
 

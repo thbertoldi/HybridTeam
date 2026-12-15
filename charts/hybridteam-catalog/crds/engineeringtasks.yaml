@@ -56,6 +56,11 @@ spec:
                   properties:
                     suggestionId: {type: string, pattern: '^[0-9a-f]{64}$'}
                     decision: {type: string, enum: [accepted, edited, dismissed]}
+                    editedCheck:
+                      type: string
+                      minLength: 1
+                      maxLength: 3000
+                      description: Text from the optional check editor. Only the confirmed brief is executable.
                 requirements:
                   type: object
                   required: [source]

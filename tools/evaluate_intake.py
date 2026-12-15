@@ -159,11 +159,14 @@ class Trial:
                 decision = "edited" if action == "unrelatedEdit" else action
                 spec["caseDecision"] = {"suggestionId": offer["id"], "decision": decision}
             if action == "unrelatedEdit":
-                check += "\nKeep the response concise."
+                spec["caseDecision"]["editedCheck"] = "Keep the response concise."
+                check += "\n" + spec["caseDecision"]["editedCheck"]
             elif action != "dismissed":
                 check += "\n" + offer["acceptance"]
                 if action == "edited":
-                    check += " Include a short example."
+                    addition = " Include a short example."
+                    spec["caseDecision"]["editedCheck"] = offer["acceptance"] + addition
+                    check += addition
         spec.update(action="plan", brief={**draft["brief"], "acceptance": check},
                     requirements=draft["suggestedRequirements"])
         return self.step(branch, "Planned")

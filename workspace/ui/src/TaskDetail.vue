@@ -50,6 +50,7 @@ function buildPlan() {
     const decision = choice.value === 'dismiss' ? 'dismissed'
       : extraCheck.value.trim() === offer.value.acceptance ? 'accepted' : 'edited'
     fields.caseDecision = { suggestionId: offer.value.id, decision }
+    if (decision === 'edited') fields.caseDecision.editedCheck = extraCheck.value.trim()
   }
   if (!overLimit.value) change('plan', fields)
 }
@@ -261,7 +262,7 @@ function change(action, fields = {}) {
           <p v-if="offer && status.caseDecision?.suggestionId === offer.id" class="notice">
             <a :href="catalogLink(offer.case.name)">{{ offer.case.name }}</a>
             · revision {{ offer.case.generation }} · {{ status.caseDecision.decision }}
-            · {{ status.caseDecision.used ? 'Reused in the brief' : 'No reuse credited' }}
+            · {{ status.caseDecision.used ? 'Reuse credited' : 'No reuse credited' }}
           </p>
           <form v-if="editable" class="stack-form" @submit.prevent="buildPlan">
             <section v-if="offer && phase === 'AwaitingConfirmation'" class="stack-form case-offer" aria-label="Optional Case check">

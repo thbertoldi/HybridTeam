@@ -70,6 +70,7 @@ class EngineeringRequirements(Input):
 class CaseDecision(Input):
     suggestionId: str = Field(pattern="^[0-9a-f]{64}$")
     decision: Literal["accepted", "edited", "dismissed"]
+    editedCheck: str | None = Field(default=None, min_length=1, max_length=3000)
 
 
 class TaskAction(Input):
@@ -364,7 +365,7 @@ def create_app():
             if body.caseDecision:
                 if p != "AwaitingConfirmation" or body.caseDecision.suggestionId != offer_id:
                     raise HTTPException(409, "The Case suggestion changed. Review the current brief.")
-                fields["caseDecision"] = body.caseDecision.model_dump()
+                fields["caseDecision"] = body.caseDecision.model_dump(exclude_none=True)
             elif spec.get("caseDecision") and (
                 fields["brief"] != spec.get("brief") or spec["caseDecision"]["suggestionId"] != offer_id
             ):

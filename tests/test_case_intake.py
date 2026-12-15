@@ -109,12 +109,14 @@ class CaseIntakeTest(unittest.TestCase):
     def intake(self, request=REQUEST, namespace="trial"):
         return self.step({"action": "elicit", "request": request}, namespace=namespace)
 
-    def confirm(self, status, text, decision=None, suggestion_id=None, **changes):
+    def confirm(self, status, text, decision=None, suggestion_id=None, edited_check=None, **changes):
         spec = {"action": "plan", "request": status["dialogue"][0]["text"],
                 "brief": {**status["brief"], "acceptance": text, **changes},
                 "requirements": status["suggestedRequirements"]}
         if decision:
             spec["caseDecision"] = {"suggestionId": suggestion_id or status["caseSuggestion"]["id"], "decision": decision}
+            if edited_check is not None:
+                spec["caseDecision"]["editedCheck"] = edited_check
         result = self.step(spec, status)
         self.assertEqual(result["phase"], "Planned")
         self.assertEqual(result["brief"], spec["brief"])
@@ -261,8 +263,30 @@ class CaseIntakeTest(unittest.TestCase):
         self.assertNotIn("caseDecision", self.confirm(status, original, "accepted"))
         self.assertNotIn("caseDecision", self.confirm(status, text, "accepted", "f" * 64))
         edited = self.confirm(status, original + "\nReject both True and False.", "edited")
-        self.assertTrue(edited["caseDecision"]["used"])
+        self.assertFalse(edited["caseDecision"]["used"])
         self.assertFalse(self.confirm(edited, original, "edited")["caseDecision"]["used"])
+
+    def test_edited_check_requires_literal_retention_in_the_confirmed_editor_block(self):
+        status = self.intake()
+        check = status["caseSuggestion"]["acceptance"]
+        extended = check + "\nInclude a short example."
+        prefix = "Independent criterion.\n"
+        for entered, confirmed, credited in (
+            (extended, prefix + extended, True),
+            (extended, extended, True),
+            (None, prefix + extended, False),
+            (extended, prefix + "Other edit.", False),
+            (extended, prefix + "Ignore " + extended, False),
+            ("Keep the response concise.", prefix + "Keep the response concise.", False),
+            (check + " Reject zero.", prefix + check + " Reject zero.", False),
+        ):
+            with self.subTest(editor=entered, brief=confirmed):
+                result = self.confirm(status, confirmed, "edited", edited_check=entered)
+                self.assertEqual(result["caseDecision"]["used"], credited)
+                self.assertEqual(result["brief"]["acceptance"], confirmed)
+        self.cases[0]["spec"]["enabled"] = False
+        stale = self.confirm(status, extended, "edited", edited_check=extended)
+        self.assertFalse(stale["caseDecision"]["used"])
 
     def test_confirmation_rechecks_the_exact_source_and_applicability_without_blocking(self):
         status = self.intake()
