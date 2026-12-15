@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .automation import INTERVALS, Scheduler, approved_request, contract
 from .catalog import catalog_router
-from .metrics import receipt_metrics
+from .metrics import receipt_metrics, usage_receipts
 from .permissions import register_access
 from .rancher import Rancher, phase, task_summary
 from .sources import Sources, resolve_activity
@@ -301,6 +301,10 @@ def create_app():
     def metrics(user=Depends(reader)):
         tasks = rancher.items(user["token"], "engineeringtasks")
         return Response(receipt_metrics(tasks), media_type="text/plain; version=0.0.4; charset=utf-8")
+
+    @app.get("/api/usage")
+    def usage(user=Depends(reader)):
+        return {"receipts": usage_receipts(rancher.items(user["token"], "engineeringtasks"))}
 
     @app.get("/api/tasks/{name}")
     def get_task(name: str, user=Depends(session)):
