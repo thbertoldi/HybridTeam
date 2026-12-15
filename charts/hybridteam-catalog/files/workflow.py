@@ -90,8 +90,19 @@ def memory_state():
 def resolve_plan(spec, fit, entries):
     from run_substrate import resolve
 
+    rejected = set()
+
     def verify(plan):
-        return resolve(plan, NAMESPACE)
+        # Case attribution never affects Substrate's binding. Avoid repeating the
+        # same failing remote read for every tied Case in this one reconciliation.
+        key = digest({k: v for k, v in plan.items() if k != "adaptation"})
+        if key in rejected:
+            raise ValueError("This binding already failed verification in the current plan.")
+        try:
+            return resolve(plan, NAMESPACE)
+        except (ValueError, KeyError, urllib.error.URLError, TimeoutError):
+            rejected.add(key)
+            raise
 
     if fit["classification"] == "engineering":
         return engineering_plan(spec, fit, entries, verify, memory_state())

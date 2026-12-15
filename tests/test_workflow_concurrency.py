@@ -24,6 +24,19 @@ def task(uid, phase="Planned"):
 
 
 class WorkflowConcurrencyTest(unittest.TestCase):
+    def test_failed_binding_is_checked_once_per_plan_and_retried_on_the_next(self):
+        def plan(spec, fit, entries, verify, memory):
+            for index in range(100):
+                with self.assertRaises(ValueError):
+                    verify({"agent": "first", "adaptation": {"case": str(index)}})
+            return verify({"agent": "other"})
+
+        with patch("workflow.engineering_plan", side_effect=plan), patch("workflow.memory_state", return_value="enabled"), \
+                patch("run_substrate.resolve", side_effect=[ValueError("offline"), {"ok": 1}] * 2) as resolve:
+            for _ in range(2):
+                self.assertEqual(workflow.resolve_plan({}, {"classification": "engineering"}, {}), {"ok": 1})
+            self.assertEqual([call.args[0]["agent"] for call in resolve.call_args_list], ["first", "other"] * 2)
+
     def controller(self, snapshots, limit=None, submit=None):
         """Drive the real polling loop with deterministic reads, completions and SIGTERM."""
         stop = threading.Event()
