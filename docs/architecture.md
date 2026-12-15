@@ -142,4 +142,4 @@ Use the existing Rancher session for the installed Factory workload, the compone
 
 ## Future SUSE Observability StackPack
 
-A proposed StackPack would correlate infrastructure, agent and tool metrics and traces by execution. The Studio already exports a project snapshot of executor token usage and observed tool calls from its run receipts. Continuous collection, per-stage instrumenting, budget reservations and a cross-stack execution view have separate acceptance criteria. [Project usage and budget controls](usage.md)
+A proposed StackPack would correlate infrastructure, agent and tool metrics and traces by execution. Task Studio reads the signed-in project's retained receipts through Rancher. It serves per-run executor usage and observed tool calls at `/api/usage` and aggregates the same fields as Prometheus text at `/api/metrics`. Continuous collection, per-stage instrumenting, budget reservations and a cross-stack execution view have separate acceptance criteria. [Project usage and budget controls](usage.md)

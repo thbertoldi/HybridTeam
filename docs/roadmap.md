@@ -16,7 +16,7 @@ This is a proposed delivery order. [Current capabilities and limits](capabilitie
 
 ## M1. Use one delivery to improve the next brief
 
-**Retrieval baseline.** In the [17-task offline comparison](intake-evaluation.md), four of the eight automatic offers were relevant and four relevant requests received no offer. First test contradictions and which object the request changes. Keep the original criterion and the edited Case line separate so unrelated edits cannot inflate reuse counts. Repeat the comparison on held-out tasks before broadening the matcher.
+**Retrieval results.** The [offline comparison](intake-evaluation.md) covers 17 original requests and 14 additional ones. Reviewed action phrases and exclusions reduced unwanted suggestions from four to zero on the original set. One unwanted suggestion remained in the additional set. Edited checks have their own field. Only a retained, eligible check can earn credit. Next, test tentative instructions and paraphrases on held-out requests and have reviewers score actual deliveries.
 
 The first increment provides [an optional check from a reviewed Case](elicitation.md#offer-an-acceptance-check-from-a-reviewed-case). The author can accept, edit, dismiss or ignore it. Later, the engineering planner can use a compatible [approved Case with component pins](catalog.md#compose-an-executor-from-a-prior-case). These are separate contributions. Automatic Case drafting and a human assessment of reuse quality remain open. The specialized CI planner is a separate path.
 
@@ -63,11 +63,13 @@ Transfer a reviewed procedure to a second project under an explicit sharing poli
 
 ## G1. Govern models, tools and spend
 
-Begin with [recorded usage](usage.md). Meter intake, planning, execution, verification and curation separately. Apply project policy to each model endpoint and MCP operation. Track allowed, called, completed and denied operations separately. Test a revoked credential and a tool allowed by the gateway but denied at its destination.
+**Available today.** [Usage metrics](usage.md) connects reported executor tokens and observed tool calls to individual project tasks. The Prometheus export covers the same retained runs.
+
+**Next measurements.** Meter intake, planning, execution, verification and curation separately. Apply project policy to each model endpoint and MCP operation. Track allowed, called, completed and denied operations separately. Test a revoked credential and a tool allowed by the gateway but denied at its destination.
 
 Reserve a bounded amount before a billable action. Reconcile actual usage, price revision, retries and cancellations against a durable ledger. Keep missing usage explicit. Under a hard cap, pause work with unknown exposure until a safe bound is available. Race two requests for the last allocation and replay a receipt. Only one request can reserve the funds and each charge counts once.
 
-Display remaining allowance, unusual spending and cost per accepted delivery. Export low-cardinality Prometheus metrics first. Keep run-level audit details in authorized records. Later correlate infrastructure, agent and tool traces in a SUSE Observability StackPack.
+Display remaining allowance, unusual spending and cost per accepted delivery. Keep aggregate Prometheus labels low in cardinality as new measurements arrive. Keep run-level audit details in authorized records. Later correlate infrastructure, agent and tool traces in a SUSE Observability StackPack.
 
 ## P2. Qualify the runtime under load
 
@@ -111,5 +113,10 @@ Demonstrate a full run from a human-confirmed brief through autonomous retention
 ## X1 and X2. One task across web and desktop
 
 **X1 · Make the web journey legible from M1 onward.** Give the developer one primary action per step, a readable comparison of proposed changes, linked source evidence, a cost estimate when available and a next action on failure. Keep advanced controls inspectable. Share terminology, design tokens and accessible keyboard navigation across the Studio and Rancher surfaces. Test with a developer who has never operated the cluster.
+
+For the next team trial, test two changes to the task list and setup flow.
+
+- **Show who can move a task forward.** Group existing tasks by the action the signed-in person can take, such as answer a question, confirm a brief, review a delivery or inspect a blocked grant. Give each item one direct link. A successful runtime result still needs the owner's evaluation.
+- **Ask for access when a task needs it.** Let people explore the catalog and draft tasks with their existing permissions. Explain the exact missing operation when the user selects a source or an executor. Link to the relevant project setting or the person who can review it. Recheck at dispatch.
 
 **X2 · Extend the same workflow to Linux and macOS.** Expose task, decision, event and cancellation contracts through the authenticated project API. Start with a Herdr integration and deep links. Prototype native notifications, keyboard commands, local diffs and secure session storage. Require the same permissions, task ID, receipt and revocation behavior in every client. Exercise disconnection and reconnect without duplicate dispatch. Consider a native client or Herdr fork only if measured gaps justify the maintenance cost.

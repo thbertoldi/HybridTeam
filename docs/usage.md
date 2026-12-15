@@ -2,6 +2,14 @@
 
 Task Studio provides a per-task usage snapshot and a Prometheus export for the current project. Both require a signed-in workspace session and permission to list `EngineeringTask` records. Each request lists the tasks through Rancher with the caller's credentials. Catalog access alone is insufficient.
 
+## Follow usage back to a task
+
+Open **Project → Usage metrics** in Task Studio. Select a model or a tool to see the runs behind its total. Open the task name in **Run details** to inspect the result and execution evidence. Filters affect the table. The totals above it always cover all retained project runs.
+
+**Token coverage** counts a run as complete when the executor reports both input and output, including zero. Select **Review incomplete runs** when available to investigate missing counts. API labels identify bindings. They do not establish which company hosted a model or how much it charged. **Raw Prometheus** opens the aggregate export.
+
+![Studio with synthetic data showing token coverage, a tool call and links to the corresponding tasks](images/studio-usage.png)
+
 ## Studio usage API
 
 `GET /api/usage` returns one row per nonempty `status.run` receipt, including failed runs with evidence. Rows are ordered by `status.finishedAt`, newest first. Missing or invalid completion timestamps appear last as `null`. An empty project returns `{"receipts":[]}`. An unauthenticated request returns 401 and a permission denial returns 403.

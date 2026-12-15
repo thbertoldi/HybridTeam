@@ -75,7 +75,7 @@ export HT_WORKSPACE_KEY
 .venv/bin/uvicorn hybridteam_workspace.app:create_app --factory --host 127.0.0.1 --port 18471 --no-access-log
 ```
 
-Open the configured Studio origin and sign in. **Catalog** and **Task studio** read the project's cluster records. The new Studio starts with an empty activity inbox and schedule database. A connector can be provisioned later. [Project capabilities](../docs/capabilities.md) · [Read execution metrics](../docs/usage.md)
+Open the configured Studio origin and sign in. **Catalog** and **Task studio** read the project's cluster records. The new Studio starts with an empty activity inbox and schedule database. A connector can be provisioned later. Open **Project → Usage metrics** to explore retained executor runs and follow each one back to its task. [Usage metrics in the local lab](http://127.0.0.1:18471/#/usage) · [Project capabilities](../docs/capabilities.md) · [Read execution metrics](../docs/usage.md)
 
 ## Install or restart in this lab
 

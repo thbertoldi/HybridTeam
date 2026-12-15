@@ -13,13 +13,13 @@ In a project with organizational memory enabled, the controller can offer one ad
 3. Try “Write a migration guide. The command rename changes fetch to pull. Return plain text.” The second example proposes showing the old and new command with the same argument.
 4. In **Task Studio** or **HybridTeam → Tasks**, inspect the source and revision. **Add check** opens an editable extra line. **Dismiss** leaves existing criteria alone. **Undo** resets the choice. Confirming the brief saves the chosen text. Dispatch remains a separate action.
 
-The first comma-separated required phrase must occur in the outcome. All required terms must occur in the outcome or context. Exclusions veto a match. Use literal words and short phrases. This initial matcher cannot infer synonyms or reliably interpret negation. Review false positives and missed suggestions against real project language.
+The first comma-separated required phrase must occur in the outcome. All required terms must occur in the outcome or context. Exclusions veto a match. Starting in 0.3.6 a reviewer can restrict the action with `intakeActionPhrases` and veto phrases in the outcome with `intakeOutcomeExclusions`. Supporting material alone cannot establish an action. A negated action can veto it. Changing any setting requires review of the new Case revision. The matcher can still miss paraphrases or misread tentative wording.
 
 ![Synthetic Studio example with an editable check from a reviewed Case](images/studio-case-check.png)
 
 `status.caseSuggestion` identifies the offer and the exact reviewed revision. An explicit choice goes into `spec.caseDecision`. At planning time the controller checks applicability again and records whether it attributed use in `status.caseDecision.used`. The confirmed text belongs to the task owner even when the original Case is no longer eligible. [Configuration reuse](catalog.md#compose-an-executor-from-a-prior-case) separately requires compatible component pins. These examples contain none.
 
-Treat the receipt as a record of the developer's choice. The [offline comparison](intake-evaluation.md) showed that a declared edit such as “Keep the response concise” can receive credit even when it drops the original lesson. To assess benefit, compare the confirmed check with the proposed text and the delivery evidence.
+When the developer edits the additional check, the two clients preserve that block separately as `spec.caseDecision.editedCheck`. To credit an edit, the controller requires the exact block at the end of the confirmed criterion, the original check at the start of the block and a still-eligible source. A paraphrase or a legacy edit without a separate block stays in the brief without credit. The [offline comparison](intake-evaluation.md) measures text retention. Assess the delivery itself to determine whether the change helped.
 
 ## Choose an intake model
 

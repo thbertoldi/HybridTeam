@@ -62,9 +62,9 @@ Each offer starts independent planning branches from the same draft. **Attributi
 | Copy the check without a decision | 6/6 | 0/6 |
 | Explicitly accept the check | 6/6 | 6/6 |
 | Edit the check to request an example | 6/6 | 6/6 |
-| Declare an edit but add only “Keep the response concise.” | 6/6 | 6/6 |
+| Declare an edit but add only “Keep the response concise.” | 6/6 | 0/6 |
 
-The earlier baseline likewise credited all eight unrelated edits. The last branch shows why a receipt alone cannot establish meaningful reuse. The [decision check](../charts/hybridteam-catalog/files/case_intake.py) can confirm a changed criterion, a declared edit and a current source without establishing that the lesson survived. A practical next test would retain the edited Case line separately from independent changes to the ordinary criterion and compare it with an independent reviewer's judgment.
+Version 0.3.5 credited all eight unrelated edits in the original suite. With 0.3.6, unrelated edits changed the brief but received zero credit across the six original and five additional offers. The [controller](../charts/hybridteam-catalog/files/case_intake.py) checks that the edited block is present at the end of the confirmed criterion and retains the reviewed text at its start. Adding a short example passed on all eleven offers. This is a conservative text check. It can miss a faithful paraphrase or accept a later sentence that subtly reverses the meaning. A reviewer must still assess the effect on delivery quality.
 
 **Eligibility controls.** Unsigned, superseded, rejected, foreign-project, ambiguous and guard-unavailable inputs all suppressed offers. In the ambiguous trial four revisions remained consultable. In three more trials the initial offer was valid, then the review was revoked, a new generation was reviewed, or only foreign records remained. The scripted acceptance text survived all three transitions and none received use credit.
 

@@ -10,7 +10,7 @@ A request to review a pagination function can start with the function and its co
 
 ![Task Studio with an engineering request, project tasks and the available agents](docs/images/studio-desktop.png)
 
-Explore the Studio with synthetic project data. [Sign in](docs/images/login-desktop.png) · [Reviewed Case suggestion](docs/images/studio-case-check.png) · [Dark theme](docs/images/studio-dark.png) · [Mobile layout](docs/images/studio-mobile.png)
+Explore the Studio with synthetic project data. [Sign in](docs/images/login-desktop.png) · [Reviewed Case suggestion](docs/images/studio-case-check.png) · [Usage metrics](docs/images/studio-usage.png) · [Dark theme](docs/images/studio-dark.png) · [Mobile layout](docs/images/studio-mobile.png)
 
 ## Try it
 
