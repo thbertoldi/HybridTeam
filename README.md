@@ -6,6 +6,8 @@ A request to review a pagination function can start with the function and its co
 
 **See a delivery without running the lab.** HybridTeam wrote the first version of the token-count reader in its own usage exporter. You can read the original brief and returned Python, see the test that caught a bug, and inspect the integrated fix. [How HybridTeam helped build itself](docs/usage.md#what-hybridteam-helped-build)
 
+**Where the product is going.** The [roadmap](docs/roadmap.md) starts with two goals. Use a reviewed lesson from one task to improve the next brief, and give a second team a repeatable installation. It also defines how a project could delegate decisions to agents and measure the results. [Build a local package preview](docs/roadmap.md#build-a-local-package-preview)
+
 ![Task Studio project catalog showing the available agents, their component types and revisions](docs/images/studio-catalog.png)
 
 ## Try it
@@ -55,3 +57,7 @@ The standalone Task Studio and the Rancher extension share the project's Kuberne
 | [Rancher extension](charts/hybridteam-rancher) | Project tasks, agent and component inspection, Case review |
 | [Package format](docs/catalog.md) | Inspect and verify file-backed packages, and render supported runtime bindings. The installed project catalog lives in Kubernetes. [Versioned JSON schema](schemas/agent-package-v1alpha1.json) |
 | [Deployment](deploy/ai-factory) | Factory Blueprints and versioned Helm charts |
+
+## License
+
+HybridTeam is licensed under the [Apache License 2.0](LICENSE). Third-party software, model weights and organizational content retain their own terms.

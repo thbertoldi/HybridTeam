@@ -1,0 +1,98 @@
+# HybridTeam product roadmap
+
+**A developer describes the outcome once. The team can reuse what it learned, and the project controls who may act on that knowledge.** The long-term goal is a human-confirmed brief followed by autonomous planning, execution, verification and curation wherever the project allows it. An operator can inspect, stop or revoke that delegation.
+
+This is a proposed delivery order. [Current capabilities and limits](capabilities.md) and [architecture](architecture.md) describe the running product. The first two tracks can start together. A team can try the product with human review while automated decisions are still being evaluated.
+
+| Order | Outcome | Evidence that unlocks the next step |
+| --- | --- | --- |
+| Now · [M1](#m1-use-one-delivery-to-improve-the-next-brief) | A previous delivery improves a second task during elicitation. | A relevant Case changes a check or plan. An irrelevant Case stays out. A person can see and reverse the change. |
+| Now · [P1](#p1-give-a-second-team-an-installable-release) | A second team installs and operates a versioned build. | A clean install, upgrade and rollback preserve task history and approval boundaries. |
+| Next · [M2](#m2-make-experience-portable-across-agents-and-projects) | A team can reuse a procedure with a different approved executor. | A new project resolves its own capabilities, sources and grants. Revoking one stops the affected action. |
+| Next · [G1](#g1-govern-models-tools-and-spend) and [P2](#p2-qualify-the-runtime-under-load) | A project can bound spend and shared execution. | Concurrent requests respect limits. A restart or retry produces no duplicate side effect or charge. |
+| Then · [A1 and A2](#a1-and-a2-delegate-one-decision-at-a-time) | A project can delegate individual decisions, including Case approval. | A shadow comparison precedes a limited live trial. Revocation restores human control. |
+| Throughout · [X1 and X2](#x1-and-x2-one-task-across-web-and-desktop) | Developers can finish work from their preferred client. | The same task, authority and evidence follow them across Studio, Rancher and a desktop client. |
+
+## M1. Use one delivery to improve the next brief
+
+Today the elicitor suggests editable acceptance checks. Later, the engineering planner can use a compatible [approved Case with component pins](catalog.md#compose-an-executor-from-a-prior-case). Approval alone does not establish applicability. The specialized CI planner is a separate path.
+
+Start with [the token-count reader](usage.md#what-hybridteam-helped-build). Its first implementation accepted a Boolean as a Python integer. The integrated fix passed eight checks. Turn that correction into an example of what the next developer should learn.
+
+1. **Capture the lesson.** With organizational memory enabled, propose a draft from the brief, actual component revisions, operations, failing example, correction, tests and owner's assessment. Record when the procedure applies and one counterexample. Remove sensitive material. A project-authorized human reviews the exact revision before reuse. Use a synthetic record for automated tests.
+2. **Ask a better question.** For “Validate a Python retry count”, offer “Should zero be valid and should `True` be rejected?” Show the source revision and the reason. Let the developer accept, edit or dismiss it. Keep the original request and the confirmed acceptance check side by side.
+3. **Adapt the agent.** Recompute a sufficient model, harness, runtime, skills, knowledge, tools and grants. Show what was kept, changed or dropped and why. Recheck current permissions and bindings before dispatch. A previous grant never confers authority.
+4. **Close the loop.** Run against the confirmed check, record the outcome and collect the owner's assessment. Link any proposed successor to its evidence. Keep the previous revision and decision inspectable.
+
+**Acceptance.** Compare memory off, the same Case shown to a person, and an automatic suggestion on the same inputs. A timeout that allows fractions must not inherit an integer-only rule. A UI review must not pick up pagination instructions simply because both are code reviews. Test disabled memory, missing pins, a superseded approval and an inaccessible project. Distinguish “available to read”, “suggested” and “used” in the receipt.
+
+**Measure benefit.** Track accepted deliveries without rework, harmful suggestions, missed relevant Cases, clarification turns, time and cost per accepted delivery. Count a reused lesson only when it changes a check, configuration or action. Keep a held-out set and a reviewer assessment independent of retrieval. Record the model and test revisions for each comparison.
+
+## P1. Give a second team an installable release
+
+Use the [Factory Blueprint](../deploy/ai-factory/README.md) and the existing kagent and Substrate path first. Package the Studio UI and API, catalog/controller, Rancher extension and optional Liz bridge. Publish a compatibility manifest tying a product version to the source commit, chart versions, image digests, CRD migrations and supported dependencies. Keep provider credentials and organizational data outside the artifacts.
+
+- Run controller, Studio, browser and Blueprint tests in CI. Build once, verify checksums, dependency licenses, SBOM, provenance and signatures, then promote those exact artifacts to an internal registry.
+- Give another team a clean-project guide, sample data, role assignments, health checks, upgrade and recovery instructions. Exercise backup and restore of task history, reviews, Studio connections and schedules. Test permission denial after rollback.
+- Qualify one SUSE team with an approved model endpoint and a low-risk engineering task. Capture onboarding time, support effort and the owner's verdict. Require a reviewed release record and rollback rehearsal before expanding distribution.
+
+### Build a local package preview
+
+From a checkout with Bash, Git, tar, Helm and `sha256sum` or `shasum`, choose a **new** directory under an existing parent.
+
+```sh
+./tools/package-preview.sh ../hybridteam-preview
+(cd ../hybridteam-preview && sha256sum -c SHA256SUMS)
+```
+
+On macOS use `shasum -a 256 -c SHA256SUMS`. The helper uses committed `HEAD`, lints and packages the three charts and includes the source archive, license, revision and checksums. Each chart keeps its own version. Studio is included as source. This local preview has no published tag, container images or signed release metadata. [Studio setup](../workspace/README.md)
+
+## M2. Make experience portable across agents and projects
+
+- **Catalog.** Show a skill's instructions, maintainer, revision diff, test examples, capabilities, approvals, consumers and retirement status. Apply the same lifecycle to agent profiles. Require review before sharing. A revoked revision must disappear from new plans, with a reason visible to existing consumers.
+- **Knowledge.** Connect one approved project source with audience, freshness and retention rules. Check source permissions at retrieval and before use. Keep references to the passages actually supplied. Test withdrawal, deletion and two projects with different access.
+- **Execution.** Compare two authorized model and harness pairs on the same task and checks. Start with supplied code, then a scoped repository change in an isolated workspace. Verify the artifact, actual operations, missing input and denied writes. Evaluate alternative harnesses or OpenShell against the [same contract](product.md#product-direction).
+- **Integrations.** Qualify one provisioned GitHub, GitLab or Jira source at a time. Link the issue, commit or pull request to the task and receipt. Deduplicate webhook and timer deliveries. Pause a trigger and prove it cannot start a new run.
+
+Transfer a reviewed procedure to a second project under an explicit sharing policy. Bind it to local resources or explain the missing capability. Include a task outside code review, such as a migration guide, in the acceptance set.
+
+## G1. Govern models, tools and spend
+
+Begin with [recorded usage](usage.md). Meter intake, planning, execution, verification and curation separately. Apply project policy to each model endpoint and MCP operation. Track allowed, called, completed and denied operations separately. Test a revoked credential and a tool allowed by the gateway but denied at its destination.
+
+Reserve a bounded amount before a billable action. Reconcile actual usage, price revision, retries and cancellations against a durable ledger. Keep missing usage explicit. Under a hard cap, pause work with unknown exposure until a safe bound is available. Race two requests for the last allocation and replay a receipt. Only one request can reserve the funds and each charge counts once.
+
+Display remaining allowance, unusual spending and cost per accepted delivery. Export low-cardinality Prometheus metrics first. Keep run-level audit details in authorized records. Later correlate infrastructure, agent and tool traces in a SUSE Observability StackPack.
+
+## P2. Qualify the runtime under load
+
+Keep Python and Vue for the initial trials. The [controller](../charts/hybridteam-catalog/files/workflow.py) polls tasks and limits local concurrency. [Case adaptation](../charts/hybridteam-catalog/files/adaptation.py) examines candidates per profile. The [scheduler](../workspace/hybridteam_workspace/automation.py) and [Studio store](../workspace/hybridteam_workspace/store.py) need explicit ownership and recovery tests before adding replicas.
+
+Run `python3 tests/benchmark_planner.py` with Helm and PyYAML for a [repeatable planning baseline](../tests/benchmark_planner.py). The same code review runs with zero Cases, then with catalogs where none or all contribute compatible skills. The report covers 21 timed iterations after warmup and a separate allocation sample. It excludes retrieval over the network, physical binding checks, model calls and execution.
+
+1. Sweep 1, 10 and 50 concurrent requests and 100, 1,000 and 5,000 Cases. Include both sparse and dense matches. Separate queue time, planning, Kubernetes calls, worker startup and inference. Record median and p95 latency, throughput, CPU, memory, failure rate, fairness and cost.
+2. Test indexed retrieval against the full candidate set for missed Cases. Compare polling with event-driven reconciliation. Exercise durable claims, per-project quotas, worker pool sizing, cancellation, retries, replica loss and storage contention.
+3. Agree on service objectives using the pilot workload. If profiling still identifies controller CPU or memory as the constraint, compare a small Go controller on the identical trace. Require equivalent decisions, permissions and evidence. Assess UI responsiveness separately with long catalogs and task histories.
+
+## A1 and A2. Delegate one decision at a time
+
+**Current policy.** The task owner evaluates the delivery. One authorized person can approve the exact Case revision. That person may also own the task. The following modes are proposed per project, action and risk class. Memory remains opt-in.
+
+| Mode | Decision authority |
+| --- | --- |
+| Human | A person decides. |
+| Suggest | An agent recommends with evidence. A person decides. |
+| Shadow | An agent independently records what it would decide. Its output has no effect on the live decision. |
+| Delegated | A named service identity acts within a revocable mandate. Out-of-scope actions stop for review. |
+
+**A1 · Evaluate without granting authority.** Separate selection, adaptation, dispatch, verification, delivery acceptance, Case drafting, Case approval and publication. Record the acting identity, policy revision, scope, evidence, reasons, result and overrides for each. Compare a candidate verifier or curator with independent judgments on held-out tasks. Measure false acceptance, missed defects, disagreement, cost and latency. Define tolerances per action before a live trial.
+
+**A2 · Delegate within limits.** Start with low-risk selection and checks. Expand to bounded dispatch after human confirmation of the brief. Allow an independently authorized curator agent to approve a specific revision only under a new, explicit policy. Keep creation, verification and publication independently permissioned. A machine decision must be attributable to its own identity. A proposer cannot approve its own proposal. The current human-only admission rule continues until the new policy and enforcement are tested.
+
+Demonstrate a full run from a human-confirmed brief through autonomous retention. Then expire the mandate, revoke a tool, exceed budget and introduce conflicting checks in separate runs. Each affected step must stop safely, preserve evidence and offer human takeover. Revoking delegation must also cover queued work.
+
+## X1 and X2. One task across web and desktop
+
+**X1 · Make the web journey legible from M1 onward.** Give the developer one primary action per step, a readable comparison of proposed changes, linked source evidence, a cost estimate when available and a next action on failure. Keep advanced controls inspectable. Share terminology, design tokens and accessible keyboard navigation across the Studio and Rancher surfaces. Test with a developer who has never operated the cluster.
+
+**X2 · Extend the same workflow to Linux and macOS.** Expose task, decision, event and cancellation contracts through the authenticated project API. Start with a Herdr integration and deep links. Prototype native notifications, keyboard commands, local diffs and secure session storage. Require the same permissions, task ID, receipt and revocation behavior in every client. Exercise disconnection and reconnect without duplicate dispatch. Consider a native client or Herdr fork only if measured gaps justify the maintenance cost.

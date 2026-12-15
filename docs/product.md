@@ -56,7 +56,7 @@ The next executor trial can compare the existing executor with Codex on one supp
 
 ## Product direction
 
-The following increments can be evaluated independently. Each row names an observable result.
+The [product roadmap](roadmap.md) sets the order of work and the conditions for delegating decisions. The integration examples below can be evaluated independently.
 
 | Increment | What would demonstrate it |
 | --- | --- |
