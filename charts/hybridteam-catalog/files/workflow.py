@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 
 from adaptation import GUARD, choices, engineering_plan, guard_current
+from case_intake import case_decision, intake_guard_current
 from component_review import GUARD as COMPONENT_GUARD, component_catalog, component_guard_current
 from elicitation import FIT_METHOD, classify_brief, classify_engineering, elicit
 from planner import digest, plan_task
@@ -81,10 +82,16 @@ def review_active(name, verify):
         return False
 
 
-def memory_state():
+def memory_state(verify=guard_current):
     if os.getenv("ORGANIZATIONAL_MEMORY", "").lower() != "true":
         return "disabled"
-    return "enabled" if review_active(GUARD, guard_current) else "review policy unavailable"
+    return "enabled" if review_active(GUARD, verify) else "review policy unavailable"
+
+
+def intake_namespace(meta):
+    if meta.get("namespace") == NAMESPACE and memory_state(intake_guard_current) == "enabled":
+        return NAMESPACE
+    return None
 
 
 def resolve_plan(spec, fit, entries):
@@ -145,7 +152,7 @@ def reconcile(task):
                            "message": "This historical run returned a question in place of an artifact. Its original reply is preserved."}
         elif action == "elicit":
             next_status = elicit(spec, status, catalog(), os.getenv("ELICITATION_URL", os.environ["OLLAMA_URL"]),
-                                 os.getenv("ELICITATION_MODEL", os.environ["MODEL"]))
+                                 os.getenv("ELICITATION_MODEL", os.environ["MODEL"]), case_namespace=intake_namespace(meta))
         elif action == "plan":
             if status.get("phase") not in ("AwaitingConfirmation", "Planned", "Blocked", "Failed"):
                 raise ValueError("Answer the elicitor and review its brief before confirming.")
@@ -167,6 +174,11 @@ def reconcile(task):
             next_status = {**status, "brief": spec.get("brief", {}), "phase": "Planned" if plan["ready"] else "Blocked",
                            "classification": fit["classification"], "fit": fit, "plan": plan, "executorChoices": options,
                            "confirmedBy": spec["requestedBy"], "confirmedAt": now()}
+            next_status.pop("caseDecision", None)
+            if status.get("caseSuggestion") and spec.get("caseDecision"):
+                decision = case_decision(spec, status, entries, intake_namespace(meta))
+                if decision:
+                    next_status["caseDecision"] = decision
         elif status.get("run") and status["phase"] in ("Succeeded", "Failed"):
             next_status = dict(status)
             if spec.get("evaluation"):
