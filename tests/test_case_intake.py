@@ -231,6 +231,8 @@ class CaseIntakeTest(unittest.TestCase):
 
     def test_incomplete_broad_pattern_or_rich_text_rules_are_ignored(self):
         for field, value in (
+            ("intakeActionPhrases", "command"), ("intakeActionPhrases", "command.*rename"),
+            ("intakeOutcomeExclusions", ""), ("intakeOutcomeExclusions", "flags?"),
             ("intakeRequiredTerms", "command"), ("intakeRequiredTerms", "guide, command"),
             ("intakeRequiredTerms", "migration guide, .*, command"),
             ("intakeExcludedTerms", ""), ("intakeExcludedTerms", "(flag|option)"),
@@ -241,6 +243,35 @@ class CaseIntakeTest(unittest.TestCase):
                 self.cases = [migration_case()]
                 self.cases[0]["spec"]["settings"][field] = value
                 self.assertNotIn("caseSuggestion", self.intake(GUIDE))
+
+    def test_reviewed_action_must_bind_its_object_and_survive_rechecking(self):
+        self.cases[0]["spec"]["settings"] = {
+            "intakeRequiredTerms": "release note, retire, endpoint",
+            "intakeActionPhrases": "retire the endpoint, retire the legacy endpoint",
+            "intakeOutcomeExclusions": "dashboard",
+            "intakeExcludedTerms": "private",
+            "intakeQuestion": "Should we name the successor?",
+            "intakeReason": "Consumers need to find the successor.",
+            "intakeAcceptance": "Name the replacement endpoint.",
+        }
+        request = "Write a release note. Retire the legacy endpoint. Mention the dashboard."
+        status = self.intake(request)
+        check = status["caseSuggestion"]["acceptance"]
+        self.assertTrue(self.confirm(status, check, "accepted")["caseDecision"]["used"])
+        changed = self.confirm(status, check, "accepted", context="Retire the database behind the endpoint.")
+        self.assertFalse(changed["caseDecision"]["used"])
+        for request in (
+            "Write a release note. Retire the database behind the endpoint. Use plain text.",
+            "Write a release note. Do not, under any circumstances, retire the endpoint. Use plain text.",
+            "Write a release note. Don't retire the endpoint. Use plain text.",
+            "Write a release note. Retire the endpoint. Never retire the endpoint.",
+            "Write a release note. Retire the endpoint. Keep details private.",
+            "Write a dashboard release note. Retire the endpoint. Use plain text.",
+            "Write a release note. Retire the database behind the endpoint. Retire the endpoint.",
+            "Write a release note. Retire the, endpoint. Use plain text.",
+        ):
+            with self.subTest(request=request):
+                self.assertNotIn("caseSuggestion", self.intake(request))
 
     def test_choices_are_explicit_and_only_a_changed_check_counts(self):
         status = self.intake(REQUEST + " Acceptance: Keep my original check.")

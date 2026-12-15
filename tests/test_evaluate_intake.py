@@ -137,6 +137,28 @@ class IntakeEvaluationTest(unittest.TestCase):
                         self.assertFalse(plan["receipt"]["used"])
                         self.assertEqual(plan["briefChanges"], ["acceptance"])
 
+    def test_frozen_labels_and_replayed_suggestions_on_both_suites(self):
+        extra = json.loads(replay(13, "--suite", "extra"))
+        self.assertTrue(set(self.tasks).isdisjoint(row["id"] for row in extra["tasks"]))
+        for report, expected, before_counts in (
+            (self.report, "original", (17, 4, 4, 4)), (extra, "extra", (14, 2, 8, 4)),
+        ):
+            with self.subTest(suite=expected):
+                summary = report["summary"]
+                self.assertEqual(summary["suite"], expected)
+                comparison, current = summary["comparison"], summary["relevance"]
+                self.assertTrue(comparison["comparable"])
+                before = comparison["before"]
+                self.assertEqual((before["tasks"], before["hits"], len(before["falsePositives"]),
+                                  len(before["misses"])), before_counts)
+                self.assertGreaterEqual(current["hits"], before["hits"])
+                self.assertLess(len(current["falsePositives"]), len(before["falsePositives"]))
+                self.assertTrue(all(change["after"] == change["target"] for change in comparison["changes"]))
+        self.assertEqual(self.report["summary"]["relevance"]["falsePositives"], [])
+        for row in extra["tasks"]:
+            if row["id"] in ("wrong-field", "wrong-object", "negated-event", "lower-bound", "allowed-alias"):
+                self.assertIsNone(row["offered"], row["request"])
+
 
 if __name__ == "__main__":
     unittest.main()

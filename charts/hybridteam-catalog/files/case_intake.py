@@ -2,6 +2,8 @@
 
 Case settings opt in with intakeRequiredTerms and intakeExcludedTerms. The first
 required phrase belongs in the outcome. Others may also come from context.
+Optional intakeActionPhrases bind an action to its object in a single clause.
+intakeOutcomeExclusions veto competing subjects in the requested outcome.
 Only intakeQuestion, intakeReason and intakeAcceptance are public lesson text.
 """
 
@@ -43,6 +45,37 @@ def _terms(value):
     return [_words(part) for part in parts]
 
 
+def _action_clauses(brief, materials):
+    for key, text in (("outcome", brief.get("outcome", "")), ("context", brief.get("context", "")),
+                      ("constraints", brief.get("constraints", "")), ("materials", materials)):
+        for sentence in re.split(r"[.!?;\n]", text):
+            negated = re.search(r"\b(?:no|not|never|cannot|without|avoid|exclude|except)\b|n['’]t\b",
+                                sentence, re.IGNORECASE)
+            for part in re.split(r"[:,]", sentence):
+                if part.strip():
+                    yield key in ("outcome", "context"), bool(negated), _words(part)
+
+
+def _action_matches(settings, outcome, clauses):
+    if "intakeOutcomeExclusions" in settings:
+        vetoes = _terms(settings["intakeOutcomeExclusions"])
+        if not vetoes or any(term in outcome for term in vetoes):
+            return False
+    if "intakeActionPhrases" not in settings:
+        return True
+    phrases = _terms(settings["intakeActionPhrases"])
+    if not phrases or any(len(phrase.split()) < 2 for phrase in phrases):
+        return False
+    found = False
+    for fact, negated, clause in clauses:
+        if any(phrase in clause for phrase in phrases):
+            # A prohibition anywhere can veto an action. Materials alone cannot establish it.
+            if negated:
+                return False
+            found = found or fact
+    return found
+
+
 def _plain(text, limit):
     return (filled(text) and len(text) <= limit and text == text.strip() and text.isprintable()
             and not any(mark in text for mark in ("<", ">", "://", "](", "```")))
@@ -69,6 +102,7 @@ def _match(entries, namespace, brief, materials):
     outcome = _words(brief.get("outcome", ""))
     facts = outcome + _words(brief.get("context", ""))
     exclusions = facts + _words(brief.get("constraints", "")) + _words(materials)
+    clauses = None
     match = None
     for name, entry in entries.items():
         settings = entry["spec"].get("settings") or {}
@@ -83,6 +117,10 @@ def _match(entries, namespace, brief, materials):
         if (len(set(required)) < 2 or len(set(" ".join(required).split())) < 3 or not excluded
                 or required[0] not in outcome or not all(term in facts for term in required[1:])
                 or any(term in exclusions for term in excluded)):
+            continue
+        if clauses is None and "intakeActionPhrases" in settings:
+            clauses = list(_action_clauses(brief, materials))
+        if not _action_matches(settings, outcome, clauses):
             continue
         question, reason, check = (settings.get(k) for k in ("intakeQuestion", "intakeReason", "intakeAcceptance"))
         if not (_plain(question, 200) and _plain(reason, 300) and _plain(check, 300)):
