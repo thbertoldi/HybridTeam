@@ -1,7 +1,6 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue'
 import {
-  ArrowUpRight,
   ArrowRight,
   ChartNoAxesColumn,
   ChevronRight,
@@ -82,8 +81,8 @@ function start() {
 <template>
   <header class="page-title studio-title">
     <h1>Task studio</h1>
-    <a class="text-link" href="/api/metrics" target="_blank" rel="noopener">
-      <ChartNoAxesColumn :size="17" />Usage metrics<ArrowUpRight :size="14" />
+    <a v-if="session.readTasks !== false" class="text-link" href="#/usage">
+      <ChartNoAxesColumn :size="17" />Usage metrics<ArrowRight :size="14" />
     </a>
   </header>
   <div class="studio-grid">
