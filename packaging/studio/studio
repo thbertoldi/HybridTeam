@@ -1,0 +1,14 @@
+#!/bin/sh
+# Run only the packaged code and libraries, even if a virtualenv is active.
+set -eu
+cd "$(dirname "$0")"
+if [ -n "${STUDIO_PYTHON:-}" ]; then
+    python=$STUDIO_PYTHON
+elif command -v python3.12 >/dev/null; then
+    python=python3.12
+elif command -v uv >/dev/null; then
+    python=$(uv --no-config python find --offline 3.12)
+else
+    python=python3
+fi
+exec "$python" -ISB run.py "$@"
