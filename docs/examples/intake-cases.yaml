@@ -14,7 +14,14 @@ spec:
     Test zero and Boolean inputs independently. The integrated reader passed eight checks.
   settings:
     intakeRequiredTerms: "retry count, python, validate"
-    intakeExcludedTerms: "timeout, fractions, fractional, float, reject zero, not validate, review"
+    intakeActionPhrases: >-
+      validate retry count, validate a retry count, validate the retry count,
+      validate python retry count, validate a python retry count, validate the python retry count
+    intakeOutcomeExclusions: "timeout, duration, delay, interval"
+    intakeExcludedTerms: >-
+      review, fractions, fractional, float, reject zero, reject 0, positive, nonzero, minimum,
+      at least, greater than, start at, alias, boolean, accept true, accepts true, allow true,
+      allows true, treat true, not validate
     intakeQuestion: "Should zero be valid and should True be rejected?"
     intakeReason: "Python treats True as an integer. A count validator can accept it by mistake."
     intakeAcceptance: "Accept a retry count of 0 and reject True as a retry count."
@@ -34,7 +41,12 @@ spec:
     Compare both commands using the same input.
   settings:
     intakeRequiredTerms: "migration guide, command, rename"
-    intakeExcludedTerms: "flag, option, review"
+    intakeActionPhrases: "command rename, rename the command, rename a command"
+    intakeOutcomeExclusions: "flag, option, parameter"
+    intakeExcludedTerms: >-
+      review, flag rename, option rename, incompatible, command unchanged,
+      command is unchanged, command stays, command remains, command name stays,
+      tentative, proposed, unconfirmed
     intakeQuestion: "Should the guide compare the old and new commands?"
     intakeReason: "A command rename can break existing scripts."
     intakeAcceptance: "Show the old command and its replacement with the same argument."

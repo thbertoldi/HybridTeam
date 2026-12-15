@@ -16,7 +16,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "charts/hybridteam-catalog"
 EXAMPLES = ROOT / "docs/examples/intake-cases.yaml"
-TRIALS = Path(__file__).with_name("evaluate_intake_tasks.yaml")
+SUITES = {"original": Path(__file__).with_name("evaluate_intake_tasks.yaml"),
+          "extra": Path(__file__).with_name("evaluate_intake_extra.yaml")}
+BEFORE = Path(__file__).with_name("evaluate_intake_before.json")
 NAMESPACE = "intake-trial"
 MODES = ("off", "consult", "suggest")
 CAPABILITIES = {"count": "code.revise", "guide": "docs.write"}
@@ -259,9 +261,23 @@ def summarize(rows):
     return result
 
 
-def evaluate():
+def comparison(rows, suite, fixture):
+    """Score archived offers only after the current controller has run."""
+    history = json.loads(BEFORE.read_text())
+    prior = history.pop("suites")[suite]
+    if hashlib.sha256(fixture).hexdigest() != prior["sha256"]:
+        return {"comparable": False, "reason": "Task inputs or labels differ from the archived suite."}
+    before = [{**r, "offered": prior["offers"].get(r["id"])} for r in rows]
+    changes = [{"id": r["id"], "before": old["offered"], "after": r["offered"], "target": r["target"]}
+               for old, r in zip(before, rows) if old["offered"] != r["offered"]]
+    return {**history, "comparable": True, "before": score(before), "changes": changes}
+
+
+def evaluate(suite="original"):
     chart = render()
-    fixtures = yaml.safe_load(TRIALS.read_text())
+    trials = SUITES[suite]
+    fixture = trials.read_bytes()
+    fixtures = yaml.safe_load(fixture)
     tasks = {task["id"]: task for task in fixtures["tasks"]}
     if len(tasks) != len(fixtures["tasks"]):
         raise ValueError("Duplicate evaluation task identifier")
@@ -281,6 +297,7 @@ def evaluate():
         offer = arms["suggest"]["offer"]
         controls.append({**probe, "expected": expected, "offered": offer["case"]["name"] if offer else None, "arms": arms})
     summary = {
+        "suite": suite, "comparison": comparison(rows, suite, fixture),
         "relevance": score(rows), "challenge": score([r for r in rows if r["kind"] != "example"]),
         "byFamily": {family: score([r for r in rows if r["family"] == family]) for family in CAPABILITIES},
         "arms": summarize(rows), "controlArms": summarize(controls),
@@ -294,7 +311,7 @@ def evaluate():
                           "python": platform.python_version(), "pyyaml": yaml.__version__,
                           "helm": helm("version", "--short").strip(), "model": None,
                           "files": {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                                    for path in (TRIALS, EXAMPLES, Path(__file__))}},
+                                    for path in (trials, EXAMPLES, BEFORE, Path(__file__))}},
             "unobserved": {"humanConsultation": None, "humanChoice": None, "humanRelevance": None,
                            "deliveryQuality": None, "deliveryAcceptance": None,
                            "harm": None, "rework": None, "timePerAcceptedDelivery": None, "costPerAcceptedDelivery": None},
@@ -303,9 +320,10 @@ def evaluate():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", choices=SUITES, default="original", help="Run the original or additional requests.")
     parser.add_argument("--summary", action="store_true", help="Omit the individual trials.")
     args = parser.parse_args()
-    report = evaluate()
+    report = evaluate(args.suite)
     if args.summary:
         del report["tasks"], report["controls"]
     print(json.dumps(report, indent=2, sort_keys=True))

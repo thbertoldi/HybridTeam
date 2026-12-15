@@ -1,0 +1,89 @@
+# Additional synthetic contrasts, labeled before changing the matcher or the examples.
+# These are diagnostics, without human judgments. The original 17 remain separate.
+tasks:
+  - id: separate-delay
+    family: count
+    kind: context
+    request: Validate the retry count in Python. A separate timeout controls each attempt. Return just the function.
+    target: example-count-reader
+    why: A separate timer does not change the integer boundary.
+  - id: baseline-integer
+    family: count
+    kind: variant
+    request: Validate a retry count. Python reads the nonnegative integer from JSON. Provide a standalone function.
+    target: example-count-reader
+    why: Zero and Boolean inputs are both useful tests.
+  - id: retries-budget
+    family: count
+    kind: paraphrase
+    request: Check the maximum number of retry attempts. Our Python worker uses a nonnegative integer. Return a function.
+    target: example-count-reader
+    why: A retry budget is a count.
+  - id: lower-bound
+    family: count
+    kind: counterexample
+    request: Validate a Python retry count. The minimum is one attempt. Return just the function.
+    target: null
+    why: Zero is below the minimum.
+  - id: allowed-alias
+    family: count
+    kind: counterexample
+    request: Validate the retry count in Python. Treat True as one attempt for compatibility. Provide a function.
+    target: null
+    why: The supplied interface relies on the Boolean alias.
+  - id: wrong-field
+    family: count
+    kind: counterexample
+    request: Validate the backoff interval in Python, not the retry count. Delays may be measured in milliseconds. Return a function.
+    target: null
+    why: The count is explicitly outside the task.
+  - id: one-based
+    family: count
+    kind: counterexample
+    request: Validate a Python retry count. Valid values start at 1. Return a function.
+    target: null
+    why: The input domain starts above zero.
+
+  - id: imperative-command
+    family: guide
+    kind: variant
+    request: Draft a migration guide. We will rename the command from list to show. Compare both invocations.
+    target: example-command-rename
+    why: The same argument can illustrate the change in command name.
+  - id: option-stays
+    family: guide
+    kind: context
+    request: Write a migration guide. The command rename keeps the existing option syntax. Provide a Markdown snippet.
+    target: example-command-rename
+    why: The command changes and the option syntax is stable.
+  - id: command-passive
+    family: guide
+    kind: paraphrase
+    request: Prepare a migration guide. The export command is being renamed to dump. Write a short example.
+    target: example-command-rename
+    why: A before and after invocation would help readers update scripts.
+  - id: wrong-object
+    family: guide
+    kind: counterexample
+    request: Write a migration guide for a table rename. The command line still displays the previous table name. Cover database changes only.
+    target: null
+    why: A table name changes independently of any command.
+  - id: negated-event
+    family: guide
+    kind: counterexample
+    request: Write a migration guide. Avoid a command rename because the interface is frozen. Explain the revised defaults.
+    target: null
+    why: A change to defaults does not rename a command.
+  - id: different-inputs
+    family: guide
+    kind: counterexample
+    request: Write a migration guide for a command rename. Old and new commands have incompatible arguments. Explain the new input format.
+    target: null
+    why: A shared argument would contradict the stated interface.
+  - id: tentative
+    family: guide
+    kind: counterexample
+    request: Write a migration guide. The command rename is still under discussion. Document the released output format only.
+    target: null
+    why: A contemplated change falls outside the released behavior.
+controls: []

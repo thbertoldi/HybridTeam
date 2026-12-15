@@ -1,0 +1,35 @@
+{
+  "controllerSha256": "9e2da9ab17c5c193fb5a69a3152b094fb5d5210619363084921e50191295136e",
+  "examplesSha256": "0a193cbb7c2975bba0bc22fc87917a2bed709b4b68c7bb1d748c8782125a4677",
+  "source": "dfa437fc833fff3fac9e56f826db7a51902537fd",
+  "suites": {
+    "extra": {
+      "offers": {
+        "allowed-alias": "example-count-reader",
+        "baseline-integer": "example-count-reader",
+        "different-inputs": "example-command-rename",
+        "imperative-command": "example-command-rename",
+        "lower-bound": "example-count-reader",
+        "negated-event": "example-command-rename",
+        "one-based": "example-count-reader",
+        "tentative": "example-command-rename",
+        "wrong-field": "example-count-reader",
+        "wrong-object": "example-command-rename"
+      },
+      "sha256": "3f344a835c635d42974a3d75f7391607a75999a75837b49ef36db5d45e774bb6"
+    },
+    "original": {
+      "offers": {
+        "count-boolean-alias": "example-count-reader",
+        "count-example": "example-count-reader",
+        "count-identifier": "example-count-reader",
+        "count-positive-only": "example-count-reader",
+        "guide-directory": "example-command-rename",
+        "guide-example": "example-command-rename",
+        "guide-inline": "example-command-rename",
+        "guide-no-rename": "example-command-rename"
+      },
+      "sha256": "5ee7deea4fa9db6dd02c84185aa0e07dc8aed18cbbe22d410d3aea403b4d7428"
+    }
+  }
+}
