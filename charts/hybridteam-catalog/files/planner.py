@@ -1,11 +1,10 @@
 """Select a sufficient pinned executor in a project's live catalog."""
 
-from functools import lru_cache
 import hashlib
-from itertools import combinations, product
 import json
+from functools import lru_cache
+from itertools import combinations, product
 from urllib.error import HTTPError, URLError
-
 
 REASONS = {
     "Model": "Generate the analysis with the model bound to the executor.",

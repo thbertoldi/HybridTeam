@@ -183,6 +183,44 @@ test("an elicitor suggestion is editable and saved only when the owner confirms"
   assert.equal(state.writes[0].data.spec.brief.acceptance, "Name the failing check and cite the supplied line.");
 });
 
+for (const choice of ["accepted", "edited", "dismissed", "untouched"]) {
+  test("a Case offers an optional extra acceptance check · " + choice, async t => {
+    const state = fixture();
+    const task = record("retry", "AwaitingConfirmation");
+    delete task.spec.brief;
+    delete task.spec.requirements;
+    delete task.status.plan;
+    task.spec.request = "Validate a Python retry count.";
+    task.status.brief = { ...brief, outcome: task.spec.request, acceptance: "Reject negative counts." };
+    task.status.suggestedRequirements = { source: "brief" };
+    const offer = task.status.caseSuggestion = {
+      id: "a".repeat(64), question: "Should zero be valid?", reason: "Both tasks validate counts.",
+      acceptance: "Accept 0 and reject True.",
+      case: { name: "count-check", version: "1.0", generation: 3, approvedBy: "fixture-reviewer" }
+    };
+    state.tasks.set("retry", task);
+    const page = await openTask(t, state, "retry");
+    assert.equal(await page.getByRole("link", { name: "count-check" }).getAttribute("href"), href("catalog", "count-check"));
+    const criteria = page.getByLabel("Acceptance criteria", { exact: true });
+    await criteria.fill("Keep my original check.");
+    if (choice !== "untouched") {
+      await button(page, "Add check").click();
+      await button(page, "Undo").click();
+      assert.equal(await criteria.inputValue(), "Keep my original check.");
+      await button(page, "Add check").click();
+      if (choice === "edited") await page.getByLabel("Additional acceptance check").fill("Only accept integers.");
+      if (choice === "dismissed") await button(page, "Dismiss").click();
+    }
+    assert.equal(state.writes.length, 0);
+    await button(page, "Confirm brief and build plan").click();
+    await section(page, "Agent composition").waitFor();
+    const { spec } = state.writes[0].data;
+    const suffix = choice === "accepted" ? "\n" + offer.acceptance : choice === "edited" ? "\nOnly accept integers." : "";
+    assert.equal(spec.brief.acceptance, "Keep my original check." + suffix);
+    assert.deepEqual(spec.caseDecision, choice === "untouched" ? undefined : { suggestionId: offer.id, decision: choice });
+  });
+}
+
 test("free dialogue, editable inferred requirements, replanning, a Substrate receipt and explicit owner evaluation", async t => {
   const state = fixture();
   const page = await openTask(t, state);

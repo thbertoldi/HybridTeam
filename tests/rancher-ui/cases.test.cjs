@@ -71,6 +71,23 @@ async function selectCandidate(page) {
   await page.getByText("Reviewer: project-reviewer", { exact: true }).waitFor();
 }
 
+test("reviewers can inspect the offered check and pinned components before approval", async t => {
+  const data = server();
+  Object.assign(data.entries[0].spec, {
+    components: ["review-change"], componentVersions: { "review-change": "1.1.0" },
+    settings: { intakeRequiredTerms: "retry count, python, validate", intakeExcludedTerms: "timeout",
+      intakeQuestion: "Should zero be valid?", intakeReason: "A retry count can be zero.",
+      intakeAcceptance: "Accept zero and reject True." }
+  });
+  const { page } = await open(t, data);
+  await showCases(page);
+  await selectCandidate(page);
+  for (const text of ["review-change · 1.1.0", ...Object.values(data.entries[0].spec.settings)]) {
+    await page.getByText(text, { exact: true }).waitFor();
+  }
+  assert.equal(data.calls.filter(c => c.method === "patch").length, 0);
+});
+
 test("the UIPlugin declares the chart's extension API compatibility for Dashboard's loader", () => {
   const chartInfo = yaml.parse(execFileSync("helm", ["show", "chart", chart], { encoding: "utf8" }));
   const { plugin } = rendered.find(resource => resource.kind === "UIPlugin").spec;

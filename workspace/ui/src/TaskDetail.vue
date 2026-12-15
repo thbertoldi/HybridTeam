@@ -32,6 +32,27 @@ const editable = computed(
   () => mine.value && ['AwaitingConfirmation', 'Blocked', 'Planned'].includes(phase.value)
 )
 const options = computed(() => status.value.executorChoices || { agents: {}, skills: {} })
+const offer = computed(() => status.value.caseSuggestion)
+const choice = ref('')
+const extraCheck = ref('')
+const proposedBrief = computed(() => {
+  const result = { ...brief.value }
+  if (phase.value === 'AwaitingConfirmation' && offer.value && choice.value === 'add') {
+    result.acceptance = [result.acceptance?.trim(), extraCheck.value.trim()].filter(Boolean).join('\n')
+  }
+  return result
+})
+const overLimit = computed(() => proposedBrief.value.acceptance?.length > 3000)
+function buildPlan() {
+  const fields = { brief: proposedBrief.value, requirements: requirements.value }
+  if (phase.value === 'AwaitingConfirmation' && offer.value && choice.value) {
+    if (choice.value === 'add' && !extraCheck.value.trim()) return
+    const decision = choice.value === 'dismiss' ? 'dismissed'
+      : extraCheck.value.trim() === offer.value.acceptance ? 'accepted' : 'edited'
+    fields.caseDecision = { suggestionId: offer.value.id, decision }
+  }
+  if (!overLimit.value) change('plan', fields)
+}
 function inputsFor(task) {
   const r = task.spec.requirements || task.status?.suggestedRequirements
   if (r?.source === 'brief' || !r)
@@ -77,8 +98,12 @@ function assign(t, force = false) {
     ':' +
     (t.status?.answerCount || 0) +
     ':' +
-    (t.status?.suggestedRequirements?.source || Boolean(t.status?.brief))
+    (t.status?.suggestedRequirements?.source || Boolean(t.status?.brief)) +
+    ':' +
+    (t.status?.caseSuggestion?.id || '')
   if (force || formKey !== key) {
+    choice.value = ''
+    extraCheck.value = t.status?.caseSuggestion?.acceptance || ''
     if (t.spec.brief || t.status?.brief) brief.value = briefFor(t)
     requirements.value = inputsFor(t)
     formKey = key
@@ -233,7 +258,33 @@ function change(action, fields = {}) {
         </section>
         <section v-if="status.brief || task.spec.brief" class="panel">
           <h2>Task brief</h2>
-          <form v-if="editable" class="stack-form" @submit.prevent="change('plan', { brief, requirements })">
+          <p v-if="offer && status.caseDecision?.suggestionId === offer.id" class="notice">
+            <a :href="catalogLink(offer.case.name)">{{ offer.case.name }}</a>
+            · revision {{ offer.case.generation }} · {{ status.caseDecision.decision }}
+            · {{ status.caseDecision.used ? 'Reused in the brief' : 'No reuse credited' }}
+          </p>
+          <form v-if="editable" class="stack-form" @submit.prevent="buildPlan">
+            <section v-if="offer && phase === 'AwaitingConfirmation'" class="stack-form case-offer" aria-label="Optional Case check">
+              <h3>Optional check from a reviewed Case</h3>
+              <small>
+                <a :href="catalogLink(offer.case.name)">{{ offer.case.name }}</a>
+                · {{ offer.case.version }} · revision {{ offer.case.generation }} · reviewed by {{ offer.case.approvedBy }}
+              </small>
+              <strong>{{ offer.question }}</strong>
+              <small>{{ offer.reason }}</small>
+              <label v-if="choice === 'add'">Additional acceptance check
+                <textarea v-model="extraCheck" required rows="2" maxlength="3000"></textarea>
+                <small>This check will be appended when you confirm the brief.</small>
+              </label>
+              <p v-else-if="choice === 'dismiss'" role="status">Dismissed. Your criteria are unchanged.</p>
+              <p v-else>{{ offer.acceptance }}</p>
+              <div class="actions">
+                <button v-if="choice !== 'add'" type="button" class="btn" @click="choice = 'add'">Add check</button>
+                <button v-if="choice !== 'dismiss'" type="button" class="text-btn" @click="choice = 'dismiss'">Dismiss</button>
+                <button v-if="choice" type="button" class="text-btn" @click="choice = ''; extraCheck = offer.acceptance">Undo</button>
+              </div>
+              <small v-if="overLimit" role="alert">Keep the combined acceptance criteria within 3,000 characters.</small>
+            </section>
             <label v-for="(title, k) in fieldNames" :key="k"
               >{{ title }}<small v-if="k === 'acceptance' && status.acceptanceProposal && !task.spec.brief">Suggested by the elicitor. Edit or keep this check when you confirm.</small><textarea v-model="brief[k]" rows="2" maxlength="3000" required></textarea>
             </label>
@@ -288,7 +339,7 @@ function change(action, fields = {}) {
               ><input type="checkbox" v-model="requirements.includeMarker" /> Include the exact evidence
               marker</label>
             </template>
-            <button class="btn primary" :disabled="busy">
+            <button class="btn primary" :disabled="busy || overLimit || (choice === 'add' && !extraCheck.trim())">
               {{ plan ? 'Rebuild configuration' : 'Confirm brief & plan' }}<ArrowRight :size="16" />
             </button>
           </form>
@@ -380,3 +431,17 @@ function change(action, fields = {}) {
     </div>
   </template>
 </template>
+<style scoped>
+.case-offer {
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  padding: 16px;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.case-offer h3 { font-size: .9rem; margin: 0; }
+.case-offer small { color: var(--ink); font-weight: 400; }
+.case-offer strong { font-size: 1.05rem; }
+.case-offer p { margin: 0; }
+</style>

@@ -1,22 +1,22 @@
 """Engineering configuration, revision-scoped Case reuse and execution receipts."""
 
-from copy import deepcopy
 import io
-from pathlib import Path
 import json
 import subprocess
 import sys
 import unittest
+from copy import deepcopy
+from pathlib import Path
 from unittest.mock import patch
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "charts/hybridteam-catalog/files"))
-from adaptation import engineering_plan, guard_current, GUARD
+from adaptation import GUARD, engineering_plan, guard_current
+from engineering_api import inference
 from planner import evaluate
 from run_substrate import engineering_delivery, prompt_for, resolve, run_task
-from engineering_api import inference
 
 
 class EngineeringTest(unittest.TestCase):

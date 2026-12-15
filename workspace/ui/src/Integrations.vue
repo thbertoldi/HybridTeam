@@ -26,6 +26,8 @@ const sites = ref([]),
   name = ref(''),
   branch = ref(''),
   filter = ref('All'),
+  reference = ref(''),
+  choices = ref([]),
   query = ref('')
 const integration = computed(() =>
   integrations.value.find((e) => 'catalog:' + e.catalogRevision.name === site.value)
@@ -68,7 +70,18 @@ async function load() {
     site.value = integrations.value.length
       ? 'catalog:' + integrations.value[0].catalogRevision.name
       : localSites.value[0]?.id || ''
-  if (props.page === 'activity') activity.value = await api('activity')
+  if (props.page === 'activity')
+    activity.value = await api('activity' + (props.selected ? '?item=' + encodeURIComponent(props.selected) : ''))
+}
+watch(() => props.selected, () => act(load))
+function draftFromReference() {
+  act(async () => {
+    choices.value = []
+    const input = reference.value.trim()
+    const matches = await api('activity/resolve', { reference: input.split(/[?#]/, 1)[0] })
+    if (matches.length === 1) location.hash = '#/studio?source=' + matches[0].id
+    else choices.value = matches
+  })
 }
 onMounted(() =>
   act(async () => {
@@ -219,8 +232,29 @@ function state(c) {
       </article>
     </div>
   </template>
-  <template v-else
-    ><div class="tools">
+  <template v-else>
+    <form v-if="session.author && !selected" class="panel stack-form" @submit.prevent="draftFromReference">
+      <label for="activity-reference">Draft from a synced item</label>
+      <div class="reference-row">
+        <input id="activity-reference" v-model="reference" :disabled="busy" maxlength="1600"
+          placeholder="GitHub or GitLab link, Jira key or Git SHA" autocomplete="off" spellcheck="false"
+          aria-describedby="lookup-scope" required @input="choices = []" />
+        <button type="submit" class="btn primary" :disabled="busy || !reference.trim()">
+          Open draft <ArrowRight :size="15" />
+        </button>
+      </div>
+      <small id="lookup-scope">Searches active connections in this project. Review the text before starting a task.</small>
+      <div v-if="choices.length" role="status">
+        <p>Choose the source for your draft.</p>
+        <p v-for="match in choices" :key="match.id">
+          <a :href="'#/studio?source=' + match.id">
+            {{ match.connection_name }} · {{ match.project }}{{ match.ref ? ' · ' + match.ref : '' }}
+            · {{ match.source_key }} · {{ match.title }}
+          </a>
+        </p>
+      </div>
+    </form>
+    <div class="tools">
       <label class="search"
         ><Search :size="16" /><input
           v-model="query"
@@ -249,7 +283,7 @@ function state(c) {
       /></span>
       <div class="row-body">
         <small>{{ e.connection_name }} · {{ e.kind }} · {{ when(e.recorded) }}</small>
-        <h3>{{ e.title }}</h3>
+        <h2>{{ e.title }}</h2>
         <div v-if="!e.refs.length" class="muted">No linked run</div>
         <div v-for="r in e.refs" :key="r.id" class="run-link">
           <template v-if="r.task"
@@ -267,3 +301,8 @@ function state(c) {
       </div></article
   ></template>
 </template>
+<style scoped>
+.reference-row { display: flex; flex-wrap: wrap; gap: .65rem; }
+.reference-row input { flex: 1 1 18rem; min-width: 0; }
+form [role='status'] a { overflow-wrap: anywhere; }
+</style>

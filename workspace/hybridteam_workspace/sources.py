@@ -29,6 +29,38 @@ def identifiers(text):
     return list(dict.fromkeys(v.lower() for v in RUN_REFERENCE.findall(text.replace("\r\n", "\n"))))[:15]
 
 
+def resolve_activity(store, reference):
+    """Look up an imported record. A pasted link is a lookup key, never a network destination."""
+    if re.fullmatch(r"[0-9a-fA-F]{7,64}", reference):
+        where = "a.source_key GLOB ? AND a.kind='commit'"
+        params = (reference.lower() + "*",)
+    elif re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,64}-[0-9]+", reference):
+        where = "a.source_key=? AND a.kind='issue'"
+        params = (reference.upper(),)
+    else:
+        try:
+            url = urlsplit(reference)
+        except ValueError:
+            url = None
+        if (not url or url.scheme != "https" or not url.hostname or url.username is not None
+                or not url.path.strip("/") or "\\" in reference or any(c.isspace() for c in reference)):
+            raise HTTPException(422, "Paste a source HTTPS link, a Jira key or at least seven Git SHA characters.")
+        where = "a.url IN (?, ?)"
+        canonical = "https://" + url.netloc.lower() + url.path.rstrip("/")
+        params = (canonical, canonical + "/")
+    matches = store.rows(
+        """SELECT a.id,a.kind,a.source_key,a.title,c.name AS connection_name,c.project,c.ref
+           FROM activity a JOIN connections c ON a.connection=c.id
+           WHERE c.enabled=1 AND """ + where + " ORDER BY c.name,a.source_key LIMIT 21",
+        params,
+    )
+    if not matches:
+        raise HTTPException(404, "No synced item matches. Check the link and sync an active connection.")
+    if len(matches) > 20:
+        raise HTTPException(409, "Too many matches. Use the full source link or a longer SHA.")
+    return matches
+
+
 def content(value):
     if isinstance(value, str):
         return value

@@ -238,6 +238,17 @@
         if (state === "Reusable") facts.push(["Approved by", entry.status.approvedBy]);
         if (spec.description) facts.push(["Procedure", spec.description]);
         if (spec.reference) facts.push(["Evidence reference", evidence(spec.reference)]);
+        if (spec.components?.length) facts.push(["Proposed components",
+          spec.components.map(name => name + " · " + (spec.componentVersions?.[name] || "unversioned")).join("\n")]);
+        for (const [key, label] of [
+          ["intakeRequiredTerms", "Required terms (first phrase in the outcome)"],
+          ["intakeExcludedTerms", "Excluded terms"],
+          ["intakeQuestion", "Question for the developer"],
+          ["intakeReason", "Reason for the check"],
+          ["intakeAcceptance", "Proposed acceptance check"]
+        ]) {
+          if (spec.settings?.[key]) facts.push([label, spec.settings[key]]);
+        }
         return h("section", { "aria-labelledby": "hybridteam-case-title", class: "mt-20" }, [
           h("h2", { id: "hybridteam-case-title" }, spec.displayName),
           h("dl", facts.flatMap(([label, value]) => [

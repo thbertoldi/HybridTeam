@@ -40,6 +40,8 @@ class Store:
                   kind TEXT NOT NULL, source_key TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
                   url TEXT NOT NULL, recorded TEXT NOT NULL, run_ref TEXT NOT NULL, UNIQUE(connection,kind,source_key));
                 CREATE INDEX IF NOT EXISTS activity_recorded ON activity(recorded DESC);
+                CREATE INDEX IF NOT EXISTS activity_key ON activity(source_key);
+                CREATE INDEX IF NOT EXISTS activity_url ON activity(url);
                 CREATE TABLE IF NOT EXISTS automations(id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL,
                   kind TEXT NOT NULL, target TEXT NOT NULL, minutes INTEGER NOT NULL, snapshot TEXT NOT NULL,
                   enabled INTEGER NOT NULL, next_due INTEGER NOT NULL, key_id TEXT, credential BLOB,

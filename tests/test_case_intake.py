@@ -1,11 +1,11 @@
 """Exercise Case intake against the rendered catalog with synthetic project and model responses."""
 
-from copy import deepcopy
 import json
-from pathlib import Path
 import subprocess
 import sys
 import unittest
+from copy import deepcopy
+from pathlib import Path
 from unittest.mock import patch
 
 import yaml

@@ -17,12 +17,12 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from .catalog import catalog_router
 from .automation import INTERVALS, Scheduler, approved_request, contract
+from .catalog import catalog_router
 from .metrics import receipt_metrics
 from .permissions import register_access
 from .rancher import Rancher, phase, task_summary
-from .sources import Sources
+from .sources import Sources, resolve_activity
 from .store import Store, digest, now
 
 
@@ -40,6 +40,10 @@ class Start(Input):
     request: str = Field(min_length=1, max_length=8000)
     key: uuid.UUID
     source: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
+
+
+class ActivityLookup(Input):
+    reference: str = Field(min_length=1, max_length=1600)
 
 
 class Brief(Input):
@@ -63,12 +67,18 @@ class EngineeringRequirements(Input):
     requiredSkills: list[str] = Field(default_factory=list, max_length=16)
 
 
+class CaseDecision(Input):
+    suggestionId: str = Field(pattern="^[0-9a-f]{64}$")
+    decision: Literal["accepted", "edited", "dismissed"]
+
+
 class TaskAction(Input):
     uid: str
     revision: str
     action: str = Field(pattern="^(reply|plan|run|evaluate)$")
     answer: str = Field(default="", max_length=5000)
     brief: Brief | None = None
+    caseDecision: CaseDecision | None = None
     requirements: ReportRequirements | EngineeringRequirements | None = None
     verdict: str = Field(default="", pattern="^(|accepted|needs-work)$")
     comment: str = Field(default="", max_length=3000)
@@ -299,9 +309,17 @@ def create_app():
     def start(body: Start, user=Depends(session)):
         annotations = {}
         if body.source:
+            rancher.require(user["token"], "list", "engineeringtasks")
             event = store.one("SELECT id,connection FROM activity WHERE id=?", (body.source,))
             if not event:
                 raise HTTPException(404, "Imported activity not found.")
+            source = connection(event["connection"])
+            if not source["enabled"]:
+                raise HTTPException(409, "This connection is paused. Resume it before starting a task.")
+            if source["catalogRevision"]:
+                sources.require_revision(rancher, user["token"], source["catalogRevision"], source)
+            elif sources.validate(source["site"], source["project"], source["ref"])["kind"] != "git":
+                raise HTTPException(409, "Bind this connection to an approved activity source first.")
             annotations = {
                 "hybridteam.local/source": body.source,
                 "hybridteam.local/connection": event["connection"],
@@ -342,6 +360,15 @@ def create_app():
                 "requirements": req,
                 "planRevision": spec.get("planRevision", 0) + 1,
             }
+            offer_id = (status.get("caseSuggestion") or {}).get("id")
+            if body.caseDecision:
+                if p != "AwaitingConfirmation" or body.caseDecision.suggestionId != offer_id:
+                    raise HTTPException(409, "The Case suggestion changed. Review the current brief.")
+                fields["caseDecision"] = body.caseDecision.model_dump()
+            elif spec.get("caseDecision") and (
+                fields["brief"] != spec.get("brief") or spec["caseDecision"]["suggestionId"] != offer_id
+            ):
+                fields["caseDecision"] = None
         elif body.action == "run" and p == "Planned" and status.get("plan", {}).get("ready"):
             fields = {"action": "run"}
         elif (
@@ -429,15 +456,27 @@ def create_app():
                 raise HTTPException(409, "Refresh this connection before changing it.")
         return connection(key)
 
+    @app.post("/api/activity/resolve")
+    def lookup(body: ActivityLookup, user=Depends(reader)):
+        return resolve_activity(store, body.reference)
+
     @app.get("/api/activity")
-    def activity(user=Depends(reader)):
-        executed = {
-            t.get("status", {}).get("executionId"): task_summary(t)
-            for t in rancher.items(user["token"], "engineeringtasks")
-            if t.get("status", {}).get("run", {}).get("taskId")
-        }
-        events = store.rows("""SELECT a.*,c.name AS connection_name,c.site AS site FROM activity a
-                          JOIN connections c ON a.connection=c.id ORDER BY a.recorded DESC,a.id LIMIT 250""")
+    def activity(item: str | None = None, user=Depends(reader)):
+        query = """SELECT a.*,c.name AS connection_name,c.site AS site FROM activity a
+                   JOIN connections c ON a.connection=c.id"""
+        if item is not None:
+            events = store.rows(query + " WHERE a.id=?", (item,))
+        else:
+            events = store.rows(query + " ORDER BY a.recorded DESC,a.id LIMIT 250")
+        if not events:
+            return []
+        executed = {}
+        if any(event["run_ref"] != "[]" for event in events):
+            executed = {
+                t.get("status", {}).get("executionId"): task_summary(t)
+                for t in rancher.items(user["token"], "engineeringtasks")
+                if t.get("status", {}).get("run", {}).get("taskId")
+            }
         for event in events:
             event["refs"] = [
                 {

@@ -5,17 +5,18 @@ import datetime
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import signal
 import ssl
 import threading
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from adaptation import GUARD, choices, engineering_plan, guard_current
 from case_intake import case_decision, intake_guard_current
-from component_review import GUARD as COMPONENT_GUARD, component_catalog, component_guard_current
+from component_review import GUARD as COMPONENT_GUARD
+from component_review import component_catalog, component_guard_current
 from elicitation import FIT_METHOD, classify_brief, classify_engineering, elicit
 from planner import digest, plan_task
 from run_substrate import question_message

@@ -1,13 +1,13 @@
 """Exercise controller admission and restart handling without a Kubernetes cluster."""
 
-from concurrent.futures import Future
-from itertools import chain
 import os
-from pathlib import Path
 import subprocess
 import sys
 import threading
 import unittest
+from concurrent.futures import Future
+from itertools import chain
+from pathlib import Path
 from unittest.mock import patch
 
 import yaml

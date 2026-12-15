@@ -161,6 +161,92 @@ class CatalogActivity(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
 
+    def test_draft_by_key_checks_active_approval_and_preserves_source(self):
+        connection = self.connect()
+        self.post("connections/" + connection["id"] + "/sync", {})
+        self.requests.clear()
+        result = self.post("activity/resolve", {"reference": "eng-17"})
+        self.assertEqual(result.status_code, 200, result.text)
+        match, = result.json()
+        self.assertEqual(match["source_key"], "ENG-17")
+        self.assertNotIn("body", match)
+        self.assertEqual(self.requests, [])
+        self.rancher.create.assert_not_called()
+        self.rancher.create.return_value = {"metadata": {"name": "draft"}}
+        draft = {"source": match["id"], "request": "Check the final page.",
+                 "key": "4438bc76-5966-4d5f-8342-a6bc537d7762"}
+        self.assertEqual(self.post("tasks", draft).status_code, 201)
+        self.assertEqual(self.rancher.create.call_args.args[-1], {
+            "hybridteam.local/source": match["id"], "hybridteam.local/connection": connection["id"],
+        })
+        self.entry["status"]["decision"] = "Rejected"
+        self.assertEqual(self.post("tasks", draft).status_code, 409)
+        self.post("connections/" + connection["id"] + "/state", {"enabled": False, "revision": 1})
+        self.assertEqual(self.post("activity/resolve", {"reference": "ENG-17"}).status_code, 404)
+        self.assertEqual(self.post("tasks", draft).status_code, 409)
+        self.rancher.create.assert_called_once()
+        self.assertEqual(self.requests, [])
+
+    def test_plan_attributes_an_explicit_case_choice_to_the_displayed_revision(self):
+        brief = {"outcome": "Validate a retry count", "context": "Python", "constraints": "No dependencies",
+                 "acceptance": "Reject negative counts.\nAccept zero."}
+        task = {
+            "metadata": {"uid": "task-id", "generation": 2, "resourceVersion": "19"},
+            "spec": {"requestedBy": "person"},
+            "status": {"phase": "AwaitingConfirmation", "observedGeneration": 2,
+                       "caseSuggestion": {"id": "f" * 64, "acceptance": "Accept zero."}},
+        }
+        self.rancher.task.return_value = task
+        self.rancher.patch.return_value = task
+        action = {"action": "plan", "uid": "task-id", "revision": "19", "brief": brief,
+                  "requirements": {"source": "brief"}}
+        endpoint = "tasks/retry/actions"
+        self.assertEqual(self.post(endpoint, action).status_code, 200)
+        self.assertNotIn("caseDecision", self.rancher.patch.call_args.args[-1])
+        action["caseDecision"] = {"suggestionId": "b" * 64, "decision": "accepted"}
+        self.assertEqual(self.post(endpoint, action).status_code, 409)
+        self.rancher.patch.assert_called_once()
+        action["caseDecision"]["suggestionId"] = "f" * 64
+        for decision in ("accepted", "edited", "dismissed"):
+            action["caseDecision"]["decision"] = decision
+            self.assertEqual(self.post(endpoint, action).status_code, 200)
+            patch = self.rancher.patch.call_args.args[-1]
+            self.assertEqual(patch["caseDecision"], action["caseDecision"])
+            self.assertEqual(patch["brief"], brief)
+        task["status"]["phase"] = "Planned"
+        task["spec"].update(brief=deepcopy(brief), caseDecision=action.pop("caseDecision"))
+        brief["acceptance"] = "Only check negative counts."
+        self.assertEqual(self.post(endpoint, action).status_code, 200)
+        self.assertIsNone(self.rancher.patch.call_args.args[-1]["caseDecision"])
+
+    def test_lookup_by_link_or_sha_reaches_older_imports_and_handles_ambiguity(self):
+        c = self.connect()
+        def insert(db, index, kind, key, link=""):
+            db.execute("INSERT INTO activity VALUES(?,?,?,?,?,?,?,?,?)",
+                       (f"{index:032x}", c["id"], kind, key, "Title", "Text", link, f"{index:04d}", "[]"))
+
+        with self.store.db(write=True) as db:
+            insert(db, 1, "pull request", "34", "https://github.com/team/lib/pull/34")
+            insert(db, 2, "merge request", "19", "https://gitlab.com/g/p/-/merge_requests/19")
+            insert(db, 3, "commit", "abcdef1" + "a" * 33)
+            insert(db, 4, "commit", "abcdef1" + "b" * 33)
+            for i in range(5, 260):
+                insert(db, i, "issue", str(i))
+        self.assertEqual(len(self.client.get("/api/activity").json()), 250)
+        for ref, index in [("https://github.com/team/lib/pull/34/?tab=files#discussion", 1),
+                           ("https://gitlab.com/g/p/-/merge_requests/19", 2), ("ABCDEF1A", 3)]:
+            response = self.post("activity/resolve", {"reference": ref})
+            match, = response.json()
+            self.assertEqual(match["id"], f"{index:032x}")
+            selected, = self.client.get("/api/activity?item=" + match["id"]).json()
+            self.assertEqual(selected["id"], match["id"])
+        self.assertEqual(len(self.post("activity/resolve", {"reference": "abcdef1"}).json()), 2)
+        self.assertEqual(self.post("activity/resolve", {"reference": "https://elsewhere.test/x"}).status_code, 404)
+        for invalid in ["http://github.com/team/lib/pull/34", "https://token@github.com/a", "abcdef", "*"]:
+            self.assertEqual(self.post("activity/resolve", {"reference": invalid}).status_code, 422)
+        self.assertEqual(self.requests, [])
+        self.rancher.create.assert_not_called()
+
     def test_connect_sync_revise_and_adopt(self):
         direct = {"name": "Remote", "site": "work", "project": "ENG", "ref": ""}
         self.assertEqual(self.post("connections", direct).status_code, 422)

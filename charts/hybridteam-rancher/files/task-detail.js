@@ -80,6 +80,7 @@
     name: "HybridTeamTaskDetail", props: { cluster: String, namespace: String, taskName: String },
     data() {
       return { task: null, actor: "", reply: "", brief: {}, requirements: {}, verdict: "", comment: "", previousPlan: null,
+        caseChoice: "", extraCheck: "",
         loading: false, saving: false, needsReload: false, error: "", identityError: "", active: true, timer: null };
     },
     computed: {
@@ -92,7 +93,13 @@
         return this.task && (JSON.stringify(this.brief) !== JSON.stringify(briefOf(this.task)) ||
           JSON.stringify(this.requirements) !== JSON.stringify(requirementsOf(this.task)));
       },
+      acceptance() {
+        const base = this.brief.acceptance?.trim() || "";
+        return this.phase === "AwaitingConfirmation" && this.status.caseSuggestion && this.caseChoice === "add"
+          ? [base, this.extraCheck.trim()].filter(Boolean).join("\n") : base;
+      },
       validBrief() {
+        if (this.acceptance.length > 3000 || (this.caseChoice === "add" && !this.extraCheck.trim())) return false;
         return Object.keys(briefLabels).every(key => this.brief[key]?.trim()) &&
           (this.requirements.source === "brief" || (this.requirements.source === "project" ? !!this.requirements.record?.trim() : !!this.requirements.report?.trim()));
       }
@@ -116,6 +123,8 @@
         this.task = task;
         if (refreshInputs) {
           this.brief = briefOf(task);
+          this.caseChoice = "";
+          this.extraCheck = task.status?.caseSuggestion?.acceptance || "";
           this.requirements = requirementsOf(task);
           this.verdict = task.spec.evaluation?.verdict || "";
           this.comment = task.spec.evaluation?.comment || "";
@@ -188,7 +197,18 @@
         const requirements = r.source === "brief" ? { ...r } : { source: r.source, report: r.source === "supplied" ? r.report.trim() : "", record: r.source === "project" ? r.record.trim() : "", includeMarker: r.includeMarker };
         for (const key of Object.keys(this.task.spec.requirements || {})) if (!(key in requirements)) requirements[key] = null;
         const planRevision = (this.task.spec.planRevision || 0) + 1;
-        this.save({ action: "plan", planRevision, brief, requirements }, "build the task plan");
+        brief.acceptance = this.acceptance;
+        const fields = { action: "plan", planRevision, brief, requirements };
+        const offer = this.status.caseSuggestion;
+        if (this.phase === "AwaitingConfirmation" && offer && this.caseChoice) {
+          const decision = this.caseChoice === "dismiss" ? "dismissed" :
+            this.extraCheck.trim() === offer.acceptance ? "accepted" : "edited";
+          fields.caseDecision = { suggestionId: offer.id, decision };
+        } else if (this.task.spec.caseDecision && (this.task.spec.caseDecision.suggestionId !== offer?.id ||
+          Object.keys(briefLabels).some(key => this.task.spec.brief?.[key] !== brief[key]))) {
+          fields.caseDecision = null;
+        }
+        this.save(fields, "build the task plan");
       },
       run() {
         if (this.phase === "Planned" && this.status.plan?.ready === true && !this.changed) this.save({ action: "run" }, "run the task on Substrate");
@@ -247,8 +267,33 @@
             r.includeMarker ? ["The plan must include ", entryLink(this.cluster, "cite-marker", "the marker skill"), "."] : "The marker skill is optional for this result."])
         ]);
       },
+      caseCheck() {
+        const offer = this.status.caseSuggestion;
+        if (!offer) return null;
+        const source = [entryLink(this.cluster, offer.case.name),
+          ` · ${offer.case.version} · revision ${offer.case.generation} · reviewed by ${offer.case.approvedBy}`];
+        if (this.phase !== "AwaitingConfirmation") {
+          const decision = this.status.caseDecision;
+          return decision?.suggestionId === offer.id && h("p", { class: "ht-hint" }, [
+            ...source, " · ", decision.decision, decision.used ? " · Reused in the brief" : " · No reuse credited"]);
+        }
+        return h("fieldset", { class: "ht-form" }, [
+          h("legend", "Optional check from a reviewed Case"), h("small", source),
+          h("strong", offer.question), h("small", offer.reason),
+          this.caseChoice === "add" ? field("Additional acceptance check",
+            editor(this.extraCheck, value => { this.extraCheck = value; }, this.locked, 3000),
+            "This check will be appended when you confirm the brief.") :
+            this.caseChoice === "dismiss" ? h("p", { role: "status" }, "Dismissed. Your criteria are unchanged.") : h("p", offer.acceptance),
+          h("div", { class: "ht-actions" }, [
+            this.caseChoice !== "add" && button("Add check", () => { this.caseChoice = "add"; }, this.locked),
+            this.caseChoice !== "dismiss" && button("Dismiss", () => { this.caseChoice = "dismiss"; }, this.locked),
+            this.caseChoice && button("Undo", () => { this.caseChoice = ""; this.extraCheck = offer.acceptance; }, this.locked)
+          ]),
+          this.acceptance.length > 3000 && h("p", { role: "alert" }, "Keep the combined acceptance criteria within 3,000 characters.")
+        ]);
+      },
       confirmation(first) {
-        const children = [first ? this.briefFields() : disclosure("Edit the confirmed brief", [this.briefFields()]), this.inputs(),
+        const children = [first ? this.briefFields() : disclosure("Edit the confirmed brief", [this.briefFields()]), first && this.caseCheck(), this.inputs(),
           h("div", { class: "ht-actions" }, [button(first ? "Confirm brief and build plan" : "Rebuild plan", this.plan, this.locked || !this.validBrief, true)])];
         return panel(first ? "Confirm the task brief" : "Plan inputs", children);
       },
@@ -331,7 +376,8 @@
         this.loading && !task && h("p", { role: "status" }, "Loading task…"),
         task && h("div", { class: "ht-columns" }, [h("div", { class: "ht-stack" }, [
           this.actor && !this.owner && h("p", { class: "ht-progress" }, `You can inspect this task. Its owner, ${task.spec.requestedBy}, can submit changes.`),
-          this.status.message && observed(task) && h("p", { role: "status", class: "ht-warning" }, this.status.message), this.content()]),
+          this.status.message && observed(task) && h("p", { role: "status", class: "ht-warning" }, this.status.message),
+          observed(task) && this.phase !== "AwaitingConfirmation" && this.caseCheck(), this.content()]),
           h("aside", { class: "ht-stack", "aria-label": "Task record" }, [panel("Task record", [phaseBadge(this.phase), facts([
             ["Owner", task.spec.requestedBy], ["Task", this.taskName], ["UID", task.metadata.uid], ["Execution ID", this.status.executionId],
             ["Generation", valueText(task.metadata.generation)],
