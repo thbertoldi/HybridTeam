@@ -4,6 +4,9 @@ includeRuntimeEntry: true
 # Install the task controller and demonstration components in one project.
 workflow:
   enabled: false
+  # Maximum concurrent task reconciliations in the single controller (1 to 8).
+  # Each task can hold a catalog in memory and wait on a model or worker.
+  maxConcurrentTasks: 3
   organizationalMemory: false
   projectNamespace: hybridteam-demo
   # Scoped Kubernetes usernames allowed to submit and evaluate their own tasks.

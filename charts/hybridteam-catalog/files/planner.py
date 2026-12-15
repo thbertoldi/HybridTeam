@@ -196,9 +196,14 @@ def evaluate(profile, entries, requirements, skill_caps, agent_caps, check, forc
 
 
 def select(candidates, source, marker, verify_binding):
+    ranked = sorted(candidates, key=lambda c: c[0])
+    return select_ordered((candidate for _, candidate in ranked), source, marker, verify_binding)
+
+
+def select_ordered(candidates, source, marker, verify_binding):
     """Try catalog configurations in sufficiency order, including alternatives on the same profile."""
     first_failed = None
-    for _, candidate in sorted(candidates, key=lambda c: c[0]):
+    for candidate in candidates:
         if candidate["gaps"]:
             return first_failed or candidate
         if verify_binding is None:

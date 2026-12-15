@@ -2,7 +2,7 @@
 
 import re
 
-from planner import available, digest, evaluate, filled, select
+from planner import available, digest, evaluate, filled, select_ordered
 
 GUARD = "case-reviews.hybridteam.local"
 
@@ -63,9 +63,11 @@ def choices(entries):
 
 
 def matching_cases(entries, profile, required):
-    """A reusable baseline names the agent and skill versions from the earlier configuration."""
-    found = []
+    """Group reviewed revisions by the pinned skills they can contribute to this profile."""
+    found = {}
     pool, meta = available(profile, entries), profile["metadata"]
+    skills = {name: item["version"] for name, item in pool.items()
+              if item["category"] == "Skill" and required.intersection(item["capabilities"])}
     for entry in entries.values():
         data, case, review = entry["spec"], entry["metadata"], entry.get("status", {})
         pins = data.get("componentVersions", {})
@@ -76,14 +78,36 @@ def matching_cases(entries, profile, required):
                 or not filled(human) or human.startswith("system:") or meta["name"] not in data.get("components", [])
                 or pins.get(meta["name"]) != profile["spec"]["version"]):
             continue
-        baseline = sorted(n for n in data.get("components", []) if n != meta["name"] and n in pins)
-        hints = {n for n in baseline if n in pool and pool[n]["category"] == "Skill"
-                 and pins[n] == pool[n]["version"] and required.intersection(pool[n]["capabilities"])}
+        hints = frozenset(n for n in data["components"] if n in skills and pins.get(n) == skills[n])
         if hints:
-            found.append((hints, baseline, {"name": case["name"], "version": data["version"], "uid": case["uid"],
-                         "generation": case["generation"], "approvedBy": human, "reference": data["reference"],
-                         "componentVersions": {n: pins[n] for n in sorted([meta["name"], *baseline])}}))
+            found.setdefault(hints, []).append(entry)
     return found
+
+
+def adapted_candidates(ranked, forced, memory):
+    """Build revision evidence only for candidates reached during binding verification."""
+    for order in sorted(ranked):
+        plan, cases = ranked[order]
+        selected = {c["name"] for c in plan["components"]}
+        for entry in sorted(cases, key=lambda e: e["metadata"]["name"] if e else ""):
+            baseline, retained, case = set(), set(), None
+            if entry:
+                data, meta = entry["spec"], entry["metadata"]
+                pins = data["componentVersions"]
+                baseline = {n for n in data["components"] if n != plan["agent"] and n in pins}
+                retained = {c["name"] for c in plan["components"] if c["name"] in baseline
+                            and c["version"] == pins[c["name"]]}
+                case = {"name": meta["name"], "version": data["version"], "uid": meta["uid"],
+                        "generation": meta["generation"], "approvedBy": entry["status"]["approvedBy"],
+                        "reference": data["reference"],
+                        "componentVersions": {n: pins[n] for n in sorted([plan["agent"], *baseline])}}
+            adaptation = {
+                "basis": "Approved Case" if case else "Project catalog", "case": case, "memory": memory,
+                "retained": sorted(retained), "added": sorted(selected - retained),
+                "omitted": sorted(baseline - retained), "requestedSkills": forced,
+            }
+            # A rejected binding adds a gap to that candidate only.
+            yield {**plan, "gaps": list(plan["gaps"]), "adaptation": adaptation}
 
 
 def engineering_plan(spec, fit, entries, verify_binding, memory):
@@ -101,28 +125,23 @@ def engineering_plan(spec, fit, entries, verify_binding, memory):
     forced = sorted(set(inputs.get("requiredSkills", [])))
     preferred = inputs.get("preferredAgent", "")
     eligible = [p for p in profiles(entries) if not preferred or p["metadata"]["name"] == preferred]
-    candidates = []
+    ranked = {}
     for p in eligible:
-        cases = matching_cases(entries, p, needs) if memory == "enabled" else []
-        for hints, baseline, case in [*cases, (set(), [], None)]:
+        groups = matching_cases(entries, p, needs) if memory == "enabled" else {}
+        groups[frozenset()] = [None]  # Always consider the project catalog on its own.
+        for hints, cases in groups.items():
             for rank, plan in evaluate(p, entries, inputs, needs, needs, None, forced, hints):
-                selected = {c["name"] for c in plan["components"]}
-                kept = sorted(selected.intersection(hints))
-                if case and not kept:
+                kept = hints.intersection(c["name"] for c in plan["components"])
+                if hints and not kept:
                     continue
-                retained = {c["name"] for c in plan["components"] if case and c["name"] in baseline
-                            and c["version"] == case["componentVersions"][c["name"]]}
-                plan["adaptation"] = {
-                    "basis": "Approved Case" if case else "Project catalog", "case": case, "memory": memory,
-                    "retained": sorted(retained), "added": sorted(selected - retained),
-                    "omitted": sorted(set(baseline) - retained), "requestedSkills": forced,
-                }
-                # Sufficiency and least privilege take precedence over matching history.
-                order = (*rank[:3], -len(kept), *rank[3:], case["name"] if case else "")
-                candidates.append((order, plan))
+                # Rank includes the profile and component names. Different preferences
+                # can yield the same configuration, so break ties by Case name across groups.
+                order = (*rank[:3], -len(kept), *rank[3:])
+                _, tied_cases = ranked.setdefault(order, (plan, []))
+                tied_cases.extend(cases)
     result = {"agent": "", "components": [], "gaps": []}
-    if not gaps and candidates:
-        result = select(candidates, "brief", False, verify_binding)
+    if not gaps and ranked:
+        result = select_ordered(adapted_candidates(ranked, forced, memory), "brief", False, verify_binding)
     elif not eligible:
         gaps.append("No enabled project executor matches the selected profile and delivery mode.")
     result["gaps"].extend(gaps)

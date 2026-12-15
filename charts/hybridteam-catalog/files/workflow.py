@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import ssl
 import threading
@@ -209,14 +210,18 @@ def reconcile(task):
 
 
 def main():
+    configured = os.getenv("MAX_CONCURRENT_TASKS", "3")
+    if not re.fullmatch("[1-8]", configured):
+        raise ValueError("MAX_CONCURRENT_TASKS must be an integer from 1 to 8.")
+    limit = int(configured)
     running = {}
     stopping = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopping.set())
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=limit) as pool:
         while not stopping.is_set():
             try:
-                tasks = kube(API + "/engineeringtasks")["items"]
-                Path("/tmp/last-project-read").touch()
+                # Keep a UID reserved through the entire list request. A job that
+                # finishes during the read may still appear pending in that snapshot.
                 for key, job in list(running.items()):
                     if job.done():
                         try:
@@ -224,8 +229,10 @@ def main():
                         except Exception as exc:
                             print("Could not record task state:", type(exc).__name__, str(exc)[:250], flush=True)
                         del running[key]
+                tasks = kube(API + "/engineeringtasks")["items"]
+                Path("/tmp/last-project-read").touch()
                 for task in tasks:
-                    if len(running) >= 3 or stopping.is_set():
+                    if len(running) >= limit or stopping.is_set():
                         break
                     meta, status = task["metadata"], task.get("status", {})
                     if meta.get("deletionTimestamp") or meta["uid"] in running:

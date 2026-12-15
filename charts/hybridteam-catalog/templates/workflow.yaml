@@ -3,6 +3,10 @@
 {{- fail "The task workflow needs Kubernetes 1.30 or newer for authenticated owner admission." }}
 {{- end }}
 {{- $project := required "Set the project namespace for the workflow" .Values.workflow.projectNamespace }}
+{{- $limit := .Values.workflow.maxConcurrentTasks | toString }}
+{{- if not (regexMatch "^[1-8]$" $limit) }}
+{{- fail "workflow.maxConcurrentTasks must be an integer from 1 to 8" }}
+{{- end }}
 {{- $service := printf "%s-workflow" .Release.Name }}
 {{- $guard := printf "%s-%s.tasks.hybridteam.local" .Release.Name .Release.Namespace }}
 apiVersion: v1
@@ -188,6 +192,7 @@ spec:
           command: ["python", "-u", "/app/workflow.py"]
           env:
             - {name: PROJECT_NAMESPACE, value: {{ $project | quote }}}
+            - {name: MAX_CONCURRENT_TASKS, value: {{ $limit | quote }}}
             - {name: OLLAMA_URL, value: {{ .Values.workflow.ollamaURL | quote }}}
             - {name: ORGANIZATIONAL_MEMORY, value: {{ .Values.workflow.organizationalMemory | quote }}}
             - {name: MODEL, value: {{ .Values.workflow.model | quote }}}

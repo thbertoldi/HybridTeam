@@ -14,6 +14,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "charts/hybridteam-catalog/files"))
 from adaptation import engineering_plan, guard_current, GUARD
+from planner import evaluate
 from run_substrate import engineering_delivery, prompt_for, resolve, run_task
 from engineering_api import inference
 
@@ -56,6 +57,84 @@ class EngineeringTest(unittest.TestCase):
                      "componentVersions": {"engineering-executor": profile["version"], name: "1.0.0", "design-tests": "1.0.0"}},
             "status": {"decision": "Approved", "observedGeneration": 2, "approvedBy": "fixture-reviewer"}}
         return self.entries["prior-review"]
+
+    def copy_case(self, name):
+        entry = deepcopy(self.entries["prior-review"])
+        entry["metadata"].update(name=name, uid=name + "-uid")
+        self.entries[name] = entry
+        return entry
+
+    def test_equivalent_cases_share_evaluation_but_keep_the_winning_revision(self):
+        self.task["requirements"].update(preferredAgent="engineering-executor", requiredSkills=["write-documentation"])
+        self.case()
+        winner = self.copy_case("a-review")
+        winner["metadata"]["generation"] = 7
+        winner["status"].update(observedGeneration=7, approvedBy="another-reviewer")
+        spec = winner["spec"]
+        spec.update(version="2", reference="fixture://another-delivery")
+        spec["components"].append("write-documentation")
+        spec["componentVersions"]["write-documentation"] = "1.0.0"
+        original = self.entries.pop("prior-review")
+        expected = self.plan()
+        self.assertEqual(expected["adaptation"]["retained"], ["write-documentation", "z-review-interfaces"])
+        self.assertEqual(expected["adaptation"]["case"]["generation"], 7)
+        self.entries["prior-review"] = original
+        for i in range(100):
+            self.copy_case(f"similar-{i}")
+        self.entries = dict(reversed(self.entries.items()))
+        with patch("adaptation.evaluate", wraps=evaluate) as evaluated:
+            self.assertEqual(self.plan(), expected)
+        # One shared skill preference and the catalog-only alternative.
+        self.assertEqual(evaluated.call_count, 2)
+        winner["metadata"]["generation"] += 1
+        fallback = self.plan()
+        self.assertEqual(fallback["adaptation"]["case"]["name"], "prior-review")
+        self.assertNotEqual(fallback["fingerprint"], expected["fingerprint"])
+        winner["status"]["observedGeneration"] += 1
+        revised = self.plan()
+        self.assertEqual(revised["adaptation"]["case"]["generation"], 8)
+        self.assertNotEqual(revised["fingerprint"], expected["fingerprint"])
+
+    def test_ineligible_revisions_cannot_win_the_case_name_tie(self):
+        self.case()
+        expected = self.plan()
+        self.copy_case("a-foreign")["metadata"]["namespace"] = "other-project"
+        self.copy_case("a-deleted")["metadata"]["deletionTimestamp"] = "deleting"
+        self.copy_case("a-disabled")["spec"]["enabled"] = False
+        self.copy_case("a-system")["status"]["approvedBy"] = "system:serviceaccount:fixture:worker"
+        self.copy_case("a-rejected")["status"]["decision"] = "Rejected"
+        self.copy_case("a-stale")["status"]["observedGeneration"] = 1
+        self.copy_case("a-missing-pin")["spec"]["componentVersions"].pop("z-review-interfaces")
+        self.copy_case("a-old-skill")["spec"]["componentVersions"]["z-review-interfaces"] = "old"
+        self.copy_case("a-old-profile")["spec"]["componentVersions"]["engineering-executor"] = "old"
+        self.assertEqual(self.plan(), expected)
+
+    def test_binding_fallback_preserves_case_order_across_overlapping_skill_sets(self):
+        self.task["requirements"].update(preferredAgent="engineering-executor", requiredSkills=["z-review-interfaces"])
+        self.case()
+        self.copy_case("a-first")
+        middle = self.copy_case("b-middle")["spec"]
+        middle["components"].append("review-change")
+        middle["componentVersions"]["review-change"] = "1.0.0"
+        attempts = []
+
+        def verify(candidate):
+            case = candidate["adaptation"]["case"]
+            name = case["name"] if case else None
+            attempts.append(name)
+            if name != "prior-review":
+                raise ValueError("Binding unavailable")
+            return {"agentRevision": "r1"}
+
+        actual = self.plan(verify=verify)
+        self.assertEqual(attempts, ["a-first", "b-middle", "prior-review"])
+        self.assertTrue(actual["ready"], actual)
+        failed = self.plan(verify=lambda _: {})
+        self.assertFalse(failed["ready"])
+        self.assertEqual(failed["adaptation"]["case"]["name"], "a-first")
+        self.assertEqual(len(failed["gaps"]), 1)
+        del self.entries["a-first"], self.entries["b-middle"]
+        self.assertEqual(actual, self.plan(verify=verify))
 
     def test_adapts_from_case_before_presentation_and_rechecks_review(self):
         case = self.case()
