@@ -1,19 +1,19 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  PencilLine,
-  Shapes,
-  GitPullRequest,
-  Cable,
-  Timer,
-  ArrowUpRight,
   PanelsTopLeft,
+  Shapes,
+  Activity,
+  Cable,
+  Workflow,
+  ArrowUpRight,
+  Monitor,
   UsersRound,
   LogOut,
   Menu,
   X,
   ArrowRight,
-  Workflow,
+  Folder,
 } from 'lucide-vue-next'
 import { api, useAction, useRoute } from './shared.js'
 import Brand from './Brand.vue'
@@ -28,27 +28,31 @@ const route = useRoute(),
   session = ref(null),
   loading = ref(true),
   menu = ref(false),
+  menuButton = ref(null),
+  content = ref(null),
   username = ref(''),
   password = ref('')
 const { busy, error, act } = useAction()
 const nav = [
-  { id: 'studio', title: 'Task studio', icon: PencilLine },
-  { id: 'catalog', title: 'Agent catalog', icon: Shapes },
-  { id: 'activity', title: 'Activity', icon: GitPullRequest },
-  { id: 'connections', title: 'Connections', icon: Cable },
-  { id: 'automations', title: 'Automations', icon: Timer },
-  { id: 'permissions', title: 'Project access', icon: UsersRound },
+  { id: 'studio', title: 'Task studio', icon: PanelsTopLeft, group: 'Workspace' },
+  { id: 'catalog', title: 'Agent catalog', icon: Shapes, group: 'Workspace' },
+  { id: 'activity', title: 'Activity', icon: Activity, group: 'Workspace' },
+  { id: 'connections', title: 'Connections', icon: Cable, group: 'Project' },
+  { id: 'automations', title: 'Automations', icon: Workflow, group: 'Project' },
+  { id: 'permissions', title: 'Project access', icon: UsersRound, group: 'Project' },
 ]
 const navigation = computed(() => session.value?.readTasks === false
   ? nav.filter((item) => ['catalog', 'permissions'].includes(item.id))
   : nav)
+const home = computed(() => '#/' + navigation.value[0].id)
 watch([session, route], ([value, next]) => {
-  if (value?.readTasks === false && !['catalog', 'permissions'].includes(next.page)) location.hash = '#/catalog'
+  if (value?.readTasks === false && !['catalog', 'permissions'].includes(next.page)) location.hash = home.value
 })
 const active = computed(() => (route.value.page === 'task' ? 'studio' : route.value.page))
 const section = computed(() => nav.find((n) => n.id === active.value)?.title || 'Workspace')
 function expired() {
   session.value = null
+  menu.value = false
   error.value = 'Your session ended. Sign in again to continue.'
 }
 async function load() {
@@ -75,40 +79,37 @@ function logout() {
     menu.value = false
   })
 }
+function closeMenu() {
+  if (!menu.value) return
+  menu.value = false
+  menuButton.value.focus()
+}
+function focusContent() {
+  menu.value = false
+  content.value?.focus()
+}
 onMounted(() => {
   load()
   window.addEventListener('workspace-session-ended', expired)
 })
 onUnmounted(() => window.removeEventListener('workspace-session-ended', expired))
-watch(
-  section,
-  (v) => {
-    document.title = v + ' · HybridTeam'
-  },
-  { immediate: true }
-)
-watch(route, () => (menu.value = false))
+watch([section, session], () => {
+  document.title = (session.value ? section.value : 'Sign in') + ' · HybridTeam'
+}, { immediate: true })
+watch(route, focusContent, { flush: 'post' })
 </script>
 <template>
   <main v-if="!session" class="login">
     <div class="login-art">
       <Brand />
-      <div class="login-inside">
-        <div class="signal-motif" aria-hidden="true"><Workflow :size="60" :stroke-width="1" /></div>
-        <h1>Project<br /><em>workspace.</em></h1>
-        <p>Describe a task and inspect the agent selected to carry it out.</p>
-      </div>
     </div>
     <div class="login-panel">
       <div v-if="loading" role="status">Opening workspace…</div>
       <form v-else class="login-form" @submit.prevent="login">
-        <div class="square-icon"><PanelsTopLeft /></div>
-        <h1>Open your workspace</h1>
-        <p>Sign in with your Rancher lab account.</p>
+        <h1>Sign in to Task studio</h1>
+        <p>Use your local Rancher account.</p>
         <label>Username<input v-model="username" autocomplete="username" required autofocus /></label>
-        <label
-          >Password<input v-model="password" type="password" autocomplete="current-password" required
-        /></label>
+        <label>Password<input v-model="password" type="password" autocomplete="current-password" required /></label>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <button class="btn primary" :disabled="busy">
           {{ busy ? 'Signing in…' : 'Sign in' }} <ArrowRight :size="17" />
@@ -116,66 +117,80 @@ watch(route, () => (menu.value = false))
       </form>
     </div>
   </main>
-  <div v-else class="shell">
-    <button class="mobile-top" @click="menu = !menu" :aria-expanded="menu">
-      <Brand /><component :is="menu ? X : Menu" :size="22" />
-    </button>
-    <aside class="sidebar" :class="{ open: menu }">
-      <a href="#/studio" class="brand-link" aria-label="HybridTeam home"><Brand /></a>
+  <div v-else class="shell" @keydown.esc="closeMenu">
+    <button class="skip-link" @click="focusContent">Skip to content</button>
+    <header class="mobile-top">
+      <a :href="home" class="brand-link" aria-label="HybridTeam home" @click="menu = false"><Brand /></a>
+      <span v-if="!menu" class="mobile-project">{{ session.projectName }}</span>
+      <button
+        ref="menuButton"
+        class="icon"
+        :aria-label="menu ? 'Close navigation' : 'Open navigation'"
+        aria-controls="sidebar"
+        :aria-expanded="menu"
+        @click="menu = !menu"
+      >
+        <component :is="menu ? X : Menu" :size="23" />
+      </button>
+    </header>
+    <aside id="sidebar" class="sidebar" aria-label="Project navigation" :class="{ open: menu }">
+      <a :href="home" class="brand-link" aria-label="HybridTeam home"><Brand /></a>
+      <div class="project-label">
+        <Folder :size="17" aria-hidden="true" />
+        <strong>{{ session.projectName }}</strong>
+      </div>
       <nav aria-label="Workspace">
-        <a
-          v-for="n in navigation"
-          :key="n.id"
-          :href="'#/' + n.id"
-          :class="{ active: active === n.id }"
-          :aria-current="active === n.id ? 'page' : null"
-          ><component :is="n.icon" :size="18" />{{ n.title }}</a
-        >
+        <template v-for="(n, index) in navigation" :key="n.id">
+          <span v-if="n.group !== navigation[index - 1]?.group" class="nav-group">{{ n.group }}</span>
+          <a
+            :href="'#/' + n.id"
+            :class="{ active: active === n.id }"
+            :aria-current="active === n.id ? 'page' : null"
+            @click="closeMenu"
+          >
+            <component :is="n.icon" :size="18" aria-hidden="true" />{{ n.title }}
+          </a>
+        </template>
       </nav>
       <div class="sidebar-foot">
-        <a :href="session.rancher + '/tasks'" target="_blank" rel="noopener"
-          ><PanelsTopLeft :size="16" />Rancher console<ArrowUpRight :size="14"
-        /></a>
+        <a :href="session.rancher + '/tasks'" target="_blank" rel="noopener">
+          <Monitor :size="17" />Rancher console<ArrowUpRight :size="15" />
+        </a>
         <div class="identity">
-          <span class="avatar">{{ session.display.slice(0, 1).toUpperCase() }}</span>
+          <span class="avatar" aria-hidden="true">{{ session.display.slice(0, 1).toUpperCase() }}</span>
           <div>
-            <strong>{{ session.display }}</strong
-            ><small>{{ session.namespace }}</small>
+            <strong>{{ session.display }}</strong>
+            <small>{{ session.namespace }}</small>
           </div>
-          <button class="icon" aria-label="Sign out" title="Sign out" @click="logout">
-            <LogOut :size="16" />
+          <button class="icon" aria-label="Sign out" title="Sign out" :disabled="busy" @click="logout">
+            <LogOut :size="17" />
           </button>
         </div>
       </div>
     </aside>
-    <div class="surface">
-      <header class="topbar">
-        <span class="project-dot"></span><strong>{{ session.projectName }}</strong
-        ><span class="slash">/</span>{{ section }}
-      </header>
-      <main class="content" id="workspace-content">
-        <Studio
-          v-if="route.page === 'studio'"
-          :key="route.query.toString()"
-          :session="session"
-          :source="route.query.get('source')"
-        />
-        <TaskDetail v-else-if="route.page === 'task'" :key="route.id" :id="route.id" :session="session" />
-        <Catalog v-else-if="route.page === 'catalog'" :id="route.id" />
-        <Integrations
-          v-else-if="['activity', 'connections'].includes(route.page)"
-          :key="route.page"
-          :selected="route.query.get('item')"
-          :page="route.page"
-          :session="session"
-        />
-        <Permissions v-else-if="route.page === 'permissions'" />
-        <Automations v-else-if="route.page === 'automations'" :session="session" />
-        <div v-else class="panel">
-          <h1>Page unavailable</h1>
-          <a href="#/studio">Return to Task studio</a>
-        </div>
-      </main>
-    </div>
+    <main ref="content" class="content" id="workspace-content" :aria-label="section" tabindex="-1">
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <Studio
+        v-if="route.page === 'studio'"
+        :key="route.query.toString()"
+        :session="session"
+        :source="route.query.get('source')"
+      />
+      <TaskDetail v-else-if="route.page === 'task'" :key="route.id" :id="route.id" :session="session" />
+      <Catalog v-else-if="route.page === 'catalog'" :id="route.id" />
+      <Integrations
+        v-else-if="['activity', 'connections'].includes(route.page)"
+        :key="route.page"
+        :selected="route.query.get('item')"
+        :page="route.page"
+        :session="session"
+      />
+      <Permissions v-else-if="route.page === 'permissions'" />
+      <Automations v-else-if="route.page === 'automations'" :session="session" />
+      <div v-else class="panel">
+        <h1>Page unavailable</h1>
+        <a :href="home">Return to {{ navigation[0].title }}</a>
+      </div>
+    </main>
   </div>
 </template>

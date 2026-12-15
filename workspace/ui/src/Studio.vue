@@ -3,55 +3,76 @@ import { ref, onMounted, computed } from 'vue'
 import {
   ArrowUpRight,
   ArrowRight,
-  FileText,
-  Paperclip,
-  Feather,
-  Layers3,
-  Shapes,
+  ChartNoAxesColumn,
   ChevronRight,
+  CodeXml,
+  FileCheck2,
+  FileText,
+  Layers3,
+  MessageSquareText,
+  Paperclip,
   RotateCw,
+  Search,
+  SquarePen,
+  Timer,
 } from 'lucide-vue-next'
 import { api, useAction, when, taskTitle, taskLink, catalogLink, label } from './shared.js'
 import Status from './Status.vue'
+
 const props = defineProps({ session: Object, source: String })
 const tasks = ref([]),
   profiles = ref([]),
   request = ref(''),
   sourceItem = ref(null),
-  loading = ref(true),
+  loaded = ref(false),
+  query = ref(''),
   filter = ref('All')
 const { busy, error, act } = useAction()
-let key = crypto.randomUUID()
-const visible = computed(() =>
-  tasks.value.filter(
-    (t) =>
-      filter.value === 'All' ||
-      (filter.value === 'Mine' && t.owner === props.session.owner) ||
-      (filter.value === 'Needs input' && ['Clarifying', 'AwaitingConfirmation', 'Blocked'].includes(t.phase))
-  )
-)
-async function refresh() {
-  ;[tasks.value, profiles.value] = await Promise.all([api('tasks'), api('catalog')])
-  profiles.value = profiles.value.filter((e) => e.spec.category === 'Agent' && e.spec.enabled)
+const key = crypto.randomUUID()
+const title = (task) => taskTitle(task.request) || task.name
+const groups = computed(() => {
+  const term = query.value.trim().toLowerCase()
+  const matches = term ? tasks.value.filter((t) => title(t).toLowerCase().includes(term)) : tasks.value
+  return {
+    All: matches,
+    Mine: matches.filter((t) => t.owner === props.session.owner),
+    'Needs input': matches.filter((t) => ['Clarifying', 'AwaitingConfirmation', 'Blocked'].includes(t.phase)),
+  }
+})
+const visible = computed(() => groups.value[filter.value])
+const missingSource = computed(() => Boolean(props.source && !sourceItem.value))
+const canStart = computed(() => props.session.author && !missingSource.value && !busy.value && !!request.value.trim())
+
+function profileIcon(spec) {
+  if (spec.settings?.role === 'Elicitation') return MessageSquareText
+  if (spec.capabilities?.includes('engineering.deliver')) return CodeXml
+  if (spec.capabilities?.includes('ci.read-report')) return ChartNoAxesColumn
+  if (spec.capabilities?.includes('ci.summarize')) return FileCheck2
+  return Layers3
 }
-onMounted(() =>
-  act(async () => {
-    try {
-      await refresh()
-      if (props.source) {
-        sourceItem.value = (await api('activity')).find((e) => e.id === props.source)
-        if (!sourceItem.value) throw Error('This source item is unavailable.')
-        request.value = [sourceItem.value.title, sourceItem.value.body]
-          .filter(Boolean)
-          .join('\n\n')
-          .slice(0, 8000)
-      }
-    } finally {
-      loading.value = false
-    }
-  })
-)
+async function refresh() {
+  const [items, entries] = await Promise.all([api('tasks'), api('catalog')])
+  tasks.value = items
+  profiles.value = entries.filter((e) => e.spec.category === 'Agent' && e.spec.enabled)
+  loaded.value = true
+  // Retry a missing import, but never overwrite an edited draft on refresh.
+  if (missingSource.value) {
+    const activity = await api('activity?item=' + encodeURIComponent(props.source))
+    sourceItem.value = activity.find((e) => e.id === props.source)
+    if (!sourceItem.value) throw Error('This source item is unavailable.')
+    request.value = [sourceItem.value.title, sourceItem.value.body]
+      .filter(Boolean)
+      .join('\n\n')
+      .slice(0, 8000)
+  }
+}
+onMounted(() => act(refresh))
+function clearFilters() {
+  query.value = ''
+  filter.value = 'All'
+}
 function start() {
+  if (!canStart.value) return
   act(async () => {
     const t = await api('tasks', { request: request.value, key, source: sourceItem.value?.id || null })
     location.hash = taskLink(t.metadata.name)
@@ -59,107 +80,114 @@ function start() {
 }
 </script>
 <template>
-  <header class="page-title">
-    <h1>Task <em>studio</em></h1>
-    <p>Describe the work, inspect the proposed agent and review the result.</p>
+  <header class="page-title studio-title">
+    <h1>Task studio</h1>
+    <a class="text-link" href="/api/metrics" target="_blank" rel="noopener">
+      <ChartNoAxesColumn :size="17" />Usage metrics<ArrowUpRight :size="14" />
+    </a>
   </header>
   <div class="studio-grid">
     <div>
       <form class="composer" @submit.prevent="start">
-        <div class="composer-title">
-          <span class="square-icon small"><Feather :size="18" /></span
-          ><label for="task-request">What needs doing?</label>
-        </div>
-        <p v-if="sourceItem" class="source-tag">
-          <Paperclip :size="14" /> From {{ sourceItem.connection_name }}
-        </p>
+        <label class="composer-title" for="task-request">
+          <SquarePen :size="20" />What needs doing?
+        </label>
+        <a v-if="sourceItem" class="source-tag" :href="'#/activity?item=' + encodeURIComponent(sourceItem.id)">
+          <Paperclip :size="14" />From {{ sourceItem.connection_name }}
+        </a>
         <textarea
           id="task-request"
           v-model="request"
           maxlength="8000"
           rows="3"
-          placeholder="Describe a task for your project team…"
-          :disabled="!session.author"
+          placeholder="Describe the outcome and how to verify it…"
+          :disabled="!session.author || missingSource"
+          aria-keyshortcuts="Control+Enter Meta+Enter"
           required
+          @keydown.ctrl.enter.prevent="start"
+          @keydown.meta.enter.prevent="start"
         ></textarea>
         <div class="composer-bottom">
-          <a href="#/activity"><Paperclip :size="15" /> Import activity</a
-          ><button class="btn primary" :disabled="busy || !request.trim() || !session.author">
+          <a href="#/activity"><Paperclip :size="16" /> Import activity</a>
+          <small v-if="request.length >= 7200">{{ request.length }} / 8000</small>
+          <small v-else class="shortcut">Ctrl or ⌘ + Enter</small>
+          <button class="btn primary" :disabled="!canStart" title="Start a task (Ctrl or ⌘ + Enter)">
             Start a task <ArrowRight :size="16" />
           </button>
         </div>
+        <p v-if="!session.author" class="notice">
+          You can’t create tasks in this project. <a href="#/permissions">Check project access</a>
+        </p>
       </form>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <section class="section">
+      <p v-if="busy && missingSource" class="notice" role="status">Loading activity…</p>
+      <p v-if="error" class="error" role="alert">
+        {{ error }}
+        <button v-if="!loaded || missingSource" class="text-btn" @click="act(refresh)">Try again</button>
+        <a v-if="missingSource" href="#/activity">View activity</a>
+      </p>
+      <section class="section project-tasks" aria-labelledby="project-tasks">
         <div class="section-header">
-          <h2>Project tasks</h2>
-          <a class="text-link" href="/api/metrics" target="_blank" rel="noopener">Usage metrics <ArrowUpRight :size="14" /></a>
-          <button class="icon" aria-label="Refresh tasks" :disabled="busy" @click="act(refresh)">
+          <h2 id="project-tasks">Project tasks</h2>
+          <label class="search">
+            <Search :size="16" />
+            <input v-model="query" aria-label="Search tasks" type="search" placeholder="Search tasks" />
+          </label>
+          <button class="icon" aria-label="Refresh tasks" title="Refresh tasks" :disabled="busy" @click="act(refresh)">
             <RotateCw :size="16" />
           </button>
         </div>
-        <div class="filters" aria-label="Filter tasks">
+        <div class="filters" role="group" aria-label="Filter tasks">
           <button
-            v-for="f in ['All', 'Mine', 'Needs input']"
-            :key="f"
-            :aria-pressed="filter === f"
-            @click="filter = f"
+            v-for="(items, name) in groups"
+            :key="name"
+            :aria-pressed="filter === name"
+            @click="filter = name"
           >
-            {{ f }}
+            {{ name }} <span v-if="loaded" class="count">{{ items.length }}</span>
           </button>
         </div>
         <div class="task-list">
-          <p v-if="loading">Loading tasks…</p>
-          <p v-else-if="!visible.length" class="empty">No tasks in this view.</p>
+          <p v-if="!loaded" role="status">{{ busy ? 'Loading tasks…' : 'Tasks unavailable.' }}</p>
+          <p v-else-if="!visible.length" class="empty" role="status">
+            {{ query.trim() ? 'No matching tasks in this view.' : 'No tasks in this view.' }}
+            <button v-if="query || filter !== 'All'" class="text-btn" @click="clearFilters">
+              Clear filters
+            </button>
+          </p>
           <a v-for="t in visible" :key="t.name" :href="taskLink(t.name)" class="task-row">
-            <span class="row-icon"><FileText :size="18" /></span
-            ><span class="row-body"
-              ><strong>{{ taskTitle(t.request) }}</strong
-              ><small>{{ when(t.created) }}<template v-if="t.scheduled"> · Scheduled</template></small></span
-            ><Status :value="t.phase" /><ChevronRight :size="15" class="row-arrow"
-          /></a>
+            <component :is="t.scheduled ? Timer : t.origin ? Paperclip : FileText" :size="18" class="task-icon" />
+            <span class="row-body">
+              <strong>{{ title(t) }}</strong>
+              <small>
+                {{ t.owner === session.owner ? 'You' : t.owner }} · {{ when(t.created) }}
+                <template v-if="t.scheduled"> · Scheduled</template>
+              </small>
+            </span>
+            <Status :value="t.phase" />
+            <ChevronRight :size="16" class="row-arrow" />
+          </a>
         </div>
       </section>
     </div>
-    <aside class="studio-side">
-      <section class="profile-panel">
-        <div class="agent-art" aria-hidden="true">
-          <svg viewBox="0 0 320 88" preserveAspectRatio="xMidYMid slice">
-            <defs>
-              <pattern id="dots" width="15" height="15" patternUnits="userSpaceOnUse">
-                <circle cx="5" cy="5" r="0.8" fill="#9ebbb0" />
-              </pattern>
-            </defs>
-            <path fill="url(#dots)" d="M0 0h320v88H0z" />
-            <g stroke="#79ab94" fill="none" stroke-width="1.5">
-              <path d="M0 45h57q10 0 17-8l14-15q7-7 19-7h104q12 0 22 11l10 10q7 9 18 9h59" />
-              <path d="M0 45h85q10 0 18 8l13 12q7 8 21 8h43q12 0 20-8l31-28q9-8 23-8h66" />
-              <path d="M0 45h320" />
-            </g>
-            <g stroke="#cfe6c6" fill="#254639">
-              <circle cx="88" cy="45" r="5" />
-              <circle cx="160" cy="15" r="5" />
-              <circle cx="192" cy="72" r="5" />
-              <path d="m261 38 7 7-7 7-7-7z" fill="#e5bc80" />
-            </g>
-          </svg>
-        </div>
-        <div class="profile-inner">
-          <div class="section-header">
-            <h2>Project agents</h2>
-            <Shapes :size="18" />
-          </div>
-          <p>Inspect the profiles available to this project.</p>
-          <a v-for="e in profiles" :key="e.name" class="profile-link" :href="catalogLink(e.name)"
-            ><span class="agent-icon"><Layers3 :size="16" /></span
-            ><span
-              ><strong>{{ label(e) }}</strong
-              ><small>{{ e.spec.settings?.role || e.spec.category }}</small></span
-            ><ChevronRight :size="14"
-          /></a>
-          <a class="text-link" href="#/catalog">Explore catalog <ArrowUpRight :size="15" /></a>
-        </div>
-      </section>
+    <aside class="profile-panel" aria-labelledby="agents-heading">
+      <div class="section-header">
+        <h2 id="agents-heading">Project agents</h2>
+        <span v-if="loaded" class="count">{{ profiles.length }}</span>
+      </div>
+      <p v-if="!loaded" role="status">{{ busy ? 'Loading agents…' : 'Agents unavailable.' }}</p>
+      <p v-else-if="!profiles.length">No enabled agents in this project.</p>
+      <a v-for="e in profiles" :key="e.name" class="profile-link" :href="catalogLink(e.name)">
+        <span class="agent-icon"><component :is="profileIcon(e.spec)" :size="19" /></span>
+        <span>
+          <strong>{{ label(e) }}</strong>
+          <small>
+            {{ e.spec.settings?.role || e.spec.category }}
+            <template v-if="e.spec.version"> · {{ e.spec.version }}</template>
+          </small>
+        </span>
+        <ChevronRight :size="15" />
+      </a>
+      <a class="text-link" href="#/catalog">Explore catalog <ArrowRight :size="16" /></a>
     </aside>
   </div>
 </template>
