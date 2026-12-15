@@ -1,6 +1,38 @@
 # Project usage and budget controls
 
-In Task Studio, open **Task studio → Usage metrics**. The browser shows Prometheus text for the signed-in project's retained executor receipts. The backend checks the user's permission to list `EngineeringTask` records and reads them through the same Rancher session. A deployment or target label in the monitoring system should identify the project. Run IDs and user names stay in the task records.
+Task Studio provides a per-task usage snapshot and a Prometheus export for the current project. Both require a signed-in workspace session and permission to list `EngineeringTask` records. Each request lists the tasks through Rancher with the caller's credentials. Catalog access alone is insufficient.
+
+## Studio usage API
+
+`GET /api/usage` returns one row per nonempty `status.run` receipt, including failed runs with evidence. Rows are ordered by `status.finishedAt`, newest first. Missing or invalid completion timestamps appear last as `null`. An empty project returns `{"receipts":[]}`. An unauthenticated request returns 401 and a permission denial returns 403.
+
+In this example the executor reported input tokens and one tool call. The output token count is unknown.
+
+```json
+{
+  "receipts": [
+    {
+      "task": "ci-review-42",
+      "phase": "Succeeded",
+      "agent": "ci-summarizer",
+      "provider": "Ollama",
+      "model": "qwen2.5-coder:7b",
+      "inputTokens": 123,
+      "outputTokens": null,
+      "tools": [{"name": "read_ci_report", "count": 1}],
+      "finishedAt": "2026-12-01T10:00:00Z"
+    }
+  ]
+}
+```
+
+`task` is the Kubernetes resource name and `agent` is the profile from `status.plan.agent`. Provider and model come from the run. Missing or invalid labels become `unknown`. Tool counts group recorded invocations by name within each receipt. The response omits task text, prompts, artifacts, identities, URLs and tool arguments.
+
+Each token direction accepts a nonnegative integer, including zero. A missing or invalid count stays `null`. Count both directions for complete coverage, one for partial coverage and neither for unreported coverage. Never add the provider's total or cached token fields to these values. The snapshot supplies no cost, rate or duration estimates.
+
+## Prometheus export
+
+`GET /api/metrics` returns Prometheus text. Use a deployment or target label in the monitoring system to identify the project. Individual task IDs and user names stay out of the metric labels.
 
 | Metric | What it measures |
 | --- | --- |
@@ -10,7 +42,7 @@ In Task Studio, open **Task studio → Usage metrics**. The browser shows Promet
 
 These are **gauges over the current records**. Removing a task can reduce a value. Missing usage stays unknown. Charges, retries hidden by a provider, unrecorded runs and elicitation or Liz calls are outside this snapshot. A local provider label such as `OpenAI` identifies the API binding and carries no billing implication.
 
-The Studio serves `GET /api/metrics` to an authenticated task reader. An operator can also render the same snapshot from an authorized downstream Kubernetes context without a Studio browser session. Run from the repository root with Python 3.
+An operator can also render the same snapshot from an authorized downstream Kubernetes context without a Studio browser session. Run from the repository root with Python 3.
 
 ```sh
 kubectl -n "$PROJECT_NAMESPACE" get engineeringtasks.hybridteam.local -o json \

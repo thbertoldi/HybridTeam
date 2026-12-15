@@ -1,8 +1,10 @@
-"""Prometheus text snapshots of execution receipts visible in one project."""
+"""Studio and Prometheus views of retained executor receipts in one project."""
 
 import json
+import re
 import sys
 from collections import Counter
+from datetime import datetime, timezone
 
 
 def token_samples(run):
@@ -25,23 +27,77 @@ def label_value(value):
     return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
 
 
+def retained_runs(tasks):
+    for task in tasks or ():
+        status = task.get("status") if isinstance(task, dict) else None
+        run = status.get("run") if isinstance(status, dict) else None
+        if isinstance(run, dict) and run:
+            yield task, status, run
+
+
+def tool_names(run):
+    calls = run.get("toolCalls")
+    if isinstance(calls, list):
+        for call in calls:
+            if isinstance(call, dict):
+                yield call.get("name")
+
+
+def usage_label(value):
+    # Keep identifiers such as model:tag and vendor/model. Reject URLs and free text.
+    if isinstance(value, str) and "://" not in value and re.fullmatch(r"[\w][\w.:/+\-]*", value):
+        return value
+    return "unknown"
+
+
+def finished_time(value):
+    if isinstance(value, str) and "T" in value:
+        try:
+            finished = datetime.fromisoformat(value)
+            if finished.tzinfo is not None:
+                return finished
+        except ValueError:
+            pass
+    return None
+
+
+def usage_receipts(tasks):
+    """Return only the fields needed for the project usage view, with undated runs last."""
+    rows = []
+    for task, status, run in retained_runs(tasks):
+        meta, plan = task.get("metadata"), status.get("plan")
+        samples = dict(token_samples(run))
+        calls = Counter(usage_label(name) for name in tool_names(run))
+        finished = finished_time(status.get("finishedAt"))
+        row = {
+            "task": usage_label(meta.get("name") if isinstance(meta, dict) else None),
+            "phase": usage_label(status.get("phase")),
+            "agent": usage_label(plan.get("agent") if isinstance(plan, dict) else None),
+            "provider": usage_label(run.get("modelProvider")),
+            "model": usage_label(run.get("model")),
+            "inputTokens": samples.get("input"),
+            "outputTokens": samples.get("output"),
+            "tools": [{"name": name, "count": count} for name, count in sorted(calls.items())],
+            "finishedAt": status["finishedAt"] if finished else None,
+        }
+        rows.append((finished or datetime.min.replace(tzinfo=timezone.utc), row))
+    rows.sort(key=lambda pair: pair[0], reverse=True)
+    return [row for _, row in rows]
+
+
 def receipt_metrics(tasks):
     tokens = Counter()
     calls = Counter()
     coverage = dict.fromkeys(("complete", "partial", "unreported"), 0)
-    for task in tasks:
-        run = (task.get("status") or {}).get("run")
-        if not isinstance(run, dict) or not run:
-            continue
+    for _, _, run in retained_runs(tasks):
         samples = token_samples(run)
         level = {0: "unreported", 1: "partial", 2: "complete"}[len(samples)]
         coverage[level] += 1
         for direction, count in samples:
             key = (label_value(run.get("modelProvider")), label_value(run.get("model")), direction)
             tokens[key] += count
-        for call in run.get("toolCalls") or []:
-            if isinstance(call, dict):
-                calls[label_value(call.get("name"))] += 1
+        for name in tool_names(run):
+            calls[label_value(name)] += 1
 
     lines = [
         "# HELP hybridteam_run_receipts Retained executor receipts by token reporting coverage.",
