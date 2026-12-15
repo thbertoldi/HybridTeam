@@ -4,6 +4,8 @@ import json
 import re
 import urllib.request
 
+from case_intake import suggest_case
+
 FIELDS = ("outcome", "context", "constraints", "acceptance")
 FIT_METHOD = "engineering-delivery-v1"
 QUESTIONS = {
@@ -174,7 +176,7 @@ def verify_model(url, model, reference):
     return digest
 
 
-def elicit(spec, previous, entries, url, model):
+def elicit(spec, previous, entries, url, model, *, case_namespace=None):
     profile = entries.get("task-elicitor", {}).get("spec", {})
     model_entry = profile.get("settings", {}).get("modelEntry", "qwen-coder")
     available = {name: entries.get(name, {}).get("spec", {}) for name in
@@ -262,6 +264,10 @@ brief. Do not ask a question or introduce a new fact, permission, deliverable or
             original = "\n\n".join(human)
             materials = "" if len(human) == 1 and len(_explicit_fields(original)) == len(FIELDS) else original
             result["suggestedRequirements"] = {"source": "brief", "materials": materials[:12000]}
+            if case_namespace and result["classification"] == "engineering":
+                suggestion = suggest_case(entries, case_namespace, brief, original, result.get("acceptanceProposal", ""))
+                if suggestion:
+                    result["caseSuggestion"] = suggestion
             if len(materials) > 12000:
                 dialogue.append({"role": "assistant", "text": "Review the supporting materials. They include the first 12,000 characters of your inputs."})
         from adaptation import choices

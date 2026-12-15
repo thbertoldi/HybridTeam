@@ -49,6 +49,13 @@ spec:
                     context: {type: string, minLength: 1, maxLength: 3000}
                     constraints: {type: string, minLength: 1, maxLength: 3000}
                     acceptance: {type: string, minLength: 1, maxLength: 3000}
+                caseDecision:
+                  type: object
+                  description: Optional attribution for a suggested check. Only the confirmed brief supplies acceptance criteria.
+                  required: [suggestionId, decision]
+                  properties:
+                    suggestionId: {type: string, pattern: '^[0-9a-f]{64}$'}
+                    decision: {type: string, enum: [accepted, edited, dismissed]}
                 requirements:
                   type: object
                   required: [source]
