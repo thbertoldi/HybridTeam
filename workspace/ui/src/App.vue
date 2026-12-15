@@ -4,6 +4,7 @@ import {
   PanelsTopLeft,
   Shapes,
   Activity,
+  ChartNoAxesColumn,
   Cable,
   Workflow,
   ArrowUpRight,
@@ -18,6 +19,7 @@ import {
 import { api, useAction, useRoute } from './shared.js'
 import Brand from './Brand.vue'
 import Studio from './Studio.vue'
+import Usage from './Usage.vue'
 import TaskDetail from './TaskDetail.vue'
 import Catalog from './Catalog.vue'
 import Integrations from './Integrations.vue'
@@ -37,6 +39,7 @@ const nav = [
   { id: 'studio', title: 'Task studio', icon: PanelsTopLeft, group: 'Workspace' },
   { id: 'catalog', title: 'Agent catalog', icon: Shapes, group: 'Workspace' },
   { id: 'activity', title: 'Activity', icon: Activity, group: 'Workspace' },
+  { id: 'usage', title: 'Usage metrics', icon: ChartNoAxesColumn, group: 'Project' },
   { id: 'connections', title: 'Connections', icon: Cable, group: 'Project' },
   { id: 'automations', title: 'Automations', icon: Workflow, group: 'Project' },
   { id: 'permissions', title: 'Project access', icon: UsersRound, group: 'Project' },
@@ -176,6 +179,7 @@ watch(route, focusContent, { flush: 'post' })
         :session="session"
         :source="route.query.get('source')"
       />
+      <Usage v-else-if="route.page === 'usage' && session.readTasks !== false" />
       <TaskDetail v-else-if="route.page === 'task'" :key="route.id" :id="route.id" :session="session" />
       <Catalog v-else-if="route.page === 'catalog'" :id="route.id" />
       <Integrations
