@@ -1,6 +1,6 @@
 # Install HybridTeam with SUSE AI Factory
 
-HybridTeam 0.3.5 installs the task workflow and catalog on a cluster with a running Substrate 1.0.0, kagent 1.0.1 and a configured model. The 0.1.0 Blueprints below provide an earlier runtime foundation. A Rancher management cluster hosts the Factory and the extension. The selected target cluster hosts the application.
+HybridTeam 0.3.6 installs the task workflow and catalog on a cluster with a running Substrate 1.0.0, kagent 1.0.1 and a configured model. The 0.1.0 Blueprints below provide an earlier runtime foundation. A Rancher management cluster hosts the Factory and the extension. The selected target cluster hosts the application.
 
 ## Install the project workflow
 
@@ -22,16 +22,16 @@ HybridTeam 0.3.5 installs the task workflow and catalog on a cluster with a runn
    kubectl --context "$HYBRIDTEAM_CONTEXT" apply --server-side -f "$chart_repository"
    rm -- "$chart_repository"
    kubectl --context "$RANCHER_MANAGEMENT_CONTEXT" apply -f deploy/ai-factory/repositories/hybridteam-catalog-clusterrepo.yaml
-   kubectl --context "$RANCHER_MANAGEMENT_CONTEXT" apply -f deploy/ai-factory/blueprints/hybridteam-0.3.5.yaml
+   kubectl --context "$RANCHER_MANAGEMENT_CONTEXT" apply -f deploy/ai-factory/blueprints/hybridteam-0.3.6.yaml
    kubectl --context "$RANCHER_MANAGEMENT_CONTEXT" apply -f deploy/ai-factory/catalogs/hybridteam.yaml
    helm --kube-context "$RANCHER_MANAGEMENT_CONTEXT" upgrade --install hybridteam-rancher charts/hybridteam-rancher -n cattle-ui-plugin-system
    ```
 
 3. Use a Rancher session that can install Factory workloads. In Factory 2.4.0, the native page recognizes a global administrator or a directly bound owner of the management cluster. Grant task permissions separately in the downstream Rancher project. The workflow defaults to `hybridteam-demo`. Choose an existing namespace in the intended project. For an existing catalog installation, apply the upgraded CRDs on the target before upgrading the release. [Factory access checks](https://github.com/SUSE/aif/blob/f018b7618828d4010e16f7a8bc8aef8b503a0e1e/ui/pkg/aif-ui/utils/access.ts) · [Catalog upgrade](../../docs/catalog.md)
 
-4. In Rancher, open **SUSE AI Factory → Blueprints**, choose the **HybridTeam** catalog, select **HybridTeam v0.3.5** and click **Install**. In the wizard, enter the instance name, choose **Fleet Bundle** and the downstream cluster. In **Configuration**, review `hybridteam-catalog` and its workflow values. Review the target and submit. The catalog release installs in `hybridteam-system`.
+4. In Rancher, open **SUSE AI Factory → Blueprints**, choose the **HybridTeam** catalog, select **HybridTeam v0.3.6** and click **Install**. In the wizard, enter the instance name, choose **Fleet Bundle** and the downstream cluster. In **Configuration**, review `hybridteam-catalog` and its workflow values. Review the target and submit. The catalog release installs in `hybridteam-system`.
 
-5. Open **SUSE AI Factory → Workloads** and inspect the workload's component and target status. For an existing project workload, select **Upgrade**, choose **v0.3.5** and confirm. This revision supports optional acceptance checks from reviewed Cases and a bounded controller concurrency setting. On upgrade, apply the [EngineeringTask schema](../../charts/hybridteam-catalog/crds/engineeringtasks.yaml) on the target before confirming a Case suggestion. kagent creates a new immutable runtime revision and prepares its Substrate snapshot. Previously completed tasks retain their recorded revisions. On the target, enter **Cluster Explorer → HybridTeam** and choose the project namespace. [Task demonstration](../../lab/README.md#final-hack-week-demonstration)
+5. Open **SUSE AI Factory → Workloads** and inspect the workload's component and target status. For an existing project workload, select **Upgrade**, choose **v0.3.6** and confirm. This revision tightens Case matching and records the exact check a developer edited. On upgrade, apply the [EngineeringTask schema](../../charts/hybridteam-catalog/crds/engineeringtasks.yaml) on the target before upgrading the controller or either client. Older tasks remain readable. kagent creates a new immutable runtime revision and prepares its Substrate snapshot. Previously completed tasks retain their recorded revisions. On the target, enter **Cluster Explorer → HybridTeam** and choose the project namespace. [Task demonstration](../../lab/README.md#final-hack-week-demonstration)
 
 To select a different Ollama model for task elicitation, set the project model name, manifest digest and endpoint in the workflow values. [Intake configuration and lab results](../../docs/elicitation.md)
 

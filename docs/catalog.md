@@ -49,7 +49,7 @@ kubectl get validatingadmissionpolicybinding "$guard" -o json |
 kubectl apply -f charts/hybridteam-catalog/crds/catalogentries.yaml
 ```
 
-For upgrades to 0.3.5, apply the task schema on the target before using Case suggestions. It adds the optional `spec.caseDecision` field. Older tasks remain readable.
+Apply the task schema on the target before upgrading the controller and clients. Version 0.3.5 added optional `spec.caseDecision`. Version 0.3.6 adds `spec.caseDecision.editedCheck` for the text from the additional check editor. Older tasks remain readable. The confirmed brief is always the source of execution criteria.
 
 ```sh
 kubectl apply -f charts/hybridteam-catalog/crds/engineeringtasks.yaml
