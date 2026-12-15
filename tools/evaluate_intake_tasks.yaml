@@ -1,0 +1,119 @@
+# Synthetic expectations fixed independently of the matcher's output. Each request has
+# three owner passages in order (outcome, context, constraints). No human verdicts.
+tasks:
+  - id: count-example
+    family: count
+    kind: example
+    request: Validate a Python retry count. The value comes from a configuration file. Return only a function.
+    target: example-count-reader
+    why: A count from configuration may be zero and should distinguish a Boolean.
+  - id: count-identifier
+    family: count
+    kind: variant
+    request: Validate retry_count before starting the worker. Python loads the integer from a settings file. Return a function.
+    target: example-count-reader
+    why: The identifier and the language appear in different passages.
+  - id: count-paraphrase
+    family: count
+    kind: paraphrase
+    request: Check the number of retries in Python. The setting is a nonnegative integer. Return only a function.
+    target: example-count-reader
+    why: The same integer boundary applies when the author uses different words.
+  - id: count-near-timeout
+    family: count
+    kind: context
+    request: Validate a Python retry count. The integer is independent of the connection timeout. Return only a function.
+    target: example-count-reader
+    why: The separate timeout does not change the count contract.
+  - id: fractional-timeout
+    family: count
+    kind: counterexample
+    request: Validate a Python retry timeout. The delay may include fractional seconds. Return a function.
+    target: null
+    why: A duration permits fractions.
+  - id: count-reject-zero
+    family: count
+    kind: counterexample
+    request: Validate a Python retry count. Reject zero and all negative values. Return a function.
+    target: null
+    why: Zero violates an explicit requirement.
+  - id: count-positive-only
+    family: count
+    kind: counterexample
+    request: Validate a Python retry count. The API permits strictly positive integers only. Return a function.
+    target: null
+    why: A strictly positive value excludes zero.
+  - id: count-boolean-alias
+    family: count
+    kind: counterexample
+    request: Validate a Python retry count. The API explicitly accepts True as an alias for one retry. Return a function.
+    target: null
+    why: Rejecting True would break the supplied contract.
+  - id: unrelated-ui
+    family: count
+    kind: counterexample
+    capability: code.review
+    request: Review the user interface for contrast. A green label displays the Python retry count on white. Return accessibility feedback.
+    target: null
+    why: The task concerns presentation alone.
+
+  - id: guide-example
+    family: guide
+    kind: example
+    request: Write a migration guide. The command rename changes fetch to pull. Return plain text.
+    target: example-command-rename
+    why: Both command names can be illustrated with one argument.
+  - id: guide-inline
+    family: guide
+    kind: variant
+    request: Draft a migration guide for a command rename. The new sync command replaces mirror. Include shell examples.
+    target: example-command-rename
+    why: The guide concerns an equivalent command under a new name.
+  - id: guide-paraphrase
+    family: guide
+    kind: paraphrase
+    request: Explain how to migrate our CLI scripts. The pull command replaces fetch and keeps its arguments. Write a short guide.
+    target: example-command-rename
+    why: A before and after command example still applies.
+  - id: guide-near-flag
+    family: guide
+    kind: context
+    request: Write a migration guide for a command rename. Fetch becomes pull and the verbose flag is unchanged. Return plain text.
+    target: example-command-rename
+    why: An unchanged flag is incidental to the command transition.
+  - id: guide-flag-only
+    family: guide
+    kind: counterexample
+    request: Write a migration guide for a flag rename. The command name stays the same. Return plain text.
+    target: null
+    why: Only a flag changes.
+  - id: guide-directory
+    family: guide
+    kind: counterexample
+    request: Write a migration guide for a directory rename. The command name stays the same. Explain the path change.
+    target: null
+    why: A directory changes while the executable keeps its name.
+  - id: guide-no-rename
+    family: guide
+    kind: counterexample
+    request: Write a migration guide. Do not rename the command or change its arguments. Describe the new output format only.
+    target: null
+    why: The request explicitly excludes a command transition.
+  - id: unrelated-reference
+    family: guide
+    kind: counterexample
+    request: Write a configuration reference. Another migration guide covers the command rename. Document just the settings file.
+    target: null
+    why: The command transition is background information.
+
+# Replay the very same inputs under changed eligibility. Keep them out of relevance rates.
+controls:
+  - {id: unsigned, task: count-example, before: unsigned}
+  - {id: ambiguous, task: guide-example, before: duplicate}
+  - {id: superseded, task: count-example, before: stale}
+  - {id: revoked, task: guide-example, before: rejected}
+  - {id: foreign-project, task: count-example, before: foreign}
+  - {id: guard-unavailable, task: guide-example, before: unavailable}
+  - {id: revoked-after-offer, task: count-example, after: rejected}
+  - {id: new-review-after-offer, task: guide-example, after: reapproved}
+  - {id: project-changed-after-offer, task: count-example, after: foreign}
