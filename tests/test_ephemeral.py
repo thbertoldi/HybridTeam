@@ -1,14 +1,14 @@
 """Exercise the local trial boundary against a synthetic API. Never connect to a cluster."""
 
+import json
+import subprocess
+import sys
+import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from io import StringIO
-import json
 from pathlib import Path
-import subprocess
-import sys
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
