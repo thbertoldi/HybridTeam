@@ -304,6 +304,16 @@ test('a paused draft can be reviewed separately and a later conflict requires a 
   assert.equal(posts[0].sourceRevision, changed.sourceRevision)
 })
 
+test('a conflict on an unchanged active import keeps the server message and draft', async (t) => {
+  const { page, editor, posts, start, use } = await draft(t, [item, item], 1)
+  await editor.fill('Keep this check.')
+  await start.click()
+  await page.getByText('Check the source.', { exact: true }).waitFor()
+  assert.equal(await editor.inputValue(), 'Keep this check.')
+  assert.equal(await use.count(), 0)
+  assert.equal(posts.length, 1)
+})
+
 test('invalid revisions and missing source authority cannot silently create a task', async (t) => {
   const { page, editor, posts, start, refresh, use } = await draft(t, [
     { ...item, sourceRevision: undefined }, { ...item, sourceRevision: 'A'.repeat(64) },

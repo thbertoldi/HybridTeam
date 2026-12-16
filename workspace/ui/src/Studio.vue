@@ -138,8 +138,8 @@ function start() {
       location.hash = taskLink(t.metadata.name)
     } catch (e) {
       if (!props.source || e.status !== 409) throw e
-      needsReview.value = true
       await readSource()
+      // A catalog or task-key conflict also returns 409. Adopting the same import cannot resolve it.
       if (sourceReady.value && currentSource.value.sourceRevision === draftSource.value.sourceRevision) throw e
     }
   })

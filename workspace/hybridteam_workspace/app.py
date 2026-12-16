@@ -22,8 +22,8 @@ from .catalog import catalog_router
 from .draft_case import InvalidDraft, draft_case
 from .metrics import receipt_metrics, usage_receipts
 from .permissions import register_access
-from .rancher import Rancher, phase, task_summary
-from .sources import Sources, resolve_activity
+from .rancher import Rancher, phase, same_submission, task_summary
+from .sources import Sources, activity_revision, resolve_activity
 from .store import Store, digest, now
 
 
@@ -38,9 +38,12 @@ class Login(Input):
 
 
 class Start(Input):
-    request: str = Field(min_length=1, max_length=8000)
+    # Keep indentation and trailing lines from the editor, including pasted code.
+    model_config = ConfigDict(str_strip_whitespace=False)
+    request: str = Field(min_length=1, max_length=8000, pattern=r"\S")
     key: uuid.UUID
     source: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
+    sourceRevision: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
 
 
 class ActivityLookup(Input):
@@ -349,26 +352,58 @@ def create_app():
         except (ValueError, TypeError, AttributeError, KeyError, RecursionError) as exc:
             raise HTTPException(422, "This task has incomplete execution or review evidence.") from exc
 
+    def replay_or_conflict(user, name, body, annotations, detail):
+        # A lost creation response may be retried after the item changes or is paused.
+        # Only read an existing task through the caller's project access in this path.
+        try:
+            previous = rancher.task(user["token"], name)
+        except HTTPException as exc:
+            if exc.status_code not in (403, 404):
+                raise
+        else:
+            # Before revision support Studio trimmed requests at the API boundary.
+            request = body.request if body.sourceRevision else body.request.strip()
+            if same_submission(previous, user["owner"], request, annotations):
+                return previous
+        raise HTTPException(409, detail)
+
     @app.post("/api/tasks", status_code=201)
     def start(body: Start, user=Depends(session)):
-        annotations = {}
-        if body.source:
-            rancher.require(user["token"], "list", "engineeringtasks")
-            event = store.one("SELECT id,connection FROM activity WHERE id=?", (body.source,))
-            if not event:
-                raise HTTPException(404, "Imported activity not found.")
-            source = connection(event["connection"])
-            if not source["enabled"]:
-                raise HTTPException(409, "This connection is paused. Resume it before starting a task.")
-            if source["catalogRevision"]:
-                sources.require_revision(rancher, user["token"], source["catalogRevision"], source)
-            elif sources.validate(source["site"], source["project"], source["ref"])["kind"] != "git":
-                raise HTTPException(409, "Bind this connection to an approved activity source first.")
-            annotations = {
-                "hybridteam.local/source": body.source,
-                "hybridteam.local/connection": event["connection"],
-            }
         name = "studio-" + str(body.key)
+        if not body.source:
+            if body.sourceRevision:
+                raise HTTPException(422, "A source revision needs an imported item.")
+            return rancher.create(user["token"], user["owner"], name, body.request.strip(), {})
+
+        rancher.require(user["token"], "list", "engineeringtasks")
+        event = store.one("SELECT * FROM activity WHERE id=?", (body.source,))
+        if not event:
+            raise HTTPException(404, "Imported activity not found.")
+        annotations = {"hybridteam.local/source": body.source, "hybridteam.local/connection": event["connection"]}
+        if body.sourceRevision:
+            annotations["hybridteam.local/source-revision"] = body.sourceRevision
+        source = connection(event["connection"])
+        paused = "This connection is paused. Resume it and refresh the source before starting a task."
+        changed = "The source changed. Review the current import before starting a task."
+        if not source["enabled"]:
+            return replay_or_conflict(user, name, body, annotations, paused)
+        if not body.sourceRevision or body.sourceRevision != activity_revision(event):
+            return replay_or_conflict(user, name, body, annotations, changed)
+        if source["catalogRevision"]:
+            sources.require_revision(rancher, user["token"], source["catalogRevision"], source)
+        elif sources.validate(source["site"], source["project"], source["ref"])["kind"] != "git":
+            raise HTTPException(409, "Bind this connection to an approved activity source first.")
+
+        # Review can involve network calls. Recheck the item and connection in one
+        # local snapshot just before submission, without blocking SQLite writers on Rancher.
+        current = store.one(
+            """SELECT a.*, c.enabled, c.revision FROM activity a
+               JOIN connections c ON c.id=a.connection WHERE a.id=?""", (body.source,),
+        )
+        if not current or not current["enabled"]:
+            return replay_or_conflict(user, name, body, annotations, paused)
+        if current["revision"] != source["revision"] or activity_revision(current) != body.sourceRevision:
+            return replay_or_conflict(user, name, body, annotations, changed)
         return rancher.create(user["token"], user["owner"], name, body.request, annotations)
 
     @app.post("/api/tasks/{name}/actions")
@@ -506,7 +541,7 @@ def create_app():
 
     @app.get("/api/activity")
     def activity(item: str | None = None, user=Depends(reader)):
-        query = """SELECT a.*,c.name AS connection_name,c.site AS site FROM activity a
+        query = """SELECT a.*,c.name AS connection_name,c.site AS site,c.enabled FROM activity a
                    JOIN connections c ON a.connection=c.id"""
         if item is not None:
             events = store.rows(query + " WHERE a.id=?", (item,))
@@ -522,6 +557,8 @@ def create_app():
                 if t.get("status", {}).get("run", {}).get("taskId")
             }
         for event in events:
+            event["sourceRevision"] = activity_revision(event)
+            event["sourceEnabled"] = bool(event.pop("enabled"))
             event["refs"] = [
                 {
                     "id": ref,

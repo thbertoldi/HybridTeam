@@ -13,7 +13,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from cryptography.fernet import Fernet
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+
 from hybridteam_workspace.app import create_app
 from hybridteam_workspace.automation import Scheduler
 from hybridteam_workspace.sources import Sources
@@ -173,12 +175,16 @@ class CatalogActivity(unittest.TestCase):
         self.assertEqual(self.requests, [])
         self.rancher.create.assert_not_called()
         self.rancher.create.return_value = {"metadata": {"name": "draft"}}
-        draft = {"source": match["id"], "request": "Check the final page.",
+        activity, = self.client.get("/api/activity?item=" + match["id"]).json()
+        draft = {"source": match["id"], "sourceRevision": activity["sourceRevision"],
+                 "request": "Check the final page.",
                  "key": "4438bc76-5966-4d5f-8342-a6bc537d7762"}
         self.assertEqual(self.post("tasks", draft).status_code, 201)
         self.assertEqual(self.rancher.create.call_args.args[-1], {
             "hybridteam.local/source": match["id"], "hybridteam.local/connection": connection["id"],
+            "hybridteam.local/source-revision": activity["sourceRevision"],
         })
+        self.rancher.task.side_effect = HTTPException(404, "Missing")
         self.entry["status"]["decision"] = "Rejected"
         self.assertEqual(self.post("tasks", draft).status_code, 409)
         self.post("connections/" + connection["id"] + "/state", {"enabled": False, "revision": 1})
@@ -246,6 +252,8 @@ class CatalogActivity(unittest.TestCase):
             self.assertEqual(match["id"], f"{index:032x}")
             selected, = self.client.get("/api/activity?item=" + match["id"]).json()
             self.assertEqual(selected["id"], match["id"])
+            self.assertRegex(selected["sourceRevision"], "^[a-f0-9]{64}$")
+            self.assertIs(selected["sourceEnabled"], True)
         self.assertEqual(len(self.post("activity/resolve", {"reference": "abcdef1"}).json()), 2)
         self.assertEqual(self.post("activity/resolve", {"reference": "https://elsewhere.test/x"}).status_code, 404)
         for invalid in ["http://github.com/team/lib/pull/34", "https://token@github.com/a", "abcdef", "*"]:

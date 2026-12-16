@@ -29,6 +29,13 @@ def identifiers(text):
     return list(dict.fromkeys(v.lower() for v in RUN_REFERENCE.findall(text.replace("\r\n", "\n"))))[:15]
 
 
+def activity_revision(event) -> str:
+    """Identify the stored import, independent of draft edits and later execution status."""
+    fields = ("id", "connection", "kind", "source_key", "title", "body", "url", "recorded")
+    snapshot = ["activity-v1", *(event[key] for key in fields), json.loads(event["run_ref"])]
+    return hashlib.sha256(json.dumps(snapshot, separators=(",", ":")).encode()).hexdigest()
+
+
 def resolve_activity(store, reference):
     """Look up an imported record. A pasted link is a lookup key, never a network destination."""
     if re.fullmatch(r"[0-9a-fA-F]{7,64}", reference):

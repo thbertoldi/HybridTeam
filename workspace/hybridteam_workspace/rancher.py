@@ -9,6 +9,17 @@ from fastapi import HTTPException
 
 GROUP = "hybridteam.local"
 VERSION = GROUP + "/v1alpha1"
+SOURCE_KEYS = {"hybridteam.local/source", "hybridteam.local/connection", "hybridteam.local/source-revision"}
+
+
+def same_submission(task, owner, request, annotations) -> bool:
+    """An idempotent retry can neither attach nor drop an existing source revision."""
+    previous = task["metadata"].get("annotations") or {}
+    return (
+        task["spec"]["requestedBy"] == owner
+        and task["spec"]["request"] == request
+        and all(previous.get(key) == annotations.get(key) for key in SOURCE_KEYS.union(annotations))
+    )
 
 
 class Rancher:
@@ -135,15 +146,8 @@ class Rancher:
             if exc.status_code != 409:
                 raise
             previous = self.task(token, name)
-            if (
-                previous["spec"]["requestedBy"] != owner
-                or previous["spec"]["request"] != request
-                or any(
-                    previous["metadata"].get("annotations", {}).get(k) != v
-                    for k, v in (annotations or {}).items()
-                )
-            ):
-                raise
+            if not same_submission(previous, owner, request, metadata["annotations"]):
+                raise HTTPException(409, "This task key was already used with different text or origin.") from exc
             return previous
 
     def patch(self, token, task, fields):
@@ -214,4 +218,5 @@ def task_summary(task):
         "accepted": (status.get("evaluation") or {}).get("verdict") if current != "Processing" else None,
         "scheduled": meta.get("annotations", {}).get("hybridteam.local/automation"),
         "origin": meta.get("annotations", {}).get("hybridteam.local/source"),
+        "originRevision": meta.get("annotations", {}).get("hybridteam.local/source-revision"),
     }

@@ -18,7 +18,8 @@ const versions = computed(() => changed.value ? [props.draft, props.current] : [
           target="_blank" rel="noopener" aria-description="Opens the current import in a new tab">
           Review source <ArrowUpRight :size="14" />
         </a>
-        <button type="button" class="text-btn" :disabled="busy" @click="$emit('refresh')">
+        <button type="button" class="text-btn" :disabled="busy" @click="$emit('refresh')"
+          title="Read the latest import in Studio. Use Sync now in Connections to update it.">
           <RotateCw :size="14" />Refresh source
         </button>
       </div>
@@ -35,18 +36,20 @@ const versions = computed(() => changed.value ? [props.draft, props.current] : [
       </p>
       <p v-else-if="review" class="warning">
         <strong>{{ changed ? 'Source changed' : 'Review the source revision' }}</strong>
-        Using the current revision keeps your draft text exactly as written. Start the task separately.
+        Review the latest import. Your edits will stay in the draft. Select Start a task when ready.
       </p>
     </div>
     <div class="versions">
       <div v-for="(item, index) in versions" :key="index" class="version">
         <h2>{{ index ? 'Current source' : 'Draft source' }}</h2>
-        <code>{{ validSourceRevision(item.sourceRevision) ? item.sourceRevision : 'Unavailable' }}</code>
         <div v-if="changed" class="snapshot" tabindex="0" role="region"
           :aria-label="index ? 'Current import text' : 'Original import text'">
           <strong>{{ item.title }}</strong>
           <p v-if="item.body">{{ item.body }}</p>
+          <p v-if="item.recorded && draft.recorded !== current.recorded">Recorded {{ item.recorded }}</p>
+          <p v-if="item.url && draft.url !== current.url">{{ item.url }}</p>
         </div>
+        <code>{{ validSourceRevision(item.sourceRevision) ? item.sourceRevision : 'Unavailable' }}</code>
       </div>
     </div>
     <button v-if="review && ready" type="button" class="btn" :disabled="busy" @click="$emit('use-current')">
@@ -70,7 +73,7 @@ const versions = computed(() => changed.value ? [props.draft, props.current] : [
 .version { padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
 h2 { font-size: .83rem; }
 code { margin-top: 3px; font-size: .77rem; color: var(--muted); overflow-wrap: anywhere; }
-.snapshot { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--line); max-height: 12rem; overflow: auto; white-space: pre-wrap; }
+.snapshot { padding-block: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--line); max-height: 12rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .snapshot p { margin-top: 5px; }
 .source > .btn { margin-top: 10px; }
 @container (max-width: 510px) {

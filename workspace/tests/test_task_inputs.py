@@ -79,6 +79,8 @@ class TaskInputs(unittest.TestCase):
                 return self.source
             if name == "engineeringtasks":
                 return {"items": list(self.tasks.values())}
+            if name not in self.tasks:
+                raise HTTPException(404, "No such task")
             return deepcopy(self.tasks[name])
         self.assertEqual((method, name), ("POST", "engineeringtasks"))
         key = data["metadata"]["name"]
@@ -100,11 +102,19 @@ class TaskInputs(unittest.TestCase):
         item, = self.client.get("/api/activity").json()
         return item
 
-    def test_resync_replaces_activity_without_rewriting_the_linked_task(self):
+    def draft(self, **changes):
+        return {
+            "key": str(uuid4()), "request": "Keep the owner's edited pagination example.",
+            "source": self.original["id"], "sourceRevision": self.original["sourceRevision"], **changes,
+        }
+
+    def test_resync_requires_the_confirmed_revision_and_preserves_existing_tasks(self):
         original = self.original
         self.assertEqual(self.sync(), original)
-        request = original["title"] + "\n\n" + original["body"]
-        draft = {"key": str(uuid4()), "request": request, "source": original["id"]}
+        self.assertRegex(original["sourceRevision"], r"^[0-9a-f]{64}$")
+        self.assertIs(original["sourceEnabled"], True)
+        draft = self.draft()
+        request = draft["request"]
         created = self.post("tasks", draft, 201)
         self.fields.update(summary="Document the last page", description="Explain an empty cursor.",
                            updated="2026-01-02T00:00:00Z")
@@ -118,25 +128,131 @@ class TaskInputs(unittest.TestCase):
         self.assertEqual(self.post("tasks", draft, 201), created)
         task, = self.client.get("/api/tasks").json()
         self.assertEqual((task["origin"], task["request"]), (changed["id"], request))
+        self.assertEqual(task["originRevision"], original["sourceRevision"])
         self.assertEqual(created["metadata"]["annotations"], {
             "hybridteam.local/source": original["id"], "hybridteam.local/connection": self.connection["id"],
+            "hybridteam.local/source-revision": original["sourceRevision"],
         })
-        # A second owner-edited draft can still refer to the old text after sync.
-        stale = self.post("tasks", {**draft, "key": str(uuid4())}, 201)
-        self.assertNotEqual(stale["metadata"]["uid"], created["metadata"]["uid"])
-        self.assertEqual(stale["spec"]["request"], request)
-        self.assertEqual(stale["metadata"]["annotations"]["hybridteam.local/source"], changed["id"])
+        self.assertNotEqual(changed["sourceRevision"], original["sourceRevision"])
+        pending = self.draft()
+        with patch.object(Rancher, "create", side_effect=AssertionError("Stale request submitted")):
+            self.assertIn("source changed", self.post("tasks", pending, 409)["detail"])
+        pending["sourceRevision"] = changed["sourceRevision"]
+        confirmed = self.post("tasks", pending, 201)
+        self.assertEqual(confirmed["spec"]["request"], request)
+        self.assertEqual(confirmed["metadata"]["annotations"]["hybridteam.local/source-revision"],
+                         changed["sourceRevision"])
+        self.assertEqual(self.post("tasks", pending, 201), confirmed)
+        self.assertEqual(self.client.get("/api/tasks/" + created["metadata"]["name"]).json(), created)
+        self.assertEqual(len(self.tasks), 2)
 
-    def test_pause_blocks_new_reads_and_linked_starts_but_keeps_imports(self):
-        draft = {"key": str(uuid4()), "request": "Explain pagination.", "source": self.original["id"]}
-        task = self.post("tasks", draft, 201)
-        self.post(self.path + "/state", {"enabled": False, "revision": self.connection["revision"]})
+    def test_the_same_timestamp_or_missing_date_cannot_hide_a_content_change(self):
+        self.fields["description"] = "Add an example with a blank cursor."
+        same_time = self.sync()
+        self.assertEqual(same_time["recorded"], self.original["recorded"])
+        self.assertNotEqual(same_time["sourceRevision"], self.original["sourceRevision"])
+        self.post("tasks", self.draft(), 409)
+        self.fields["updated"] = ""
+        first = self.sync()
+        self.fields["summary"] = "Document the next cursor"
+        second = self.sync()
+        self.assertEqual((first["recorded"], second["recorded"]), ("", ""))
+        self.assertNotEqual(first["sourceRevision"], second["sourceRevision"])
+        self.post("tasks", self.draft(sourceRevision=first["sourceRevision"]), 409)
+        self.assertFalse(self.tasks)
+
+    def test_pause_blocks_new_starts_but_preserves_history_and_exact_retries(self):
+        draft = self.draft()
+        created = self.post("tasks", draft, 201)
+        paused = self.post(self.path + "/state", {"enabled": False, "revision": self.connection["revision"]})
         self.post(self.path + "/sync", {}, 409)
         self.post("activity/resolve", {"reference": "ENG-7"}, 404)
-        self.post("tasks", {**draft, "key": str(uuid4())}, 409)
+        pending = self.draft()
+        with patch.object(Rancher, "create", side_effect=AssertionError("Paused source submitted")):
+            self.assertIn("paused", self.post("tasks", pending, 409)["detail"])
+            self.assertEqual(self.post("tasks", draft, 201), created)
+            self.post("tasks", {**draft, "request": "Other text"}, 409)
         self.tracker.assert_called_once()
-        self.assertEqual(self.client.get("/api/activity", params={"item": draft["source"]}).json(), [self.original])
-        self.assertEqual(self.client.get("/api/tasks/" + task["metadata"]["name"]).json(), task)
+        current, = self.client.get("/api/activity", params={"item": draft["source"]}).json()
+        self.assertEqual(current, {**self.original, "sourceEnabled": False})
+        self.assertEqual(self.client.get("/api/tasks/" + created["metadata"]["name"]).json(), created)
+        self.post(self.path + "/state", {"enabled": True, "revision": paused["revision"]})
+        self.post("tasks", pending, 201)
+        self.assertEqual(len(self.tasks), 2)
+
+    def test_missing_or_invalid_revisions_cannot_start_a_new_linked_task(self):
+        self.post("tasks", self.draft(sourceRevision=None), 409)
+        self.post("tasks", self.draft(sourceRevision="a" * 64), 409)
+        self.post("tasks", self.draft(sourceRevision="bad"), 422)
+        self.post("tasks", self.draft(source=None), 422)
+        self.post("tasks", self.draft(source="c" * 32), 404)
+        self.post("tasks", self.draft(request=" \n\t "), 422)
+        self.assertFalse(self.tasks)
+
+    def test_preserve_indentation_and_newlines_on_creation_and_retry(self):
+        draft = self.draft(request="    use_cursor()\n    # keep indentation\n")
+        task = self.post("tasks", draft, 201)
+        self.assertEqual(task["spec"]["request"], draft["request"])
+        self.assertEqual(self.post("tasks", draft, 201), task)
+        self.post("tasks", {**draft, "request": draft["request"].strip()}, 409)
+
+    def test_read_denial_cannot_return_an_existing_record_or_submit_stale_input(self):
+        draft = self.draft()
+        self.post("tasks", draft, 201)
+        self.fields["description"] = "Updated."
+        self.sync()
+        with patch.object(Rancher, "task", side_effect=HTTPException(403, "No access")), \
+                patch.object(Rancher, "create", side_effect=AssertionError("Stale request submitted")):
+            self.assertIn("source changed", self.post("tasks", draft, 409)["detail"])
+
+    def test_retry_cannot_drop_replace_or_revise_origin_or_change_owner(self):
+        draft = self.draft()
+        task = self.post("tasks", draft, 201)
+        self.post("tasks", {**draft, "request": "Other wording"}, 409)
+        self.post("tasks", {**draft, "sourceRevision": None}, 409)
+        self.post("tasks", {**draft, "source": None, "sourceRevision": None}, 409)
+        self.fields.update(description="Explain a changed cursor.")
+        updated = self.sync()
+        self.post("tasks", {**draft, "sourceRevision": updated["sourceRevision"]}, 409)
+        self.tasks[task["metadata"]["name"]]["spec"]["requestedBy"] = "other-owner"
+        self.post("tasks", draft, 409)
+        self.assertEqual(len(self.tasks), 1)
+
+    def test_old_task_without_revision_can_be_read_and_replayed_but_never_backfilled(self):
+        draft = self.draft()
+        record = self.post("tasks", draft, 201)
+        prior = self.tasks[record["metadata"]["name"]]
+        prior["metadata"]["annotations"].pop("hybridteam.local/source-revision")
+        old = {k: v for k, v in draft.items() if k != "sourceRevision"}
+        self.assertEqual(self.post("tasks", old, 201), prior)
+        self.assertEqual(self.post("tasks", {**old, "request": " " + old["request"] + "\n"}, 201), prior)
+        self.post("tasks", draft, 409)
+        self.post("tasks", {**old, "key": str(uuid4())}, 409)
+        task, = self.client.get("/api/tasks").json()
+        self.assertEqual(task["origin"], self.original["id"])
+        self.assertIsNone(task["originRevision"])
+        self.assertEqual(self.client.get("/api/tasks/" + task["name"]).json(), prior)
+
+    def test_local_update_during_catalog_check_is_rechecked_before_submit(self):
+        check = Sources.require_revision
+
+        def update(provider, *args):
+            check(provider, *args)
+            with patch.object(Sources, "require_revision", check):
+                self.fields["description"] = "A concurrent edit."
+                self.sync()
+
+        with patch.object(Sources, "require_revision", update):
+            self.post("tasks", self.draft(), 409)
+        self.assertFalse(self.tasks)
+
+    def test_pause_during_catalog_check_is_rechecked_before_submit(self):
+        def pause(*args):
+            self.post(self.path + "/state", {"enabled": False, "revision": self.connection["revision"]})
+
+        with patch.object(Sources, "require_revision", pause):
+            self.assertIn("paused", self.post("tasks", self.draft(), 409)["detail"])
+        self.assertFalse(self.tasks)
 
     def test_a_later_run_reference_does_not_attach_a_source_to_an_existing_task(self):
         draft = {"key": str(uuid4()), "request": "Explain pagination."}
