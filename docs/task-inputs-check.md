@@ -26,6 +26,12 @@ The [revision](../workspace/hybridteam_workspace/sources.py) is a SHA-256 finger
 
 An import fingerprint identifies the normalized, bounded fields that Studio retained. The task does not archive prior provider content. Source admission and the downstream task write span separate systems. An update after the final local check cannot retract an in-flight submission. Future dispatch checks need current source eligibility as well as the recorded submission origin.
 
+## GitHub ownership and code revisions
+
+The [GitHub intake trial](github-intake-trial.md) separates the person signed in to Studio from the reporter and assignee on GitHub. Studio records the signed-in task owner. A GitHub assignment currently carries no project permission and is absent from the imported record.
+
+The fingerprint identifies the issue as imported. A commit mentioned in the request is still text. Before executing code, verify the repository and commit against the actual checkout independently.
+
 ## Repeat the browser and API checks offline
 
 Use the locked Studio Python environment, installed UI dependencies, and the project's local Playwright and Chromium. From the repository root run the following.

@@ -17,7 +17,7 @@ The next pilot uses HybridTeam to develop HybridTeam. GitHub is the first source
 
 ## Use HybridTeam on itself
 
-**First exercise.** Choose a small, reproducible HybridTeam defect from an authorized GitHub repository. A candidate is a source change between task confirmation and dispatch. The existing [GitHub reader](../workspace/hybridteam_workspace/sources.py) can import issues, commits and pull request descriptions. [Studio](task-inputs-check.md) records the chosen import at task creation. Repository checkout, code execution and publication need separate permissions.
+**First exercise.** Choose a small, reproducible HybridTeam defect from an authorized GitHub repository. A candidate is a source change between task confirmation and dispatch. The existing [GitHub reader](../workspace/hybridteam_workspace/sources.py) can import issues, commits and pull request descriptions. The [offline GitHub trial](github-intake-trial.md) shows which fields and identities survive import and replay. [Studio](task-inputs-check.md) records the chosen import at task creation. Repository checkout, code execution and publication need separate permissions.
 
 1. Confirm the issue, owner, acceptance check and a specific Git commit. Recheck source eligibility and grants at dispatch. Exercise a denied source before permitting a billable call.
 2. Evaluate Codex as a candidate executor under the same plan, permissions and receipt contract as the existing runtime. Give it a disposable checkout and a reviewed skill. Record the actual harness, model, skill revisions, file changes, commands and test results. Keep GitHub writes outside the initial exercise.
