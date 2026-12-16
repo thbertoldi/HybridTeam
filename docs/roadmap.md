@@ -20,6 +20,8 @@ This is a proposed delivery order. [Current capabilities and limits](capabilitie
 
 The first increment provides [an optional check from a reviewed Case](elicitation.md#offer-an-acceptance-check-from-a-reviewed-case). The author can accept, edit, dismiss or ignore it. Later, the engineering planner can use a compatible [approved Case with component pins](catalog.md#compose-an-executor-from-a-prior-case). These are separate contributions. A curator can [prepare an unsigned draft](case-draft.md) from an accepted, tool-free engineering delivery in Studio or offline. Automatic drafting and a human assessment of reuse quality remain open. The specialized CI planner is a separate path.
 
+The [offline reuse check](case-reuse-check.md) distinguishes a change in the confirmed brief from a match on a previously selected skill. A dismissed suggestion can still coincide with a skill match.
+
 Start with [the token-count reader](usage.md#what-hybridteam-helped-build). Its first implementation accepted a Boolean as a Python integer. The integrated fix passed eight checks. Turn that correction into an example of what the next developer should learn.
 
 1. **Capture the lesson.** With organizational memory enabled, propose a draft from the brief, actual component revisions, operations, failing example, correction, tests and owner's assessment. Record when the procedure applies and one counterexample. Remove sensitive material. A project-authorized human reviews the exact revision before reuse. Use a synthetic record for automated tests.
@@ -71,6 +73,8 @@ Transfer a reviewed procedure to a second project under an explicit sharing poli
 
 Reserve a bounded amount before a billable action. Reconcile actual usage, price revision, retries and cancellations against a durable ledger. Keep missing usage explicit. Under a hard cap, pause work with unknown exposure until a safe bound is available. Race two requests for the last allocation and replay a receipt. Only one request can reserve the funds and each charge counts once.
 
+The [offline budget trial](usage.md#offline-budget-trial) exercises competition for the last allowance, receipt replay, cancellation and provider overrun with synthetic credits.
+
 Display remaining allowance, unusual spending and cost per accepted delivery. Keep aggregate Prometheus labels low in cardinality as new measurements arrive. Keep run-level audit details in authorized records. Later correlate infrastructure, agent and tool traces in a SUSE Observability StackPack.
 
 ## P2. Qualify the runtime under load
@@ -78,6 +82,8 @@ Display remaining allowance, unusual spending and cost per accepted delivery. Ke
 Keep Python and Vue for the initial trials. The [controller](../charts/hybridteam-catalog/files/workflow.py) polls tasks and limits local concurrency. [Case adaptation](../charts/hybridteam-catalog/files/adaptation.py) examines candidates per profile. The [scheduler](../workspace/hybridteam_workspace/automation.py) and [Studio store](../workspace/hybridteam_workspace/store.py) need explicit ownership and recovery tests before adding replicas.
 
 Run `python3 tests/benchmark_planner.py` with Helm and PyYAML for a [repeatable planning baseline](../tests/benchmark_planner.py). The same code review runs with zero Cases, then with catalogs where none or all contribute compatible skills. The report covers 21 timed iterations after warmup and a separate allocation sample. It excludes retrieval over the network, physical binding checks, model calls and execution.
+
+Run `python3 -B tests/test_controller_pool.py` for an [offline burst and restart check](../tests/test_controller_pool.py). It separates queue time, replanning and a simulated executor wait at three concurrency limits. A single process and accelerated polling cannot predict cluster capacity.
 
 1. Sweep 1, 10 and 50 concurrent requests and 100, 1,000 and 5,000 Cases. Include both sparse and dense matches. Separate queue time, planning, Kubernetes calls, worker startup and inference. Record median and p95 latency, throughput, CPU, memory, failure rate, fairness and cost.
 2. Test indexed retrieval against the full candidate set for missed Cases. Compare polling with event-driven reconciliation. Exercise durable claims, per-project quotas, worker pool sizing, cancellation, retries, replica loss and storage contention.
@@ -115,6 +121,8 @@ Demonstrate a full run from a human-confirmed brief through autonomous retention
 ## X1 and X2. One task across web and desktop
 
 **X1 · Make the web journey legible from M1 onward.** Give the developer one primary action per step, a readable comparison of proposed changes, linked source evidence, a cost estimate when available and a next action on failure. Keep advanced controls inspectable. Share terminology, design tokens and accessible keyboard navigation across the Studio and Rancher surfaces. Test with a developer who has never operated the cluster.
+
+Before the trial, repeat the [keyboard walkthrough](../workspace/lab/keyboard-walkthrough.md) and the [tracker change and pause checks](task-inputs-check.md). A tracker item can change after the owner starts a draft. The current source link records the item ID without pinning its revision.
 
 Use the task list and setup flow in the next team trial.
 

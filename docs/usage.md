@@ -93,6 +93,24 @@ python3 -c 'from workspace.hybridteam_workspace.metrics import token_samples; pr
 
 The integrated helper returns `[('output', 0)]`. The first delivery also returned `('input', True)`. You can inspect the exporter and its regression tests directly. [Integrated function](../workspace/hybridteam_workspace/metrics.py) · [Regression tests](../workspace/tests/test_metrics.py)
 
+## Offline budget trial
+
+Run the [five synthetic accounting checks](../tests/test_budget_trial.py) from the repository root. They use a temporary SQLite database and independent connections. Each project starts with ten test credits. This experiment is isolated from Studio, the scheduler and model providers.
+
+```sh
+PYTHONPATH=tests python3 -B -m unittest -v test_budget_trial
+```
+
+| Event | Expected result |
+| --- | --- |
+| Interactive and scheduled submissions both ask for the last ten credits | One reservation succeeds. The other project keeps its own allowance. |
+| A request reserves seven, settles for four, then retries with six and settles for two | Four credits remain. Replaying either a reservation or its receipt cannot authorize another call or charge. Conflicting receipts fail. |
+| The owner cancels before dispatch | The reservation is released. The same attempt cannot dispatch. |
+| A dispatched request has no trustworthy receipt | Keep its allowance reserved across connections. A later bill of zero releases it. |
+| A provider bills twelve on a reservation of ten | Record a balance of minus two and deny further reservations. |
+
+The last case shows why atomic reservation alone cannot guarantee a spending ceiling. A production trial needs enforceable request bounds, versioned prices and currency, authenticated provider request IDs, recovery for missing acknowledgements and coverage on every billable path. The fixture assumes one provider account with unique receipt IDs. It does not measure costs or establish behavior across hosts.
+
 ## Roadmap
 
 | Operator question | Next capability | Acceptance |
