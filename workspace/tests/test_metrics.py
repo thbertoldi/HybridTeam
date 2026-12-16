@@ -8,10 +8,66 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from hybridteam_workspace.app import create_app
-from hybridteam_workspace.metrics import receipt_metrics, token_samples
+from hybridteam_workspace.metrics import receipt_metrics, token_samples, usage_receipts
 
 
 class ReceiptMetricsTest(unittest.TestCase):
+    def test_elapsed_time_uses_only_ordered_zoned_status_timestamps(self):
+        end = "2026-03-01T00:00:00Z"
+        for start, finish, expected in (
+            ("2026-02-28T23:59:59.999Z", end, 1),
+            ("2026-02-28T23:59:59.999999Z", end, 0),
+            ("2026-03-01T02:00:00+02:00", end, 0),
+            ("2024-02-28T23:59:59Z", "2024-03-01T00:00:00.234999Z", 86401234),
+            ("2026-02-28T23:59:59-01:00", end, None),
+            ("2026-02-29T23:59:59Z", end, None),
+            ("2026-02-28T23:59:59", end, None),
+            (end, "2026-03-01T00:00:01", None),
+            (end, "2026-03-01T00:00:02+00:75", None),
+            (end, "invalid", None), ([], end, None), (None, end, None), (end, None, None),
+        ):
+            with self.subTest(start=start, finish=finish):
+                task = {"status": {"startedAt": start, "finishedAt": finish,
+                                   "run": {"durationMs": 42, "startedAt": end, "finishedAt": end}}}
+                row, = usage_receipts([task])
+                self.assertEqual(row["durationMs"], expected)
+                if expected is not None:
+                    self.assertIs(type(row["durationMs"]), int)
+
+    def test_only_current_delivery_verdict_is_reported(self):
+        for generation, observed, evaluation in (
+            (3, 2, {"verdict": "accepted"}), (1, 2, {"verdict": "needs-work"}),
+            (None, None, {"verdict": "accepted"}), (0, 0, {"verdict": "accepted"}),
+            (True, 1, {"verdict": "accepted"}), (1, True, {"verdict": "accepted"}),
+            ("2", "2", {"verdict": "accepted"}), (2, 2, {"verdict": "approved"}),
+            (2, 2, {"verdict": []}), (2, 2, []), (2, 2, None),
+        ):
+            with self.subTest(generation=generation, observed=observed, evaluation=evaluation):
+                task = {"metadata": {"name": "private-task", "generation": generation},
+                        "spec": {"evaluation": {"verdict": "accepted"}},
+                        "status": {"phase": "Succeeded", "observedGeneration": observed,
+                                   "evaluation": evaluation, "run": {"result": "private-output"}}}
+                self.assertIsNone(usage_receipts([task])[0]["evaluation"])
+                text = receipt_metrics([task])
+                self.assertIn('hybridteam_delivery_evaluations{verdict="unreported"} 1\n', text)
+                self.assertNotIn("private", text)
+
+    def test_no_duration_sample_until_at_least_one_known_run_including_zero(self):
+        timestamp = "2026-03-01T00:00:00Z"
+        legacy = {"status": {"run": {"state": "done"}}}
+        for tasks in ([], [legacy]):
+            text = receipt_metrics(tasks)
+            self.assertNotIn("\nhybridteam_recorded_run_duration_seconds ", text)
+            self.assertIn('hybridteam_run_duration_receipts{duration="known"} 0\n', text)
+            self.assertIn(f'hybridteam_run_duration_receipts{{duration="unknown"}} {len(tasks)}\n', text)
+            for family in ("recorded_run_duration_seconds", "run_duration_receipts", "delivery_evaluations"):
+                self.assertIn(f"# TYPE hybridteam_{family} gauge\n", text)
+        zero = {"status": {"run": {"state": "done"}, "startedAt": timestamp, "finishedAt": timestamp}}
+        text = receipt_metrics([legacy, zero, {"status": {"startedAt": timestamp, "finishedAt": timestamp}}])
+        self.assertIn("hybridteam_recorded_run_duration_seconds 0.000\n", text)
+        self.assertIn('hybridteam_run_duration_receipts{duration="known"} 1\n', text)
+        self.assertIn('hybridteam_run_duration_receipts{duration="unknown"} 1\n', text)
+
     def test_reports_zero_and_excludes_overlapping_totals_and_invalid_counts(self):
         self.assertEqual(
             token_samples({"usage": {"inputTokens": 7, "outputTokens": 0, "totalTokens": 7}}),

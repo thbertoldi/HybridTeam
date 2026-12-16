@@ -4,7 +4,7 @@ import json
 import re
 import sys
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 def token_samples(run):
@@ -50,15 +50,35 @@ def usage_label(value):
     return "unknown"
 
 
-def finished_time(value):
-    if isinstance(value, str) and "T" in value:
+def zoned_time(value):
+    # fromisoformat alone normalizes invalid offsets such as +00:75.
+    if isinstance(value, str) and "T" in value and re.search(r"(?:Z|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)\Z", value):
         try:
-            finished = datetime.fromisoformat(value)
-            if finished.tzinfo is not None:
-                return finished
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is not None:
+                return parsed
         except ValueError:
             pass
     return None
+
+
+def run_readings(task, status):
+    started = zoned_time(status.get("startedAt"))
+    finished = zoned_time(status.get("finishedAt"))
+    duration_ms = None
+    if started and finished and finished >= started:
+        duration_ms = (finished - started) // timedelta(milliseconds=1)
+
+    # A new evaluation can be pending while the previous status is still visible.
+    meta = task.get("metadata")
+    generation = meta.get("generation") if isinstance(meta, dict) else None
+    observed = status.get("observedGeneration")
+    evaluation = status.get("evaluation")
+    verdict = evaluation.get("verdict") if isinstance(evaluation, dict) else None
+    if (type(generation) is not int or generation <= 0 or type(observed) is not int
+            or generation != observed or verdict not in ("accepted", "needs-work")):
+        verdict = None
+    return finished, duration_ms, verdict
 
 
 def usage_receipts(tasks):
@@ -68,7 +88,7 @@ def usage_receipts(tasks):
         meta, plan = task.get("metadata"), status.get("plan")
         samples = dict(token_samples(run))
         calls = Counter(usage_label(name) for name in tool_names(run))
-        finished = finished_time(status.get("finishedAt"))
+        finished, duration_ms, verdict = run_readings(task, status)
         row = {
             "task": usage_label(meta.get("name") if isinstance(meta, dict) else None),
             "phase": usage_label(status.get("phase")),
@@ -79,6 +99,8 @@ def usage_receipts(tasks):
             "outputTokens": samples.get("output"),
             "tools": [{"name": name, "count": count} for name, count in sorted(calls.items())],
             "finishedAt": status["finishedAt"] if finished else None,
+            "durationMs": duration_ms,
+            "evaluation": verdict,
         }
         rows.append((finished or datetime.min.replace(tzinfo=timezone.utc), row))
     rows.sort(key=lambda pair: pair[0], reverse=True)
@@ -89,7 +111,15 @@ def receipt_metrics(tasks):
     tokens = Counter()
     calls = Counter()
     coverage = dict.fromkeys(("complete", "partial", "unreported"), 0)
-    for _, _, run in retained_runs(tasks):
+    durations = dict.fromkeys(("known", "unknown"), 0)
+    evaluations = dict.fromkeys(("accepted", "needs-work", "unreported"), 0)
+    elapsed_ms = 0
+    for task, status, run in retained_runs(tasks):
+        _, duration_ms, verdict = run_readings(task, status)
+        evaluations[verdict or "unreported"] += 1
+        durations["unknown" if duration_ms is None else "known"] += 1
+        if duration_ms is not None:
+            elapsed_ms += duration_ms
         samples = token_samples(run)
         level = {0: "unreported", 1: "partial", 2: "complete"}[len(samples)]
         coverage[level] += 1
@@ -123,6 +153,25 @@ def receipt_metrics(tasks):
     )
     for tool, count in sorted(calls.items()):
         lines.append(f'hybridteam_observed_tool_calls{{tool="{tool}"}} {count}')
+    lines.extend((
+        "# HELP hybridteam_recorded_run_duration_seconds Sum of known elapsed times in retained executor receipts.",
+        "# TYPE hybridteam_recorded_run_duration_seconds gauge",
+    ))
+    if durations["known"]:
+        seconds, milliseconds = divmod(elapsed_ms, 1000)
+        lines.append(f"hybridteam_recorded_run_duration_seconds {seconds}.{milliseconds:03d}")
+    lines.extend((
+        "# HELP hybridteam_run_duration_receipts Retained executor receipts by elapsed time coverage.",
+        "# TYPE hybridteam_run_duration_receipts gauge",
+    ))
+    for duration, count in durations.items():
+        lines.append(f'hybridteam_run_duration_receipts{{duration="{duration}"}} {count}')
+    lines.extend((
+        "# HELP hybridteam_delivery_evaluations Retained executor receipts by current delivery evaluation.",
+        "# TYPE hybridteam_delivery_evaluations gauge",
+    ))
+    for verdict, count in evaluations.items():
+        lines.append(f'hybridteam_delivery_evaluations{{verdict="{verdict}"}} {count}')
     return "\n".join(lines) + "\n"
 
 
