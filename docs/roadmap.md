@@ -2,17 +2,29 @@
 
 **A developer describes the outcome once. The team can reuse what it learned, and the project controls who may act on that knowledge.** The long-term goal is a human-confirmed brief followed by autonomous planning, execution, verification and curation wherever the project allows it. An operator can inspect, stop or revoke that delegation.
 
-This is a proposed delivery order. [Current capabilities and limits](capabilities.md) and [architecture](architecture.md) describe the running product. The first two tracks can start together. A team can try the product with human review while automated decisions are still being evaluated.
+The next pilot uses HybridTeam to develop HybridTeam. GitHub is the first source to exercise and Codex is the first candidate for a real coding executor. In parallel, evaluate a deployment that can operate without Rancher. The first participating team can come from any organization. [Current capabilities](capabilities.md) and [architecture](architecture.md) describe what runs today.
 
 | Order | Outcome | Evidence that unlocks the next step |
 | --- | --- | --- |
+| First · [Use HybridTeam on itself](#use-hybridteam-on-itself) | Start from a GitHub issue and return a tested change for this repository. | A developer can inspect the source revision, instructions used, patch, test evidence and owner assessment. |
 | Now · [M1](#m1-use-one-delivery-to-improve-the-next-brief) | A previous delivery improves a second task during elicitation. | A relevant Case changes a check or plan. An irrelevant Case stays out. A person can see and reverse the change. |
-| Now · [P1](#p1-give-a-second-team-an-installable-release) | A second team installs and operates a versioned build. | A clean install, upgrade and rollback preserve task history and approval boundaries. |
+| Now · [P1](#p1-give-a-second-team-an-installable-release) | An independent team can install the build. Evaluate a Kubernetes path without Rancher alongside the current integration. | A clean install, upgrade and rollback preserve task history and approval boundaries. |
 | Next · [M2](#m2-make-experience-portable-across-agents-and-projects) | A team can reuse a procedure with a different approved executor. | A new project resolves its own capabilities, sources and grants. Revoking one stops the affected action. |
 | Next · [G1](#g1-govern-models-tools-and-spend) and [P2](#p2-qualify-the-runtime-under-load) | A project can bound spend and shared execution. | Concurrent requests respect limits. A restart or retry produces no duplicate side effect or charge. |
 | Next · [P3](#p3-run-an-integration-test-in-a-temporary-environment) | An agent can test a change in an isolated environment and return the evidence. | Success, cancellation and failure all clean up the resources owned by the run. |
 | Then · [A1 and A2](#a1-and-a2-delegate-one-decision-at-a-time) | A project can delegate individual decisions, including Case approval. | A shadow comparison precedes a limited live trial. Revocation restores human control. |
 | Throughout · [X1 and X2](#x1-and-x2-one-task-across-web-and-desktop) | Developers can finish work from their preferred client. | The same task, authority and evidence follow them across Studio, Rancher and a desktop client. |
+
+## Use HybridTeam on itself
+
+**First exercise.** Choose a small, reproducible HybridTeam defect from an authorized GitHub repository. A candidate is a source change between task confirmation and dispatch. The existing [GitHub reader](../workspace/hybridteam_workspace/sources.py) can import issues, commits and pull request descriptions. [Studio](task-inputs-check.md) records the chosen import at task creation. Repository checkout, code execution and publication need separate permissions.
+
+1. Confirm the issue, owner, acceptance check and a specific Git commit. Recheck source eligibility and grants at dispatch. Exercise a denied source before permitting a billable call.
+2. Evaluate Codex as a candidate executor under the same plan, permissions and receipt contract as the existing runtime. Give it a disposable checkout and a reviewed skill. Record the actual harness, model, skill revisions, file changes, commands and test results. Keep GitHub writes outside the initial exercise.
+3. Ask for a regression test that fails on the original revision and passes after the patch. Run it independently. Let the owner assess the result and record any rework. A successful process exit alone cannot establish acceptance.
+4. Relate a proposed Case to the task, source revision, responsible person, configured agent, actual executor and delivery evidence. Record the reviewer of the exact revision separately. After authorized human review, try the lesson on a second task and compare against a run without the lesson.
+
+**Build skills from practice.** Start with the existing `design-tests`, `review-change` and `write-documentation` entries. Turn a recurring development practice into a candidate revision with a maintainer, applicability, counterexample, required permissions and executable checks. For example, ask the executor to reproduce a defect before changing code and verify both the failing example and an unaffected path. Use sanitized examples selected for the project. Keep private conversation history, personal memory stores and credentials outside the catalog. Test withdrawal and require human review before sharing a revision.
 
 ## M1. Use one delivery to improve the next brief
 
@@ -35,11 +47,15 @@ Start with [the token-count reader](usage.md#what-hybridteam-helped-build). Its 
 
 ## P1. Give a second team an installable release
 
-Use the [Factory Blueprint](../deploy/ai-factory/README.md) and the existing kagent and Substrate path first. Package the Studio UI and API, catalog/controller, Rancher extension and optional Liz bridge. Publish a compatibility manifest tying a product version to the source commit, chart versions, image digests, CRD migrations and supported dependencies. Keep provider credentials and organizational data outside the artifacts.
+**Explore an optional Rancher integration.** The current Studio has a separate web interface and uses Rancher for sign-in, delegated schedules and access to project resources. Preserve the existing [Factory Blueprint](../deploy/ai-factory/README.md) as a working reference. Evaluate a second route from the same project API to Kubernetes with independent authentication. Keep the runtime fixed initially so the test isolates the access path.
+
+Run the same task on each path. Compare the effective identity, project membership, catalog visibility, task ownership, allowed and denied operations, revocation, receipts and Case review. Include scheduled work after the user's permission changes. A no-Rancher trial must be able to start and enforce access without a Rancher session, proxy or token. Identity provider and persistence choices remain open.
+
+Package the Studio UI and API, catalog and controller together with optional integrations. Publish a compatibility manifest tying a product version to the source commit, chart versions, image digests, CRD migrations and supported dependencies. Keep provider credentials and organizational data outside the artifacts.
 
 - Run controller, Studio, browser and Blueprint tests in CI. Build once, verify checksums, dependency licenses, SBOM, provenance and signatures, then promote those exact artifacts to an internal registry.
 - Give another team a clean-project guide, sample data, role assignments, health checks, upgrade and recovery instructions. Exercise backup and restore of task history, reviews, Studio connections and schedules. Test permission denial after rollback.
-- Qualify one SUSE team with an approved model endpoint and a low-risk engineering task. Capture onboarding time, support effort and the owner's verdict. Require a reviewed release record and rollback rehearsal before expanding distribution.
+- Qualify one independent team with an approved model endpoint and a low-risk engineering task. Capture onboarding time, support effort and the owner's verdict. Require a reviewed release record and rollback rehearsal before expanding distribution.
 
 **Shared-cluster check.** Two projects would claim 17 common objects in catalog 0.3.6. [Reproduce the overlap and review the recovery criteria](release-isolation.md) before qualifying a second installation.
 
@@ -75,7 +91,7 @@ Reserve a bounded amount before a billable action. Reconcile actual usage, price
 
 The [offline budget trial](usage.md#offline-budget-trial) exercises competition for the last allowance, receipt replay, cancellation and provider overrun with synthetic credits.
 
-Display remaining allowance, unusual spending and cost per accepted delivery. Keep aggregate Prometheus labels low in cardinality as new measurements arrive. Keep run-level audit details in authorized records. Later correlate infrastructure, agent and tool traces in a SUSE Observability StackPack.
+Display remaining allowance, unusual spending and cost per accepted delivery. Keep aggregate Prometheus labels low in cardinality as new measurements arrive. Keep run-level audit details in authorized records. Prioritize portable usage metrics, budgets and execution evidence. Defer SUSE Observability integration and its StackPack until after the independent pilot.
 
 ## P2. Qualify the runtime under load
 
