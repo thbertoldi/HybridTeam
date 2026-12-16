@@ -6,6 +6,7 @@ import { api, labels, taskLink, useAction, when } from './shared.js'
 const receipts = ref(null)
 const { busy, error, act } = useAction()
 const query = ref(''), coverage = ref(''), model = ref(''), tool = ref('')
+const evaluation = ref('')
 const details = ref(null)
 const number = new Intl.NumberFormat('en')
 const count = (value) => value == null ? 'Missing' : number.format(value)
@@ -14,6 +15,26 @@ const apiLabel = (provider) => provider === 'OpenAI' ? 'OpenAI-compatible API' :
 const pair = (run) => JSON.stringify([run.provider, run.model])
 const levels = ['Complete', 'Partial', 'Unreported']
 const level = (run) => levels[Number(run.inputTokens == null) + Number(run.outputTokens == null)]
+const outcomes = { accepted: 'Accepted', 'needs-work': 'Needs work', unreported: 'No verdict' }
+const outcome = (run) => ['accepted', 'needs-work'].includes(run.evaluation) ? run.evaluation : 'unreported'
+const measured = (ms) => Number.isSafeInteger(ms) && ms >= 0
+function elapsed(ms) {
+  if (ms == null) return 'Unknown'
+  if (ms < 1000) return number.format(ms) + ' ms'
+  return number.format(ms / 1000) + ' s'
+}
+
+const timing = computed(() => {
+  const times = receipts.value.map((row) => row.durationMs).filter(measured).sort((a, b) => a - b)
+  const n = times.length
+  if (!n) return { known: 0 }
+  const middle = Math.floor(n / 2)
+  return {
+    known: n,
+    median: n % 2 ? times[middle] : (times[middle - 1] + times[middle]) / 2,
+    p95: times[Math.ceil(n * .95) - 1],
+  }
+})
 
 function refresh() {
   act(async () => {
@@ -39,9 +60,11 @@ function totals(runs) {
 const overview = computed(() => {
   const groups = new Map(), tools = new Map()
   const counts = { Complete: 0, Partial: 0, Unreported: 0 }
+  const evaluations = { accepted: 0, 'needs-work': 0, unreported: 0 }
   let events = 0, runsWithTools = 0
   for (const run of receipts.value) {
     counts[level(run)]++
+    evaluations[outcome(run)]++
     const key = pair(run)
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(run)
@@ -55,7 +78,7 @@ const overview = computed(() => {
     key, provider: runs[0].provider, name: runs[0].model, runs: runs.length, ...totals(runs),
   })).sort((a, b) => (b.total ?? -1) - (a.total ?? -1))
   return {
-    ...totals(receipts.value), counts, models, runsWithTools, events,
+    ...totals(receipts.value), counts, models, runsWithTools, events, evaluations,
     tools: Array.from(tools, ([name, calls]) => ({ name, calls })).sort((a, b) => b.calls - a.calls),
     incomplete: counts.Partial + counts.Unreported,
     percent: Math.floor(100 * counts.Complete / (receipts.value.length || 1)),
@@ -65,6 +88,7 @@ const share = (amount, total) => (total ? 100 * amount / total : 0) + '%'
 const filtered = computed(() => {
   const text = query.value.trim().toLowerCase()
   return receipts.value.filter((run) => {
+    if (evaluation.value && outcome(run) !== evaluation.value) return false
     if (model.value && pair(run) !== model.value) return false
     if (tool.value && !run.tools.some((event) => event.name === tool.value)) return false
     if (coverage.value === 'Incomplete' && level(run) === 'Complete') return false
@@ -78,6 +102,7 @@ function showRuns(selection = {}) {
   query.value = ''
   model.value = selection.model || ''
   tool.value = selection.tool || ''
+  evaluation.value = selection.evaluation || ''
   coverage.value = selection.coverage || ''
   details.value.focus()
   details.value.scrollIntoView({ block: 'start' })
@@ -180,12 +205,35 @@ function showRuns(selection = {}) {
             <ChevronRight :size="15" />
           </button>
         </section>
+        <section class="panel delivery">
+          <div class="timing">
+            <div>
+              <h2>Run time</h2>
+              <small>Dispatch to finish · {{ timing.known }} of {{ receipts.length }} timed</small>
+            </div>
+            <dl>
+              <div><dt>Median</dt><dd>{{ elapsed(timing.median) }}</dd></div>
+              <div><dt><abbr title="95th percentile">P95</abbr></dt><dd>{{ elapsed(timing.p95) }}</dd></div>
+            </dl>
+          </div>
+          <div class="verdicts">
+            <h2>Owner evaluation</h2>
+            <div class="choices">
+              <button v-for="(title, key) in outcomes" :key="key" class="verdict"
+                :aria-pressed="evaluation === key" aria-controls="runs"
+                :disabled="!overview.evaluations[key] && evaluation !== key"
+                @click="showRuns({ evaluation: evaluation === key ? '' : key })">
+                {{ title }} <b>{{ count(overview.evaluations[key]) }}</b>
+              </button>
+            </div>
+          </div>
+        </section>
       </div>
       <section id="runs" aria-labelledby="run-details" class="runs">
         <div class="heading">
           <h2 id="run-details" ref="details" tabindex="-1">Run details</h2>
-          <small role="status">{{ filtered.length }} of {{ plural(receipts.length, 'run') }}</small>
-          <button v-if="query || coverage || model || tool" class="text-btn" @click="showRuns()">Clear filters</button>
+          <small role="status">{{ filtered.length }} of {{ plural(receipts.length, 'run') }}<template v-if="evaluation"> · {{ outcomes[evaluation] }}</template></small>
+          <button v-if="query || coverage || model || tool || evaluation" class="text-btn" @click="showRuns()">Clear filters</button>
         </div>
         <div class="tools" :class="{ 'no-tools': !overview.tools.length }">
           <label class="search">
@@ -210,7 +258,7 @@ function showRuns(selection = {}) {
         <p v-if="!filtered.length" class="empty">No runs match these filters.</p>
         <table v-else aria-labelledby="run-details">
           <thead>
-            <tr><th>Task / agent</th><th>API label / model</th><th>Input</th><th>Output</th><th>Tool events</th><th>Finished</th></tr>
+            <tr><th>Task / agent</th><th>API label / model</th><th>Input</th><th>Output</th><th>Tool events</th><th>Time / review</th><th>Finished</th></tr>
           </thead>
           <tbody>
             <tr v-for="run in filtered" :key="run.task">
@@ -225,6 +273,11 @@ function showRuns(selection = {}) {
                 <small>Tool events</small>
                 <span v-if="!run.tools.length">None</span>
                 <span v-for="event in run.tools" :key="event.name">{{ event.name }} ×&nbsp;{{ count(event.count) }}</span>
+              </td>
+              <td>
+                <small class="mobile-label">Run time / review</small>
+                {{ elapsed(measured(run.durationMs) ? run.durationMs : null) }}
+                <small :class="outcome(run)">{{ outcomes[outcome(run)] }}</small>
               </td>
               <td>
                 <small class="mobile-label">Finished</small>

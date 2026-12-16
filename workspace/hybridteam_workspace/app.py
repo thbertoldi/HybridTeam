@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .automation import INTERVALS, Scheduler, approved_request, contract
 from .catalog import catalog_router
+from .draft_case import InvalidDraft, draft_case
 from .metrics import receipt_metrics, usage_receipts
 from .permissions import register_access
 from .rancher import Rancher, phase, task_summary
@@ -71,6 +72,17 @@ class CaseDecision(Input):
     suggestionId: str = Field(pattern="^[0-9a-f]{64}$")
     decision: Literal["accepted", "edited", "dismissed"]
     editedCheck: str | None = Field(default=None, min_length=1, max_length=3000)
+
+
+class CasePreview(Input):
+    uid: str = Field(min_length=1, max_length=128)
+    revision: str = Field(min_length=1, max_length=128)
+    optIn: bool = Field(strict=True)
+    name: str = Field(min_length=1, max_length=63)
+    version: str = Field(min_length=1, max_length=64)
+    lesson: str = Field(min_length=1, max_length=240)
+    applicability: str = Field(min_length=1, max_length=240)
+    counterexample: str = Field(min_length=1, max_length=240)
 
 
 class TaskAction(Input):
@@ -198,8 +210,10 @@ def create_app():
         }
 
     def require_workspace(token):
-        if not rancher.permitted(token, "list", "engineeringtasks") and not rancher.permitted(token, "list", "catalogentries"):
+        read_tasks = rancher.permitted(token, "list", "engineeringtasks")
+        if not read_tasks and not rancher.permitted(token, "list", "catalogentries"):
             raise HTTPException(403, "Read access to this project's tasks or catalog is required.")
+        return read_tasks
 
     register_access(app, rancher, session, os.environ.get("HT_CATALOG_RELEASE", "hybridteam-catalog"))
 
@@ -279,9 +293,15 @@ def create_app():
 
     @app.get("/api/session")
     def me(user=Depends(session)):
-        require_workspace(user["token"])
+        token = user["token"]
+        read_tasks = require_workspace(token)
         return {
-            "readTasks": rancher.permitted(user["token"], "list", "engineeringtasks"),
+            "readTasks": read_tasks,
+            "editTasks": (
+                read_tasks and rancher.permitted(token, "get", "engineeringtasks")
+                and rancher.permitted(token, "patch", "engineeringtasks")
+            ),
+            "proposeCases": read_tasks and rancher.permitted(token, "create", "catalogentries"),
             **project_info(),
             "owner": user["owner"],
             "display": user["display"],
@@ -309,6 +329,25 @@ def create_app():
     @app.get("/api/tasks/{name}")
     def get_task(name: str, user=Depends(session)):
         return rancher.task(user["token"], name)
+
+    @app.post("/api/tasks/{name}/case-draft")
+    def preview_case(name: str, body: CasePreview, user=Depends(reader)):
+        token = user["token"]
+        rancher.require(token, "create", "catalogentries")
+        task = rancher.task(token, name)
+        meta = task["metadata"]
+        if (meta.get("namespace") != namespace or meta.get("name") != name
+                or meta.get("uid") != body.uid or meta.get("resourceVersion") != body.revision):
+            raise HTTPException(409, "The source task changed. Review the delivery again.")
+        try:
+            return draft_case(
+                task, opt_in=body.optIn, name=body.name, version=body.version, lesson=body.lesson,
+                applicability=body.applicability, counterexample=body.counterexample,
+            )
+        except InvalidDraft as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (ValueError, TypeError, AttributeError, KeyError, RecursionError) as exc:
+            raise HTTPException(422, "This task has incomplete execution or review evidence.") from exc
 
     @app.post("/api/tasks", status_code=201)
     def start(body: Start, user=Depends(session)):

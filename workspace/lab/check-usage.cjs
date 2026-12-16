@@ -175,3 +175,34 @@ test('failed requests, retry, empty project and catalog-only access', async (t) 
   await denied.waitForURL('**/#/catalog')
   assert.equal(await denied.getByRole('link', { name: 'Usage metrics' }).count(), 0)
 })
+
+test('elapsed time and owner decisions remain distinct from successful execution', async (t) => {
+  const runs = receipts.slice(0, 6).map((run, i) => ({
+    ...run,
+    evaluation: ['accepted', 'needs-work', 'accepted', null, null, null][i],
+    durationMs: [2000, 0, 7400, 350, null, -50][i],
+  }))
+  const p = await studio(t, [{ json: { receipts: runs } }, { json: { receipts: [
+    { ...receipts[0], durationMs: 50 }, receipts[1], receipts[2],
+  ] } }, { json: { receipts: [receipts[0]] } }])
+  await p.goto(origin + '/#/usage')
+  await p.locator('tbody').waitFor()
+  const times = p.locator('.timing dd')
+  assert.deepEqual(await times.allTextContents(), ['1.175 s', '7.4 s'])
+  assert.match(await p.locator('.timing small').innerText(), /4 of 6 timed/)
+  assert.deepEqual(await p.locator('.verdict b').allTextContents(), ['2', '1', '3'])
+  await p.getByRole('button', { name: 'Needs work 1' }).press('Enter')
+  await p.locator('#run-details:focus').waitFor()
+  assert.equal(await p.locator('tbody tr').count(), 1)
+  assert.match(await p.locator('tbody tr').innerText(), /0 ms.*Needs work.*Completed/s)
+  await p.getByRole('button', { name: 'Clear filters' }).press('Enter')
+  await p.getByRole('button', { name: 'No verdict 3' }).click()
+  assert.equal(await p.locator('tbody tr').count(), 3)
+  assert.match(await p.locator('tbody tr').last().innerText(), /Unknown.*No verdict/s)
+  await p.getByRole('button', { name: 'Refresh' }).click()
+  await p.getByText('1 of 3 timed', {exact: false}).waitFor()
+  assert.deepEqual(await times.allTextContents(), ['50 ms', '50 ms'])
+  await p.getByRole('button', { name: 'Refresh' }).click()
+  await p.getByText('0 of 1 timed', {exact: false}).waitFor()
+  assert.deepEqual(await times.allTextContents(), ['Unknown', 'Unknown'])
+})

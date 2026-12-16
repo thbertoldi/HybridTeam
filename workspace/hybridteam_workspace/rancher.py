@@ -189,24 +189,29 @@ class Rancher:
 
 def phase(task):
     status, meta = task.get("status", {}), task["metadata"]
-    if meta.get("generation") != status.get("observedGeneration"):
+    generation, observed = meta.get("generation"), status.get("observedGeneration")
+    if type(generation) is not int or generation < 1 or type(observed) is not int or observed != generation:
         return "Processing"
     return status.get("phase", "Processing")
 
 
 def task_summary(task):
     spec, meta, status = task["spec"], task["metadata"], task.get("status", {})
+    current = phase(task)
+    run, plan = status.get("run"), status.get("plan") or {}
     return {
         "name": meta["name"],
         "uid": meta["uid"],
         "request": spec["request"],
         "owner": spec["requestedBy"],
         "created": meta["creationTimestamp"],
-        "phase": phase(task),
-        "agent": (status.get("plan") or {}).get("agent"),
+        "phase": current,
+        "hasRun": isinstance(run, dict) and bool(run) and current in ("Succeeded", "Failed"),
+        "planReady": current == "Planned" and plan.get("ready") is True,
+        "agent": plan.get("agent"),
         "executionId": status.get("executionId"),
         "runtimeAgent": (status.get("run") or {}).get("agent"),
-        "accepted": (status.get("evaluation") or {}).get("verdict"),
+        "accepted": (status.get("evaluation") or {}).get("verdict") if current != "Processing" else None,
         "scheduled": meta.get("annotations", {}).get("hybridteam.local/automation"),
         "origin": meta.get("annotations", {}).get("hybridteam.local/source"),
     }

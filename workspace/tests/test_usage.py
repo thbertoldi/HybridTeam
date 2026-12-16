@@ -1,20 +1,18 @@
 """Offline checks for the Studio usage API and its Prometheus counterpart."""
 
-from collections import Counter
 import json
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from collections import Counter
+from pathlib import Path
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-
 from hybridteam_workspace.app import create_app
 from hybridteam_workspace.metrics import receipt_metrics, usage_receipts
-
 
 SAMPLE = Path(__file__).resolve().parents[2] / "docs/examples/usage-reader-receipt.json"
 

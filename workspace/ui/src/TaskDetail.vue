@@ -14,6 +14,7 @@ import {
 } from 'lucide-vue-next'
 import { api, useAction, fieldNames, taskPhase, taskTitle, catalogLink, when } from './shared.js'
 import Status from './Status.vue'
+import CaseDraft from './CaseDraft.vue'
 const props = defineProps({ id: String, session: Object })
 const task = ref(null),
   names = ref({}),
@@ -30,6 +31,11 @@ const mine = computed(() => task.value?.spec.requestedBy === props.session.owner
   run = computed(() => status.value.run)
 const editable = computed(
   () => mine.value && ['AwaitingConfirmation', 'Blocked', 'Planned'].includes(phase.value)
+)
+const canDraft = computed(() =>
+  props.session.proposeCases === true && phase.value === 'Succeeded' &&
+  status.value.evaluation?.verdict === 'accepted' && status.value.classification === 'engineering' &&
+  plan.value?.adaptation?.memory === 'enabled' && run.value?.toolCalls?.length === 0
 )
 const options = computed(() => status.value.executorChoices || { agents: {}, skills: {} })
 const offer = computed(() => status.value.caseSuggestion)
@@ -372,6 +378,7 @@ function change(action, fields = {}) {
             ><button class="btn" :disabled="busy">Save evaluation</button>
           </form>
         </section>
+        <CaseDraft v-if="canDraft" :key="task.metadata.uid + ':' + task.metadata.resourceVersion" :task="task" />
       </div>
       <aside class="detail-side">
         <section class="panel config">
@@ -390,7 +397,7 @@ function change(action, fields = {}) {
               <p v-else>Composed from the project catalog. No Case contributed to this proposal.</p>
               <p v-if="plan.adaptation.case">Retained: {{ plan.adaptation.retained.join(', ') || 'none' }}.
                 Added: {{ plan.adaptation.added.join(', ') || 'none' }}. Omitted: {{ plan.adaptation.omitted.join(', ') || 'none' }}.</p>
-              <small>Required capabilities · {{ plan.requiredCapabilities.join(', ') }}</small>
+              <small>Required capabilities · {{ (plan.requiredCapabilities || []).join(', ') }}</small>
             </template>
             <ul v-if="plan.gaps?.length" class="notice">
               <li v-for="g in plan.gaps" :key="g">{{ g }}</li>
