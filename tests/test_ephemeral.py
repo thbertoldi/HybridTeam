@@ -7,8 +7,9 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -224,13 +225,28 @@ class FakeCluster:
                 meta["uid"] = "replacement"
             if body["preconditions"] != {k: meta[k] for k in ("uid", "resourceVersion")}:
                 raise kube.TrialError("Conflict")
-            if self.fault != "stuck":
+            if self.fault == "exit-before-delete":
+                raise SystemExit("Process lost during cleanup")
+            if self.fault == "lost-delete-pending":
+                meta["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+            elif self.fault != "stuck":
                 self.namespace = self.job = self.pod = None
+            if self.fault in ("lost-delete", "lost-delete-pending"):
+                raise TimeoutError()
+            if self.fault == "exit-after-delete":
+                raise SystemExit("Process lost during cleanup")
             return {}
         raise AssertionError("Unexpected API request")
 
 
 class TrialLifecycleTest(unittest.TestCase):
+    def run_cli(self, api, handlers, output):
+        with patch("ephemeral.Trial", return_value=api.trial), patch("ephemeral.tempfile.TemporaryDirectory"), \
+                patch("ephemeral.subprocess.check_output", return_value=api.trial.revision), \
+                patch("ephemeral.signal.signal", side_effect=handlers.__setitem__), \
+                patch("ephemeral.LocalKind", return_value=api), redirect_stdout(output):
+            return pilot.main(["--task", "task", "--owner", "team", "--run"])
+
     def test_sigterm_during_namespace_creation_still_records_and_cleans_the_uid(self):
         trial = pilot.Trial("task", "team", "a" * 40)
         api = FakeCluster(trial)
@@ -243,10 +259,9 @@ class TrialLifecycleTest(unittest.TestCase):
                 handlers[pilot.signal.SIGTERM]()
             return response
 
-        with patch.object(api, "request", side_effect=interrupt), patch("ephemeral.Trial", return_value=trial), \
-                patch("ephemeral.signal.signal", side_effect=handlers.__setitem__), \
-                patch("ephemeral.LocalKind", return_value=api), redirect_stdout(StringIO()) as output:
-            code = pilot.main(["--task", "task", "--owner", "team", "--run"])
+        output = StringIO()
+        with patch.object(api, "request", side_effect=interrupt):
+            code = self.run_cli(api, handlers, output)
         receipt = json.loads(output.getvalue().splitlines()[-1])
         self.assertEqual(code, 130)
         self.assertEqual(receipt["setup"]["state"], "cancelled")
@@ -314,3 +329,68 @@ class TrialLifecycleTest(unittest.TestCase):
                 self.assertEqual(receipt["cleanup"]["state"], "unconfirmed")
                 self.assertEqual([w[0] for w in api.writes].count("delete"), 1)
                 self.assertIsNotNone(api.namespace)
+
+    def inspect_namespace(self, server, name):
+        """Give a new read-only client the current server snapshot and only the recorded name."""
+        self.assertEqual(name, server.trial.name)
+        reader = Mock(spec_set=["request"])
+        reader.request.return_value = FakeCluster.listed("Namespace", server.namespace)
+        current = pilot.read_namespace(reader, SimpleNamespace(name=name))
+        reader.request.assert_called_once_with(pilot.NAMESPACES + "?fieldSelector=metadata.name%3D" + name)
+        self.assertEqual([w[0] for w in server.writes], ["create", "create", "delete"])
+        self.assertEqual(server.writes[-1][2]["preconditions"], {"uid": "ns-id", "resourceVersion": "2"})
+        return current
+
+    def test_lost_delete_response_leaves_an_unconfirmed_receipt_even_if_absent_later(self):
+        for fault in ("lost-delete", "lost-delete-pending"):
+            with self.subTest(fault=fault):
+                api = FakeCluster(pilot.Trial("task", "team", "a" * 40))
+                api.fault = fault
+                output = StringIO()
+                self.assertEqual(self.run_cli(api, {}, output), 2)
+                _, receipt = map(json.loads, output.getvalue().splitlines())
+                self.assertEqual(receipt["test"]["state"], "passed")
+                self.assertEqual(receipt["cleanup"], {"state": "unconfirmed", "reason": "TimeoutError"})
+                current = self.inspect_namespace(api, receipt["namespace"])
+                if fault == "lost-delete":
+                    self.assertIsNone(current)
+                else:
+                    api.trial.verify(current, "Namespace", receipt["setup"]["namespaceUID"])
+                    self.assertIn("deletionTimestamp", current["metadata"])
+
+    def test_incomplete_follow_up_read_cannot_confirm_absence(self):
+        api, receipt = self.simulate("lost-delete")
+        reader = Mock(spec_set=["request"])
+        reader.request.return_value = {"kind": "NamespaceList", "items": [], "metadata": {"continue": "next"}}
+        with self.assertRaisesRegex(kube.TrialError, "full Namespace inventory"):
+            pilot.read_namespace(reader, SimpleNamespace(name=receipt["namespace"]))
+        reader.request.assert_called_once_with(pilot.NAMESPACES + "?fieldSelector=metadata.name%3D" + api.trial.name)
+
+    def test_same_name_and_trial_labels_cannot_authorize_a_replacement_after_lost_response(self):
+        api, receipt = self.simulate("lost-delete")
+        self.assertIsNone(api.namespace)
+        api.namespace = api.trial.namespace()
+        api.namespace["metadata"].update(uid="replacement", resourceVersion="3")
+        current = self.inspect_namespace(api, receipt["namespace"])
+        with self.assertRaisesRegex(kube.TrialError, "Unverified Namespace"):
+            api.trial.verify(current, "Namespace", receipt["setup"]["namespaceUID"])
+        self.assertEqual(api.namespace["metadata"]["uid"], "replacement")
+
+    def test_process_loss_during_delete_leaves_only_the_plan_without_a_creation_uid(self):
+        for fault in ("exit-before-delete", "exit-after-delete"):
+            with self.subTest(fault=fault):
+                api = FakeCluster(pilot.Trial("task", "team", "a" * 40))
+                api.fault = fault
+                output = StringIO()
+                with self.assertRaisesRegex(SystemExit, "Process lost during cleanup"):
+                    self.run_cli(api, {}, output)
+                plan, = output.getvalue().splitlines()
+                meta = json.loads(plan)["namespace"]["metadata"]
+                self.assertNotIn("uid", meta)
+                current = self.inspect_namespace(api, meta["name"])
+                if fault == "exit-after-delete":
+                    self.assertIsNone(current)
+                else:
+                    self.assertEqual(current["metadata"]["uid"], "ns-id")
+                    with self.assertRaisesRegex(kube.TrialError, "Unverified Namespace"):
+                        api.trial.verify(current, "Namespace", meta.get("uid"))

@@ -38,7 +38,20 @@ An executed trial exits with 0 only after the checks pass and cleanup is confirm
 
 The [cluster adapter](../tools/ephemeral_kube.py) never adopts an existing namespace. Before deletion the lifecycle checks the recorded namespace UID, trial labels, task, owner, revision, expiry and the Job and Pod ownership chain. It refuses unexpected objects, allowing Kubernetes lifecycle events, the default service account and root CA ConfigMap created for the new namespace. It sends a single [conditional namespace delete](https://kubernetes.io/docs/reference/kubernetes-api/definitions/preconditions-v1-meta/) with the creation UID and freshly read resource version. A conflict never triggers a delete by name alone.
 
-If cleanup is unconfirmed, preserve both lines and have the lab operator inspect the exact namespace, UID, annotations and remaining resources. Never delete a namespace based on its prefix. A retry uses a new name. The pilot never removes finalizers or sweeps old namespaces.
+## Review interrupted cleanup
+
+Keep the plan and any final receipt. A lost delete response leaves cleanup `unconfirmed` even if deletion took effect. If the process exits during cleanup, the plan may be the only record. It has the name and trial metadata but lacks the creation UID.
+
+Have the lab operator make an independent, read-only check of the exact name on the original target. Record the observation separately and leave the original receipt unchanged.
+
+| Observation | Operator action |
+| --- | --- |
+| A complete read confirms absence | Record when absence was observed. No further deletion is needed. |
+| The original UID remains, even if terminating | Review ownership, annotations, remaining resources and finalization. Do not retry deletion automatically. |
+| A different UID has the same name | Leave the replacement untouched, even if every trial label matches. |
+| A namespace remains without a trusted creation UID, or the read fails or is incomplete | Keep cleanup unresolved for human review. Never infer ownership from the current UID, prefix or labels. |
+
+A retry uses a fresh name. The pilot never removes finalizers or sweeps old namespaces.
 
 ## Limits and regression tests
 
@@ -46,7 +59,7 @@ SIGINT and SIGTERM request cancellation after the current bounded operation. Cle
 
 The inventory check and namespace deletion are separate requests. The namespace resource version cannot protect against another writer creating a child concurrently. Reserve the trial namespace exclusively for this process. The fixed Job makes no network requests. There is no network policy or guarantee of isolation against hostile workloads. The pilot offers no custom workload, remote target, cloud provisioning or task approval.
 
-Run the checks without a cluster.
+Run the checks without a cluster. The [lifecycle tests](../tests/test_ephemeral.py) inject a timeout or simulated process exit during deletion and use a fresh fake client for the follow-up read. They exercise the inspection procedure in memory. Durable recovery would require a persisted creation record and an independent cleanup controller.
 
 ```sh
 python3 -m unittest discover -s tests -p 'test_ephemeral*.py'
