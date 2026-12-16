@@ -122,7 +122,7 @@ Demonstrate a full run from a human-confirmed brief through autonomous retention
 
 **X1 · Make the web journey legible from M1 onward.** Give the developer one primary action per step, a readable comparison of proposed changes, linked source evidence, a cost estimate when available and a next action on failure. Keep advanced controls inspectable. Share terminology, design tokens and accessible keyboard navigation across the Studio and Rancher surfaces. Test with a developer who has never operated the cluster.
 
-Before the trial, repeat the [keyboard walkthrough](../workspace/lab/keyboard-walkthrough.md) and the [tracker change and pause checks](task-inputs-check.md). A tracker item can change after the owner starts a draft. The current source link records the item ID without pinning its revision.
+Before the trial, repeat the [keyboard walkthrough](../workspace/lab/keyboard-walkthrough.md) and the [tracker change and pause checks](task-inputs-check.md). Studio now records the chosen import revision and preserves edits during source review. Next, check eligibility again at dispatch and test changes that have not yet reached the local import.
 
 Use the task list and setup flow in the next team trial.
 
