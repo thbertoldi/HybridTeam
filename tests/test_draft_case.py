@@ -27,7 +27,7 @@ CURATION = {"opt_in": True, "name": "retry-counts", "version": "1.0.0",
             "applicability": "Python integer counts.", "counterexample": "A duration can include fractions."}
 
 
-class DraftCaseTest(unittest.TestCase):
+class AcceptedRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         output = subprocess.check_output(["helm", "template", "trial", str(CHART), "--set", "workflow.enabled=true"])
@@ -41,9 +41,9 @@ class DraftCaseTest(unittest.TestCase):
 
     def setUp(self):
         self.entries = deepcopy(self.catalog)
-        self.fit = {"classification": "engineering", "capabilities": ["code.review"], "gaps": []}
+        self.fit = {"classification": "engineering", "capabilities": [self.capability], "gaps": []}
         self.spec = {"action": "run", "requestedBy": "private-owner", "request": "private-request",
-                     "brief": {"outcome": "Review the retry count.", "context": "private-context",
+                     "brief": {"outcome": self.outcome, "context": "private-context",
                                "constraints": "Use supplied text.", "acceptance": "private-check"},
                      "requirements": {"source": "brief", "materials": "private-materials"},
                      "evaluation": {"verdict": "accepted", "comment": "private-comment"}}
@@ -57,6 +57,7 @@ class DraftCaseTest(unittest.TestCase):
                     "modelEndpoint": "private-endpoint"}
 
         plan = engineering_plan(self.spec, self.fit, self.entries, binding, "enabled")
+        namespace = self.entries[plan["agent"]]["metadata"]["namespace"]
         uid = "synthetic-task-uid"
         execution = "ht-" + hashlib.sha256((uid + plan["fingerprint"]).encode()).hexdigest()[:22]
         turn = {"task_id": "private-substrate-task", "state": "TASK_STATE_COMPLETED",
@@ -64,12 +65,17 @@ class DraftCaseTest(unittest.TestCase):
         with patch("run_substrate.resolve", return_value=plan["runtimeBinding"]), \
                 patch("run_substrate.send_task", return_value=("private-session", turn)), \
                 patch("run_substrate.rpc", return_value={}):
-            receipt = run_task(self.spec, plan, "hybridteam-demo", execution)
+            receipt = run_task(self.spec, plan, namespace, execution)
         self.task = {"apiVersion": "hybridteam.local/v1alpha1", "kind": "EngineeringTask",
-                     "metadata": {"name": "private-task", "uid": uid, "namespace": "hybridteam-demo", "generation": 4},
+                     "metadata": {"name": "private-task", "uid": uid, "namespace": namespace, "generation": 4},
                      "spec": self.spec, "status": {"phase": "Succeeded", "classification": "engineering",
                      "observedGeneration": 4, "executionId": execution, "plan": plan, "run": receipt,
                      "evaluation": {**self.spec["evaluation"], "by": self.spec["requestedBy"], "at": "2026-01-01T00:00:00Z"}}}
+
+
+class DraftCaseTest(AcceptedRun):
+    capability = "code.review"
+    outcome = "Review the retry count."
 
     def cli(self, source, payload=None, opt_in=True):
         args = [sys.executable, "-B", str(TOOL), source]
@@ -190,6 +196,103 @@ class DraftCaseTest(unittest.TestCase):
         except ImportError:
             self.skipTest("Optional schema checker unavailable")
         jsonschema.validate(draft_case.draft_case(self.task, **CURATION), self.schema)
+
+
+class LessonReuseTest(AcceptedRun):
+    """Exercise the same captured revision as an intake rule and a planning hint."""
+
+    capability = "code.revise"
+    outcome = "Implement a Python token count reader."
+
+    @classmethod
+    def setUpClass(cls):
+        import evaluate_intake as replay
+
+        cls.replay = replay
+        cls.chart = replay.render()
+        cls.catalog = {entry["metadata"]["name"]: entry for entry in cls.chart["entries"]}
+        tasks = yaml.safe_load(replay.SUITES["original"].read_text())["tasks"]
+        cls.tasks = {task["id"]: task for task in tasks}
+
+    def setUp(self):
+        super().setUp()
+        self.case = draft_case.draft_case(self.task, **CURATION)
+        self.assertNotIn("status", self.case)
+        # A curator adds the optional rule before any synthetic review.
+        target = self.tasks["count-example"]["target"]
+        source, = (c for c in self.chart["examples"] if c["metadata"]["name"] == target)
+        self.case["spec"]["settings"].update(source["spec"]["settings"])
+
+    def trial(self, name="count-example", mode="suggest", before="current", after=None):
+        task = self.tasks[name]
+        trial = self.replay.Trial({**self.chart, "examples": [self.case]}, task, before)
+        # Other controller tests may have imported workflow for a different project.
+        namespace = self.replay.NAMESPACE
+        with patch.multiple(self.replay.workflow, NAMESPACE=namespace,
+                            API=f"/apis/hybridteam.local/v1alpha1/namespaces/{namespace}"):
+            return trial.run(task["request"], mode, after or before)
+
+    def test_choice_credit_is_independent_of_retaining_the_same_skill(self):
+        off, on = self.trial(mode="off"), self.trial()
+        self.assertEqual(off["inputDigests"], on["inputDigests"])
+        self.assertEqual(off["draftDigest"], on["draftDigest"])
+        self.assertIsNone(off["offer"])
+        baseline = off["plans"]["ignore"]
+        self.assertNotIn("caseDecision", baseline)
+        self.assertIsNone(baseline["plan"]["adaptation"]["case"])
+        offer = on["offer"]
+        self.assertEqual(offer["case"]["name"], self.case["metadata"]["name"])
+        self.assertNotIn("componentVersions", offer["case"])
+        combined = baseline["brief"]["acceptance"] + "\n" + offer["acceptance"]
+        self.assertEqual(on["plans"]["accepted"]["brief"]["acceptance"], combined)
+        self.assertEqual(on["plans"]["edited"]["brief"]["acceptance"], combined + " Include a short example.")
+        for branch, used in (("accepted", True), ("edited", True), ("dismissed", False),
+                             ("unrelatedEdit", False), ("ignore", None)):
+            with self.subTest(branch=branch):
+                status = on["plans"][branch]
+                if used is None:
+                    self.assertNotIn("caseDecision", status)
+                else:
+                    self.assertEqual(status["caseDecision"], {
+                        "decision": "edited" if branch == "unrelatedEdit" else branch,
+                        "suggestionId": offer["id"], "used": used})
+                acceptance = status["brief"]["acceptance"]
+                self.assertEqual(offer["acceptance"] in acceptance, bool(used))
+                if branch in ("dismissed", "ignore"):
+                    self.assertEqual(status["brief"], baseline["brief"])
+                plan = status["plan"]
+                self.assertEqual(plan["agent"], baseline["plan"]["agent"])
+                self.assertEqual(plan["components"], baseline["plan"]["components"])
+                self.assertFalse(plan["destinationAccess"])
+                adaptation = plan["adaptation"]
+                self.assertIn("revise-code", adaptation["retained"])
+                for key in ("uid", "generation", "version", "approvedBy"):
+                    self.assertEqual(adaptation["case"][key], offer["case"][key])
+                for key in ("componentVersions", "reference"):
+                    self.assertEqual(adaptation["case"][key], self.case["spec"][key])
+
+    def test_unsigned_and_withdrawn_lesson_confers_no_credit(self):
+        unsigned = self.trial(before="unsigned")
+        self.assertIsNone(unsigned["offer"])
+        self.assertIsNone(unsigned["plans"]["ignore"]["plan"]["adaptation"]["case"])
+        withdrawn = self.trial(after="rejected")
+        accepted = withdrawn["plans"]["accepted"]
+        self.assertIn(withdrawn["offer"]["acceptance"], accepted["brief"]["acceptance"])
+        self.assertFalse(accepted["caseDecision"]["used"])
+        self.assertIsNone(accepted["plan"]["adaptation"]["case"])
+
+    def test_irrelevant_check_and_compatible_pin_have_different_scope(self):
+        for name, retained in (("guide-example", False), ("fractional-timeout", True)):
+            with self.subTest(task=name):
+                on, off = self.trial(name), self.trial(name, mode="off")
+                self.assertIsNone(on["offer"])
+                status = on["plans"]["ignore"]
+                self.assertNotIn("caseDecision", status)
+                self.assertEqual(status["brief"], off["plans"]["ignore"]["brief"])
+                self.assertEqual(status["plan"]["components"], off["plans"]["ignore"]["plan"]["components"])
+                adaptation = status["plan"]["adaptation"]
+                self.assertEqual(bool(adaptation["case"]), retained)
+                self.assertEqual("revise-code" in adaptation["retained"], retained)
 
 
 if __name__ == "__main__":
