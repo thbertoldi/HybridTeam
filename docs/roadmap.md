@@ -39,6 +39,8 @@ Use the [Factory Blueprint](../deploy/ai-factory/README.md) and the existing kag
 - Give another team a clean-project guide, sample data, role assignments, health checks, upgrade and recovery instructions. Exercise backup and restore of task history, reviews, Studio connections and schedules. Test permission denial after rollback.
 - Qualify one SUSE team with an approved model endpoint and a low-risk engineering task. Capture onboarding time, support effort and the owner's verdict. Require a reviewed release record and rollback rehearsal before expanding distribution.
 
+**Shared-cluster check.** Two projects would claim 17 common objects in catalog 0.3.6. [Reproduce the overlap and review the recovery criteria](release-isolation.md) before qualifying a second installation.
+
 ### Build a local package preview
 
 From a checkout with Bash, Git, tar, Helm and `sha256sum` or `shasum`, choose a **new** directory under an existing parent.
