@@ -1,8 +1,18 @@
 # Draft a Case from an accepted engineering run
 
-Use [draft_case.py](../tools/draft_case.py) to preserve one project lesson for review. The command needs Python 3 and one trusted local EngineeringTask JSON export. It uses the standard library and works offline.
+A task owner evaluates a delivery. A curator can then prepare a draft. A project reviewer decides whether a stored revision can be reused. Accepting a delivery alone never publishes a Case.
 
-## Prepare a draft
+## In Task Studio
+
+Open an eligible task and choose **Share a lesson → Prepare a Case draft** below the owner evaluation. Supply a new Case name, a version, the lesson, its scope and a counterexample. Opt in for this draft, select **Preview Case**, inspect the JSON and select **Download draft**. Editing the fields invalidates the preview. Submission and approval are separate operations.
+
+The preview requires task list and read access and permission to create catalog entries. The Studio reads the task again through Rancher with the current account. It checks the project, UID and resource version before building the proposal. A stale selection must be reviewed again. The API never writes the proposal to Kubernetes. The account and run must meet the conditions below.
+
+![A synthetic task and the unsigned Case preview](images/studio-case-draft.png)
+
+## From a trusted local export
+
+The [command-line tool](../tools/draft_case.py) uses the same checks on one exported EngineeringTask JSON file. It runs offline with the Python 3 standard library.
 
 Inspect the recorded run and its owner assessment first. Write three short, public sentences in your own words. State the lesson, when it applies and a situation where following it would be wrong. For example, checking integer counts and validating a duration require different boundaries.
 

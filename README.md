@@ -10,7 +10,7 @@ A request to review a pagination function can start with the function and its co
 
 ![Task Studio with an engineering request, project tasks and the available agents](docs/images/studio-desktop.png)
 
-Explore the Studio with synthetic project data. [Sign in](docs/images/login-desktop.png) · [Reviewed Case suggestion](docs/images/studio-case-check.png) · [Usage metrics](docs/images/studio-usage.png) · [Dark theme](docs/images/studio-dark.png) · [Mobile layout](docs/images/studio-mobile.png)
+Explore the Studio with synthetic project data. [Sign in](docs/images/login-desktop.png) · [Reviewed Case suggestion](docs/images/studio-case-check.png) · [Case draft](docs/images/studio-case-draft.png) · [Usage metrics](docs/images/studio-usage.png) · [Dark theme](docs/images/studio-dark.png) · [Mobile layout](docs/images/studio-mobile.png)
 
 ## Try it
 
@@ -26,7 +26,9 @@ helm template preview charts/hybridteam-catalog \
   --show-only templates/project-components.yaml
 ```
 
-**To try Case reuse**, open a task from a synced activity or describe it in the Studio. With memory enabled and an applicable reviewed Case, the developer can add, edit or dismiss a proposed check before confirming the brief. [Try the two sample Cases](docs/elicitation.md#offer-an-acceptance-check-from-a-reviewed-case) · [Measure missed and unwanted suggestions offline](docs/intake-evaluation.md) · [Find an imported issue or commit](workspace/README.md#activity-and-attribution)
+**To resume your work**, open **Task studio → My actions**. Filter for questions, briefs, blocks, plans or deliveries to evaluate. [Usage metrics](docs/usage.md) links run times, model tokens, tool calls and owner evaluations to their tasks.
+
+**To try Case reuse**, open a task from a synced activity or describe it in the Studio. With memory enabled and an applicable reviewed Case, the developer can add, edit or dismiss a proposed check before confirming the brief. [Prepare an unsigned Case from a reviewed delivery](docs/case-draft.md) · [Try the two sample Cases](docs/elicitation.md#offer-an-acceptance-check-from-a-reviewed-case) · [Measure missed and unwanted suggestions offline](docs/intake-evaluation.md) · [Find an imported issue or commit](workspace/README.md#activity-and-attribution)
 
 **To install a project**, follow the Factory guide for the management and target clusters, then start the Studio with its own project data directory. The workstation rehearsal scripts assume the named Hack Week lab already exists. [Factory installation](deploy/ai-factory/README.md) · [Run a Studio for an existing project](workspace/README.md#run-a-studio-for-an-existing-project)
 

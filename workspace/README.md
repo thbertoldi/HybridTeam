@@ -97,9 +97,15 @@ By default the configuration, database, key and example checkout reside under `~
 
 The example belongs inside the file's `sites` array. GitHub and GitLab use the same `projects` and `tokenEnv` fields with their respective HTTPS API base URLs. Provider credentials stay on the server. All connectors issue read requests. To run the regression suite, use `cd workspace && .venv/bin/python -m unittest discover -s tests`. [Connector implementations](hybridteam_workspace/sources.py)
 
+## Find your next action
+
+Select **Task studio → My actions**. Filter by the next action and open the task to make a decision. Opening the task sends no reply, execution request or evaluation. **Mine** and **All** include work without a pending action. The queue uses the signed-in owner's identity and project-wide task list, get and patch permissions at session load. A grant limited to a specific task may allow direct access without a project-wide queue. The destination checks the caller's permissions on each operation.
+
+A pending update cannot enter the queue until the controller observes the current generation. A ready plan can be reviewed. A completed or failed task with a receipt and no assessment can be evaluated. Once the owner accepts an eligible engineering delivery, a project curator can [preview an unsigned Case](../docs/case-draft.md).
+
 ## Connect the Rancher extension
 
-For a browser check without credentials, build the Studio and install the Playwright dependencies in `tests/rancher-ui`. Run `node --test workspace/lab/check-intake.cjs` from the repository root. The synthetic exercise covers a work item, the editable draft and a Case check sent on confirmation. Set `CHROMIUM_EXECUTABLE_PATH` for an existing browser or `HT_STUDIO_DIST` for an alternate build directory.
+For a browser check without credentials, build the Studio and install the Playwright dependencies in `tests/rancher-ui`. Run `node --test workspace/lab/check-*.cjs` from the repository root. These synthetic exercises cover task discovery, a work item, an editable brief, Case suggestion and draft, elapsed time, usage and evaluation filters. Set `CHROMIUM_EXECUTABLE_PATH` for an existing browser or `HT_STUDIO_DIST` for an alternate build directory.
 
 Configure the extension chart with the studio origin, downstream Rancher cluster ID and project namespace. All three settings must match before the extension offers a task link. Use HTTPS for a hosted workspace. The development service accepts HTTP on loopback. Both clients authenticate the person independently.
 

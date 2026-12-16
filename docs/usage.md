@@ -6,6 +6,10 @@ Task Studio provides a per-task usage snapshot and a Prometheus export for the c
 
 Open **Project → Usage metrics** in Task Studio. Select a model or a tool to see the runs behind its total. Open the task name in **Run details** to inspect the result and execution evidence. Filters affect the table. The totals above it always cover all retained project runs.
 
+**Run time** includes every receipt with a valid dispatch and finish time, including failed runs. The median averages the two middle values for an even sample. P95 uses the nearest rank, so with fewer than 20 timed receipts it equals the longest observation. These times include waiting. They do not measure CPU or GPU consumption.
+
+**Owner evaluation** separates a run's technical state from the person's verdict. Select **Accepted**, **Needs work** or **No verdict** to inspect those runs. A missing or stale assessment counts as **No verdict**. Use **Clear filters** to return to all runs.
+
 **Token coverage** counts a run as complete when the executor reports both input and output, including zero. Select **Review incomplete runs** when available to investigate missing counts. API labels identify bindings. They do not establish which company hosted a model or how much it charged. **Raw Prometheus** opens the aggregate export.
 
 ![Studio with synthetic data showing token coverage, a tool call and links to the corresponding tasks](images/studio-usage.png)
