@@ -78,31 +78,44 @@ class UsageAPITest(unittest.TestCase):
         self.rancher.items.return_value = [
             sample,
             {"metadata": {"name": "early"}, "status": {"run": {"state": "done"}, "finishedAt": earlier}},
-            {"metadata": {"name": "late"}, "spec": {"requestedBy": "private", "request": "private"},
-             "status": {"phase": "Failed", "plan": {"agent": "ci-reader"}, "run": run, "finishedAt": later}},
+            {"metadata": {"name": "late", "generation": 2}, "spec": {"requestedBy": "private", "request": "private"},
+             "status": {"phase": "Failed", "plan": {"agent": "ci-reader"}, "run": run, "finishedAt": later,
+                        "startedAt": "2026-12-01T06:59:58.765-03:00", "observedGeneration": 2,
+                        "evaluation": {"verdict": "needs-work", "by": "private", "comment": "private"}}},
         ]
         response = self.client.get("/api/usage")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"receipts": [
             {"task": "late", "agent": "ci-reader", "phase": "Failed", "provider": "Ollama",
              "model": "vendor/model:tag", "inputTokens": 0, "outputTokens": None,
-             "tools": [{"name": "read_ci_report", "count": 2}], "finishedAt": later},
+             "tools": [{"name": "read_ci_report", "count": 2}], "finishedAt": later,
+             "durationMs": 1235, "evaluation": "needs-work"},
             {"task": "early", "agent": "unknown", "phase": "unknown", "provider": "unknown",
-             "model": "unknown", "inputTokens": None, "outputTokens": None, "tools": [], "finishedAt": earlier},
+             "model": "unknown", "inputTokens": None, "outputTokens": None, "tools": [], "finishedAt": earlier,
+             "durationMs": None, "evaluation": None},
             {"task": "unknown", "agent": "engineering-executor", "phase": "Succeeded", "provider": "Ollama",
-             "model": "qwen2.5-coder:7b", "inputTokens": 512, "outputTokens": 109, "tools": [], "finishedAt": None},
+             "model": "qwen2.5-coder:7b", "inputTokens": 512, "outputTokens": 109, "tools": [], "finishedAt": None,
+             "durationMs": None, "evaluation": None},
         ]})
 
     def test_partial_and_unreported_runs_match_prometheus_totals(self):
         self.login()
+
+        def task(usage, calls, start, verdict, observed=2):
+            run = {"usage": usage, "model": "fixture", "modelProvider": "Ollama", "toolCalls": calls}
+            return {"metadata": {"generation": 2}, "status": {
+                "run": run, "startedAt": start, "finishedAt": "2026-12-01T10:00:00Z",
+                "observedGeneration": observed, "evaluation": {"verdict": verdict},
+            }}
+
         self.rancher.items.return_value = [
-            {"status": {"run": {"usage": usage, "model": "fixture", "modelProvider": "Ollama", "toolCalls": calls}}}
-            for usage, calls in [
-                ({"inputTokens": 8, "outputTokens": 0, "totalTokens": 8}, [{"name": "read"}, {"name": "read"}]),
-                ({"inputTokens": 5, "outputTokens": True}, [{"name": "read"}]),
-                ({"inputTokens": -1, "outputTokens": 3}, [None, {}, {"name": "inspect"}]),
-                ({"inputTokens": "9", "outputTokens": 0.5}, []),
-            ]
+            task({"inputTokens": 8, "outputTokens": 0, "totalTokens": 8}, [{"name": "read"}, {"name": "read"}],
+                 "2026-12-01T10:00:00Z", "accepted"),
+            task({"inputTokens": 5, "outputTokens": True}, [{"name": "read"}],
+                 "2026-12-01T09:59:58.999Z", "needs-work"),
+            task({"inputTokens": -1, "outputTokens": 3}, [None, {}, {"name": "inspect"}],
+                 None, "accepted", observed=1),
+            task({"inputTokens": "9", "outputTokens": 0.5}, [], "2026-12-01T09:59:59.750Z", None),
         ]
         rows = self.client.get("/api/usage").json()["receipts"]
         metrics = self.client.get("/api/metrics")
@@ -117,7 +130,15 @@ class UsageAPITest(unittest.TestCase):
         self.assertEqual(coverage, {"complete": 1, "partial": 2, "unreported": 1})
         self.assertEqual(totals, {"input": 13, "output": 3})
         self.assertEqual(tools, {"read": 3, "unknown": 1, "inspect": 1})
+        durations = [row["durationMs"] for row in rows if row["durationMs"] is not None]
+        evaluations = Counter(row["evaluation"] or "unreported" for row in rows)
+        self.assertCountEqual(durations, [0, 1001, 250])
+        self.assertEqual(evaluations, {"accepted": 1, "needs-work": 1, "unreported": 2})
         lines = [f'hybridteam_run_receipts{{usage="{key}"}} {n}' for key, n in coverage.items()]
+        lines.append(f'hybridteam_recorded_run_duration_seconds {sum(durations) / 1000:.3f}')
+        lines.append(f'hybridteam_run_duration_receipts{{duration="known"}} {len(durations)}')
+        lines.append(f'hybridteam_run_duration_receipts{{duration="unknown"}} {len(rows) - len(durations)}')
+        lines.extend(f'hybridteam_delivery_evaluations{{verdict="{key}"}} {n}' for key, n in evaluations.items())
         lines.extend(f'hybridteam_observed_tool_calls{{tool="{key}"}} {n}' for key, n in tools.items())
         lines.extend(f'hybridteam_recorded_model_tokens{{provider="Ollama",model="fixture",direction="{d}"}} {n}'
                      for d, n in totals.items())
@@ -130,6 +151,7 @@ class UsageAPITest(unittest.TestCase):
                   "run": {"modelProvider": "https://private", "model": ["private"], "usage": [], "toolCalls": 7}}}]
         self.assertEqual(usage_receipts(tasks), [
             {"task": "unknown", "phase": "unknown", "agent": "unknown", "provider": "unknown",
-             "model": "unknown", "inputTokens": None, "outputTokens": None, "tools": [], "finishedAt": None},
+             "model": "unknown", "inputTokens": None, "outputTokens": None, "tools": [], "finishedAt": None,
+             "durationMs": None, "evaluation": None},
         ])
         self.assertIn('hybridteam_run_receipts{usage="unreported"} 1\n', receipt_metrics(tasks))

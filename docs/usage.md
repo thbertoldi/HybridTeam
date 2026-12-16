@@ -14,7 +14,7 @@ Open **Project → Usage metrics** in Task Studio. Select a model or a tool to s
 
 `GET /api/usage` returns one row per nonempty `status.run` receipt, including failed runs with evidence. Rows are ordered by `status.finishedAt`, newest first. Missing or invalid completion timestamps appear last as `null`. An empty project returns `{"receipts":[]}`. An unauthenticated request returns 401 and a permission denial returns 403.
 
-In this example the executor reported input tokens and one tool call. The output token count is unknown.
+In this example the executor completed the run in 12.25 seconds. The delivery still needs work according to its current evaluation. The output token count is unknown.
 
 ```json
 {
@@ -28,7 +28,9 @@ In this example the executor reported input tokens and one tool call. The output
       "inputTokens": 123,
       "outputTokens": null,
       "tools": [{"name": "read_ci_report", "count": 1}],
-      "finishedAt": "2026-12-01T10:00:00Z"
+      "finishedAt": "2026-12-01T10:00:00Z",
+      "durationMs": 12250,
+      "evaluation": "needs-work"
     }
   ]
 }
@@ -36,7 +38,11 @@ In this example the executor reported input tokens and one tool call. The output
 
 `task` is the Kubernetes resource name and `agent` is the profile from `status.plan.agent`. Provider and model come from the run. Missing or invalid labels become `unknown`. Tool counts group recorded invocations by name within each receipt. The response omits task text, prompts, artifacts, identities, URLs and tool arguments.
 
-Each token direction accepts a nonnegative integer, including zero. A missing or invalid count stays `null`. Count both directions for complete coverage, one for partial coverage and neither for unreported coverage. Never add the provider's total or cached token fields to these values. The snapshot supplies no cost, rate or duration estimates.
+Each token direction accepts a nonnegative integer, including zero. A missing or invalid count stays `null`. Count both directions for complete coverage, one for partial coverage and neither for unreported coverage. Never add the provider's total or cached token fields to these values.
+
+`durationMs` measures elapsed time from `status.startedAt` to `status.finishedAt` in whole milliseconds, discarding fractions of a millisecond. Both timestamps must include a time zone. Missing, invalid or reversed timestamps yield `null`. Equal instants yield zero. This interval covers the managed run, including any worker and tool waits. It cannot establish model speed or cost.
+
+`evaluation` reports `accepted` or `needs-work` from `status.evaluation.verdict` only when `status.observedGeneration` and `metadata.generation` are matching positive integers. A missing, stale or invalid evaluation yields `null`. The execution phase alone cannot establish human acceptance. Reviewer identity and comments remain in the task.
 
 ## Prometheus export
 
@@ -47,6 +53,9 @@ Each token direction accepts a nonnegative integer, including zero. A missing or
 | `hybridteam_recorded_model_tokens{provider,model,direction}` | Reported executor input and output tokens, including valid zero counts. `provider` is the kagent provider binding. In the lab, both Ollama and the OpenAI-compatible binding reach the same local model. |
 | `hybridteam_observed_tool_calls{tool}` | Tool-call events in recorded executor sessions. A tool that was available but never called produces no sample. An event records an invocation. Inspect the receipt for its outcome. |
 | `hybridteam_run_receipts{usage}` | How many retained receipts report both token directions (`complete`), one (`partial`) or neither (`unreported`). Runs that consumed tokens and then failed still contribute if a receipt exists. |
+| `hybridteam_recorded_run_duration_seconds` | Sum of known `durationMs` values divided by 1,000. Concurrent runs each contribute their own elapsed time. The sample is absent when no duration is known. |
+| `hybridteam_run_duration_receipts{duration}` | Receipt counts by `known` or `unknown` duration. A recorded zero counts as known. |
+| `hybridteam_delivery_evaluations{verdict}` | Receipt counts by current delivery verdict. `accepted`, `needs-work` and `unreported` cover all retained runs. The last category includes every `null` evaluation. |
 
 These are **gauges over the current records**. Removing a task can reduce a value. Missing usage stays unknown. Charges, retries hidden by a provider, unrecorded runs and elicitation or Liz calls are outside this snapshot. A local provider label such as `OpenAI` identifies the API binding and carries no billing implication.
 
