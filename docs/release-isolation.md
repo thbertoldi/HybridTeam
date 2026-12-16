@@ -18,6 +18,8 @@ The diagnostic command prints the collision list. The tests pin the known identi
 
 The [checker](../tools/check_release_scope.py) runs local `helm template` with Kubernetes capabilities set to 1.30.0 and kubeconfig disabled. For each of `alpha` and `beta`, it uses `system-<release>` and `workflow.projectNamespace=project-<release>`. It compares API group, kind, effective namespace and name. Different served versions in one group refer to the same identity. Unknown scopes, empty inputs and duplicate identities within a release invalidate the comparison. The report contains counts and identities only. Helm's separate CRD installation, dependencies, effective permissions, references and live release metadata need separate qualification.
 
+The [Factory isolation trial](blueprint-isolation-trial.md) also checks the fixed Blueprint release name and system namespace. Those coordinates increase the overlap to **33** on a common target, with the two CRDs counted separately.
+
 ## Shared objects by scope
 
 | Scope | API group | Kind | Count | Names |

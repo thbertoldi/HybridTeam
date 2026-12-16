@@ -1,6 +1,6 @@
 # Can the current Blueprint serve two isolated targets?
 
-**Offline result for catalog 0.3.6.** For the next rehearsal, use one HybridTeam installation per independently verified target cluster. Separate clusters can keep the chart objects distinct without changing the chart. On a common target the two renders share **33 identities** and name the same Helm release. The shared-cluster installation remains blocked.
+**Offline result for catalog 0.3.6.** One option for a future rehearsal is one HybridTeam installation per independently verified target cluster. Separate clusters can keep the chart objects distinct without changing the chart. On a common target the two renders share **33 identities** and name the same Helm release. The shared-cluster installation remains blocked.
 
 ## Reproduce locally
 
