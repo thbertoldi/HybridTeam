@@ -24,6 +24,8 @@ The next pilot uses HybridTeam to develop HybridTeam. GitHub is the first source
 3. Ask for a regression test that fails on the original revision and passes after the patch. Run it independently. Let the owner assess the result and record any rework. A successful process exit alone cannot establish acceptance.
 4. Relate a proposed Case to the task, source revision, responsible person, configured agent, actual executor and delivery evidence. Record the reviewer of the exact revision separately. After authorized human review, try the lesson on a second task and compare against a run without the lesson.
 
+**Rehearse before running a coding agent.** The [regression exercise](codex-pilot.md) pairs a [candidate skill](examples/codex-pilot/design-tests/SKILL.md) with a real defect from this project. The same reference test detects the stale draft on the older API and passes after the fix. This establishes a check for a future executor trial. A Codex run and a comparison of skill effectiveness remain open.
+
 **Build skills from practice.** Start with the existing `design-tests`, `review-change` and `write-documentation` entries. Turn a recurring development practice into a candidate revision with a maintainer, applicability, counterexample, required permissions and executable checks. For example, ask the executor to reproduce a defect before changing code and verify both the failing example and an unaffected path. Use sanitized examples selected for the project. Keep private conversation history, personal memory stores and credentials outside the catalog. Test withdrawal and require human review before sharing a revision.
 
 ## M1. Use one delivery to improve the next brief
@@ -47,7 +49,7 @@ Start with [the token-count reader](usage.md#what-hybridteam-helped-build). Its 
 
 ## P1. Give a second team an installable release
 
-**Explore an optional Rancher integration.** The current Studio has a separate web interface and uses Rancher for sign-in, delegated schedules and access to project resources. Preserve the existing [Factory Blueprint](../deploy/ai-factory/README.md) as a working reference. Evaluate a second route from the same project API to Kubernetes with independent authentication. Keep the runtime fixed initially so the test isolates the access path.
+**Explore an optional Rancher integration.** The [offline comparison](standalone-options.md) exercises both project access paths with pre-issued test credentials. Independent sign-in, scheduled credentials and human review still need qualification. The current Studio has a separate web interface and uses Rancher for sign-in, delegated schedules and access to project resources. Preserve the existing [Factory Blueprint](../deploy/ai-factory/README.md) as a working reference. Evaluate a second route from the same project API to Kubernetes with independent authentication. Keep the runtime fixed initially so the test isolates the access path.
 
 Run the same task on each path. Compare the effective identity, project membership, catalog visibility, task ownership, allowed and denied operations, revocation, receipts and Case review. Include scheduled work after the user's permission changes. A no-Rancher trial must be able to start and enforce access without a Rancher session, proxy or token. Identity provider and persistence choices remain open.
 

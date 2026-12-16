@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from hybridteam_workspace.app import create_app
 from hybridteam_workspace.automation import Scheduler
-from hybridteam_workspace.rancher import Rancher, VERSION
+from hybridteam_workspace.rancher import VERSION, Rancher
 from hybridteam_workspace.store import Store
 
 ORIGIN = "https://studio.invalid"
