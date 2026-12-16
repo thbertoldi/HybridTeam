@@ -25,20 +25,54 @@ const tasks = ref([]),
   sourceItem = ref(null),
   loaded = ref(false),
   query = ref(''),
-  filter = ref('All')
+  filter = ref('All'),
+  action = ref('')
 const { busy, error, act } = useAction()
 const key = crypto.randomUUID()
 const title = (task) => taskTitle(task.request) || task.name
+const hasOwner = computed(() => typeof props.session.owner === 'string' && !!props.session.owner.trim())
+const mine = (task) => hasOwner.value && task.owner === props.session.owner
+const canEdit = computed(() => hasOwner.value && props.session.readTasks === true && props.session.editTasks === true)
+const actions = {
+  answer: 'Answer question',
+  confirm: 'Confirm brief',
+  block: 'Inspect block',
+  plan: 'Review plan',
+  evaluate: 'Evaluate result',
+}
+
+function nextAction(task) {
+  if (!canEdit.value || !mine(task)) return
+  switch (task.phase) {
+    case 'Clarifying': return 'answer'
+    case 'AwaitingConfirmation': return 'confirm'
+    case 'Blocked': return 'block'
+    case 'Planned': return task.planReady === true ? 'plan' : undefined
+    case 'Succeeded':
+    case 'Failed': return task.hasRun === true && task.accepted == null ? 'evaluate' : undefined
+  }
+}
+
 const groups = computed(() => {
   const term = query.value.trim().toLowerCase()
-  const matches = term ? tasks.value.filter((t) => title(t).toLowerCase().includes(term)) : tasks.value
-  return {
-    All: matches,
-    Mine: matches.filter((t) => t.owner === props.session.owner),
-    'Needs input': matches.filter((t) => ['Clarifying', 'AwaitingConfirmation', 'Blocked'].includes(t.phase)),
+  const matches = tasks.value
+    .filter((task) => !term || title(task).toLowerCase().includes(term))
+    .map((task) => ({ task, next: nextAction(task) }))
+  const views = { All: matches, Mine: matches.filter(({ task }) => mine(task)) }
+  const queue = Object.fromEntries(Object.keys(actions).map((key) => [key, []]))
+  if (canEdit.value) {
+    for (const row of views.Mine) {
+      if (row.next) queue[row.next].push(row)
+    }
+    views['My actions'] = Object.values(queue).flat()
   }
+  return { views, queue }
 })
-const visible = computed(() => groups.value[filter.value])
+const inQueue = computed(() => canEdit.value && filter.value === 'My actions')
+const visible = computed(() => {
+  if (inQueue.value && action.value) return groups.value.queue[action.value]
+  return groups.value.views[filter.value] || []
+})
 const missingSource = computed(() => Boolean(props.source && !sourceItem.value))
 const canStart = computed(() => props.session.author && !missingSource.value && !busy.value && !!request.value.trim())
 
@@ -66,9 +100,13 @@ async function refresh() {
   }
 }
 onMounted(() => act(refresh))
+function selectView(name) {
+  filter.value = name
+  action.value = ''
+}
 function clearFilters() {
   query.value = ''
-  filter.value = 'All'
+  selectView('All')
 }
 function start() {
   if (!canStart.value) return
@@ -137,32 +175,47 @@ function start() {
         </div>
         <div class="filters" role="group" aria-label="Filter tasks">
           <button
-            v-for="(items, name) in groups"
+            v-for="(items, name) in groups.views"
             :key="name"
             :aria-pressed="filter === name"
-            @click="filter = name"
+            @click="selectView(name)"
           >
-            {{ name }} <span v-if="loaded" class="count">{{ items.length }}</span>
+            {{ name }}
+            <span v-if="loaded" class="count" :class="{ pending: name === 'My actions' && items.length }">
+              {{ items.length }}
+            </span>
           </button>
+          <select v-if="inQueue" v-model="action" aria-label="Filter by action">
+            <option value="">All actions</option>
+            <option v-for="(text, key) in actions" :key="key" :value="key">
+              {{ text }} ({{ groups.queue[key].length }})
+            </option>
+          </select>
         </div>
         <div class="task-list">
           <p v-if="!loaded" role="status">{{ busy ? 'Loading tasks…' : 'Tasks unavailable.' }}</p>
           <p v-else-if="!visible.length" class="empty" role="status">
-            {{ query.trim() ? 'No matching tasks in this view.' : 'No tasks in this view.' }}
+            <template v-if="query.trim()">No matching tasks in this view.</template>
+            <template v-else-if="inQueue">{{ action ? 'No tasks need this action.' : 'No tasks need your attention.' }}</template>
+            <template v-else>No tasks in this view.</template>
             <button v-if="query || filter !== 'All'" class="text-btn" @click="clearFilters">
               Clear filters
             </button>
           </p>
-          <a v-for="t in visible" :key="t.name" :href="taskLink(t.name)" class="task-row">
+          <a v-for="{ task: t, next } in visible" :key="t.name" :href="taskLink(t.name)" class="task-row">
             <component :is="t.scheduled ? Timer : t.origin ? Paperclip : FileText" :size="18" class="task-icon" />
             <span class="row-body">
               <strong>{{ title(t) }}</strong>
               <small>
-                {{ t.owner === session.owner ? 'You' : t.owner }} · {{ when(t.created) }}
+                {{ mine(t) ? 'You' : t.owner }} · {{ when(t.created) }}
                 <template v-if="t.scheduled"> · Scheduled</template>
               </small>
             </span>
-            <Status :value="t.phase" />
+            <span class="task-state">
+              <span v-if="t.phase === 'Planned' && t.planReady !== true" class="status">Planned</span>
+              <Status v-else :value="t.phase" />
+              <span v-if="next" class="next-action">{{ actions[next] }}</span>
+            </span>
             <ChevronRight :size="16" class="row-arrow" />
           </a>
         </div>
@@ -190,3 +243,5 @@ function start() {
     </aside>
   </div>
 </template>
+
+<style scoped src="./studio-queue.css"></style>

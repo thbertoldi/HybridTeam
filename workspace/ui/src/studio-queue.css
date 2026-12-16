@@ -1,0 +1,61 @@
+.project-tasks {
+  container-type: inline-size;
+}
+.filters {
+  align-items: center;
+  row-gap: 8px;
+}
+.filters button {
+  min-height: 44px;
+}
+.filters .count.pending {
+  background: var(--primary);
+  color: #fff;
+}
+.filters select {
+  margin-left: auto;
+  padding: 7px 10px;
+  min-height: 36px;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: .84rem;
+}
+.task-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.next-action {
+  color: var(--accent);
+  font-size: .815rem;
+  font-weight: 650;
+}
+.task-row:hover .next-action {
+  text-decoration: underline;
+  text-underline-offset: .17em;
+}
+@container (max-width: 510px) {
+  .filters select {
+    width: 100%;
+    min-height: 44px;
+    font-size: 1rem;
+    margin-bottom: 10px;
+  }
+}
+@container (max-width: 420px) {
+  .task-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .task-state {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+}
