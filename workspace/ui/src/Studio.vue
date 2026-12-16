@@ -15,14 +15,18 @@ import {
   SquarePen,
   Timer,
 } from 'lucide-vue-next'
-import { api, useAction, when, taskTitle, taskLink, catalogLink, label } from './shared.js'
+import { api, useAction, when, taskTitle, taskLink, catalogLink, label, validSourceRevision } from './shared.js'
 import Status from './Status.vue'
+import DraftSource from './DraftSource.vue'
 
 const props = defineProps({ session: Object, source: String })
 const tasks = ref([]),
   profiles = ref([]),
   request = ref(''),
-  sourceItem = ref(null),
+  editor = ref(null),
+  draftSource = ref(null),
+  currentSource = ref(null),
+  needsReview = ref(false),
   loaded = ref(false),
   query = ref(''),
   filter = ref('All'),
@@ -73,8 +77,11 @@ const visible = computed(() => {
   if (inQueue.value && action.value) return groups.value.queue[action.value]
   return groups.value.views[filter.value] || []
 })
-const missingSource = computed(() => Boolean(props.source && !sourceItem.value))
-const canStart = computed(() => props.session.author && !missingSource.value && !busy.value && !!request.value.trim())
+const missingSource = computed(() => Boolean(props.source && !draftSource.value))
+const sourceReady = computed(() => currentSource.value?.sourceEnabled === true &&
+  validSourceRevision(currentSource.value.sourceRevision))
+const canStart = computed(() => props.session.author && !busy.value && !!request.value.trim() &&
+  (!props.source || (sourceReady.value && !needsReview.value)))
 
 function profileIcon(spec) {
   if (spec.settings?.role === 'Elicitation') return MessageSquareText
@@ -88,16 +95,29 @@ async function refresh() {
   tasks.value = items
   profiles.value = entries.filter((e) => e.spec.category === 'Agent' && e.spec.enabled)
   loaded.value = true
-  // Retry a missing import, but never overwrite an edited draft on refresh.
-  if (missingSource.value) {
-    const activity = await api('activity?item=' + encodeURIComponent(props.source))
-    sourceItem.value = activity.find((e) => e.id === props.source)
-    if (!sourceItem.value) throw Error('This source item is unavailable.')
-    request.value = [sourceItem.value.title, sourceItem.value.body]
-      .filter(Boolean)
-      .join('\n\n')
-      .slice(0, 8000)
+  if (missingSource.value) await readSource()
+}
+
+async function readSource() {
+  currentSource.value = null
+  const activity = await api('activity?item=' + encodeURIComponent(props.source))
+  const item = activity.find((e) => e.id === props.source)
+  if (!item) throw Error('This source item is unavailable.')
+  currentSource.value = item
+  // Only the first import seeds the editor. A refreshed item is a comparison, even after a pause.
+  if (!draftSource.value) {
+    draftSource.value = item
+    request.value = [item.title, item.body].filter(Boolean).join('\n\n').slice(0, 8000)
   }
+  if (!sourceReady.value || item.sourceRevision !== draftSource.value.sourceRevision) needsReview.value = true
+}
+
+function useCurrentRevision() {
+  if (!sourceReady.value || busy.value) return
+  draftSource.value = currentSource.value
+  needsReview.value = false
+  error.value = ''
+  editor.value.focus()
 }
 onMounted(() => act(refresh))
 function selectView(name) {
@@ -111,8 +131,17 @@ function clearFilters() {
 function start() {
   if (!canStart.value) return
   act(async () => {
-    const t = await api('tasks', { request: request.value, key, source: sourceItem.value?.id || null })
-    location.hash = taskLink(t.metadata.name)
+    const body = { request: request.value, key, source: draftSource.value?.id || null }
+    if (draftSource.value) body.sourceRevision = draftSource.value.sourceRevision
+    try {
+      const t = await api('tasks', body)
+      location.hash = taskLink(t.metadata.name)
+    } catch (e) {
+      if (!props.source || e.status !== 409) throw e
+      needsReview.value = true
+      await readSource()
+      if (sourceReady.value && currentSource.value.sourceRevision === draftSource.value.sourceRevision) throw e
+    }
   })
 }
 </script>
@@ -129,14 +158,17 @@ function start() {
         <label class="composer-title" for="task-request">
           <SquarePen :size="20" />What needs doing?
         </label>
-        <a v-if="sourceItem" class="source-tag" :href="'#/activity?item=' + encodeURIComponent(sourceItem.id)">
-          <Paperclip :size="14" />From {{ sourceItem.connection_name }}
-        </a>
+        <DraftSource v-if="draftSource" :draft="draftSource" :current="currentSource"
+          :busy="busy" :ready="sourceReady" :review="needsReview"
+          @refresh="act(readSource)" @use-current="useCurrentRevision" />
+        <span v-if="draftSource" class="draft-label">Your draft</span>
         <textarea
           id="task-request"
+          ref="editor"
+          :aria-describedby="draftSource ? 'source-status' : undefined"
           v-model="request"
           maxlength="8000"
-          rows="3"
+          :rows="draftSource ? 5 : 3"
           placeholder="Describe the outcome and how to verify it…"
           :disabled="!session.author || missingSource"
           aria-keyshortcuts="Control+Enter Meta+Enter"
@@ -145,7 +177,7 @@ function start() {
           @keydown.meta.enter.prevent="start"
         ></textarea>
         <div class="composer-bottom">
-          <a href="#/activity"><Paperclip :size="16" /> Import activity</a>
+          <a v-if="!source" href="#/activity"><Paperclip :size="16" /> Import activity</a>
           <small v-if="request.length >= 7200">{{ request.length }} / 8000</small>
           <small v-else class="shortcut">Ctrl or ⌘ + Enter</small>
           <button class="btn primary" :disabled="!canStart" title="Start a task (Ctrl or ⌘ + Enter)">
@@ -245,3 +277,8 @@ function start() {
 </template>
 
 <style scoped src="./studio-queue.css"></style>
+<style scoped>
+.draft-label { display: block; margin-top: 16px; font-weight: 650; font-size: .88rem; }
+.draft-label + textarea { margin-top: 6px; }
+.draft-label ~ .composer-bottom > .btn { margin-left: auto; }
+</style>

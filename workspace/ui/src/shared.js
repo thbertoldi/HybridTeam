@@ -102,6 +102,7 @@ export const taskTitle = (request) =>
     .trim()
 export const catalogLink = (name) => '#/catalog/' + encodeURIComponent(name)
 export const taskLink = (name) => '#/task/' + encodeURIComponent(name)
+export const validSourceRevision = (value) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
 export function taskPhase(task) {
   return task.metadata.generation === task.status?.observedGeneration ? task.status.phase : 'Processing'
 }

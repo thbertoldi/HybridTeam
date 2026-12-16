@@ -12,7 +12,7 @@ import {
   Send,
   ShieldCheck,
 } from 'lucide-vue-next'
-import { api, useAction, fieldNames, taskPhase, taskTitle, catalogLink, when } from './shared.js'
+import { api, useAction, fieldNames, taskPhase, taskTitle, catalogLink, when, validSourceRevision } from './shared.js'
 import Status from './Status.vue'
 import CaseDraft from './CaseDraft.vue'
 const props = defineProps({ id: String, session: Object })
@@ -24,6 +24,8 @@ const task = ref(null),
   verdict = ref('accepted'),
   comment = ref('')
 const { busy, error, act } = useAction()
+const source = computed(() => task.value?.metadata.annotations?.['hybridteam.local/source'])
+const sourceRevision = computed(() => task.value?.metadata.annotations?.['hybridteam.local/source-revision'])
 const status = computed(() => task.value?.status || {}),
   phase = computed(() => (task.value ? taskPhase(task.value) : 'Processing'))
 const mine = computed(() => task.value?.spec.requestedBy === props.session.owner),
@@ -176,12 +178,16 @@ function change(action, fields = {}) {
         {{ when(task.metadata.creationTimestamp) }} · {{ mine ? 'Your task' : task.spec.requestedBy }} ·
         <a :href="session.rancher + '/tasks?task=' + encodeURIComponent(id)" target="_blank" rel="noopener"
           >Open in Rancher <ArrowUpRight :size="12" /></a
-        ><template v-if="task.metadata.annotations?.['hybridteam.local/source']">
-          ·
-          <a :href="'#/activity?item=' + task.metadata.annotations['hybridteam.local/source']"
-            >Imported activity</a
-          ></template
         >
+      </p>
+      <p v-if="source" class="source-revision">
+        <a :href="'#/activity?item=' + encodeURIComponent(source)"
+          aria-label="Imported activity" aria-describedby="current-import">
+          Imported activity <span id="current-import">(Current import)</span>
+        </a>
+        <strong>Source revision used</strong>
+        <code v-if="validSourceRevision(sourceRevision)">{{ sourceRevision }}</code>
+        <span v-else>Not recorded</span>
       </p>
     </header>
     <div class="detail-grid">
@@ -440,6 +446,9 @@ function change(action, fields = {}) {
   </template>
 </template>
 <style scoped>
+.source-revision { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
+.source-revision a { min-height: 30px; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.source-revision code { font-size: .79rem; overflow-wrap: anywhere; }
 .case-offer {
   border-left: 3px solid var(--accent);
   border-radius: 6px;
@@ -450,6 +459,7 @@ function change(action, fields = {}) {
 }
 .case-offer h3 { font-size: .9rem; margin: 0; }
 .case-offer small { color: var(--ink); font-weight: 400; }
+.case-offer small a { text-decoration: underline; }
 .case-offer strong { font-size: 1.05rem; }
 .case-offer p { margin: 0; }
 </style>
