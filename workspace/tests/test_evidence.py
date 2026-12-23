@@ -19,6 +19,13 @@ from hybridteam_workspace.evidence import ATTACHMENTS, REVIEWED, profiles, propo
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 FLOW = {"kind": "flow", "steps": ["Browser", "API", "Worker"]}
+OWNER_LINKS = {
+    "pull-request": "https://github.com/example/demo/pull/25",
+    "github-actions-run": "https://github.com/example/demo/actions/runs/12345678901",
+    "github-issue": "https://github.com/example/demo/issues/25",
+    "gitlab-merge-request": "https://gitlab.com/group/a.sub-group/demo_1/-/merge_requests/26",
+    "gitlab-pipeline": "https://gitlab.com/group/project/-/pipelines/27",
+}
 URL = "/api/tasks/review"
 
 
@@ -242,26 +249,59 @@ class EvidenceApi(unittest.TestCase):
             run["evidence"] = [{**read, **change}]
             self.assertEqual(reads(), [])
 
-    def test_owner_links_are_only_canonical_pr_pages_and_cannot_claim_a_runner(self):
-        def link(url):
-            return self.attachment({"kind": "pull-request", "url": url})
+    def test_owner_links_are_bound_to_the_review_and_cannot_claim_observations(self):
+        for kind, url in OWNER_LINKS.items():
+            with self.subTest(kind=kind):
+                content = {"kind": kind, "url": url}
+                valid = self.attachment(content)
+                self.assertEqual(self.upload({**valid, "runner": {"job": "fake"}}).status_code, 422)
+                forged = {**valid, "content": {**content, "passed": True}}
+                self.assertEqual(self.upload(forged).status_code, 422)
+                self.assertEqual(self.upload(valid).status_code, 200)
+                report = self.report()
+                self.assertNotEqual(report["digest"], valid["digest"])
+                item = report["items"][-1]
+                self.assertEqual(item["content"], content)
+                self.assertEqual((item["criterion"], item["by"]), ("C2", "owner"))
+                self.assertNotIn("runner", item)
+                self.assertEqual(self.upload(self.attachment(content)).status_code, 409)
+        self.assertEqual(self.task["status"]["run"]["checks"], [])
+        self.assertNotIn("evaluation", self.task["spec"])
 
-        for url in (
-            "javascript:alert(1)",
-            "http://github.com/example/demo/pull/25",
-            "https://github.com@other.invalid/example/demo/pull/25",
-            "https://github.com/example/../pull/25",
-            "https://github.com/example/demo/pull/25?token=demo",
-            "https://github.com/example/demo/issues/25",
+    def test_owner_links_require_the_matching_provider_page_and_canonical_url(self):
+        body = self.attachment()
+        for kind, url in OWNER_LINKS.items():
+            page = url.rsplit("/", 1)[0]
+            for invalid in (
+                *[other for other in OWNER_LINKS.values() if other != url],
+                "javascript:alert(1)",
+                url.replace("https:", "http:"),
+                url.replace(".com/", ".com@other.invalid/"),
+                url.replace(".com/", ".com.other.invalid/"),
+                url.replace(".com/", ".com:443/"),
+                url.replace(".com/", ".com/../"),
+                url.replace(".com/", ".com/%2e%2e/"),
+                url.replace(".com/", ".com//"),
+                url.replace("https://", "https://token@"),
+                url + "?token=demo",
+                url + "#details",
+                url + "/jobs/123",
+                page + "/0",
+                page + "/012",
+                page + "/12345678901234",
+            ):
+                with self.subTest(kind=kind, invalid=invalid):
+                    item = {**body, "content": {"kind": kind, "url": invalid}}
+                    self.assertEqual(self.upload(item).status_code, 422)
+        for kind, url in (
+            ("link", OWNER_LINKS["pull-request"]),
+            ("pull-request", "https://github.com/example/../pull/25"),
+            ("gitlab-pipeline", "https://gitlab.com/group/-/pipelines/1"),
+            ("gitlab-pipeline", "https://gitlab.com/group/project/pipelines/1"),
+            ("gitlab-pipeline", "https://gitlab.com/" + "group/" * 50 + "project/-/pipelines/1"),
         ):
-            self.assertEqual(self.upload(link(url)).status_code, 422)
-        valid = link("https://github.com/example/demo/pull/25")
-        self.assertEqual(self.upload({**valid, "runner": {"job": "fake"}}).status_code, 422)
-        self.assertEqual(self.upload(valid).status_code, 200)
-        item, = self.report()["items"]
-        self.assertEqual(item["content"], valid["content"])
-        self.assertEqual(item["by"], "owner")
-        self.assertNotIn("runner", item)
+            self.assertEqual(self.upload({**body, "content": {"kind": kind, "url": url}}).status_code, 422)
+        self.rancher.patch.assert_not_called()
 
     def test_lab_upload_has_exact_scope_and_integrity_but_cannot_set_a_run_check(self):
         sha = hashlib.sha256(base64.b64decode(PNG)).hexdigest()

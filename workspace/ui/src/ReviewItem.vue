@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { Maximize2, ExternalLink, CheckCircle2, AlertCircle } from 'lucide-vue-next'
 import { when } from './shared.js'
+import { evidenceLink } from './evidenceLinks.js'
 
 const props = defineProps({ content: Object, taskName: String, item: String, title: String, runner: Object })
 const emit = defineEmits(['expand'])
@@ -9,6 +10,7 @@ const unavailable = ref({})
 const sides = ['before', 'after']
 const url = (side) => '/api/tasks/' + encodeURIComponent(props.taskName) + '/evidence/' + props.item + '/' + side
 const peak = computed(() => Math.max(props.content.before, props.content.after) || 1)
+const link = computed(() => props.item && !props.runner && evidenceLink(props.content.kind))
 </script>
 
 <template>
@@ -48,6 +50,7 @@ const peak = computed(() => Math.max(props.content.before, props.content.after) 
           ...(runner ? [
             ['Agent execution', runner.executionId], ['Job', runner.namespace + '/' + runner.job],
             ['Job UID', runner.jobUID], ['Pod UID', runner.podUID],
+            ...(runner.revision ? [['Tested Studio commit', runner.revision]] : []),
             ['Pinned image', runner.image], ['Observed image ID', runner.imageID],
             ['Namespace after cleanup', runner.cleanup],
           ] : []),
@@ -59,9 +62,13 @@ const peak = computed(() => Math.max(props.content.before, props.content.after) 
       <p v-else class="ev-muted">The owner supplied this report. Capture hashes are checked on import. Studio cannot authenticate the lab or attest to the tested build.</p>
     </details>
   </template>
-  <a v-else-if="content.kind === 'pull-request'" :href="content.url" class="ev-pr" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
-    {{ content.url.slice('https://github.com/'.length) }} <ExternalLink :size="16" aria-hidden="true" /> <span>(opens in a new tab)</span>
-  </a>
+  <template v-else-if="link">
+    <a v-if="link.accepts(content.url)" :href="content.url" class="ev-pr" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
+      {{ link.label }} <ExternalLink :size="16" aria-hidden="true" /> <span>(opens in a new tab)</span>
+      <small>{{ content.url.slice('https://'.length) }}</small>
+    </a>
+    <p v-else class="error">The saved URL does not match the selected evidence type.</p>
+  </template>
   <ol v-else-if="content.kind === 'flow'" class="ev-flow" :class="{ vertical: content.steps.length > 4 }" aria-label="Flow diagram">
     <li v-for="(step, i) in content.steps" :key="i"><small>Step {{ i + 1 }}</small>{{ step }}</li>
   </ol>

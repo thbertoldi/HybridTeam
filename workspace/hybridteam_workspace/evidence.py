@@ -243,12 +243,39 @@ class TestReport(StrictInput):
     observed: str = Field(min_length=1, max_length=1000)
 
 
+# Match the entire page, including its provider and resource type. Keep the
+# existing PR format so previously recorded links retain their identity.
+GITHUB_PAGE = r"^https://github\.com/[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}/"
+GITLAB_PAGE = r"^https://gitlab\.com/(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}/){2,}-/"
+PAGE_ID = r"[1-9][0-9]{0,12}$"
+
+
 class PullRequest(StrictInput):
     kind: Literal["pull-request"]
-    url: str = Field(
-        max_length=300,
-        pattern=r"^https://github\.com/[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}/pull/[1-9][0-9]{0,12}$",
-    )
+    url: str = Field(max_length=300, pattern=GITHUB_PAGE + "pull/" + PAGE_ID)
+
+
+class ActionsRun(StrictInput):
+    kind: Literal["github-actions-run"]
+    url: str = Field(max_length=300, pattern=GITHUB_PAGE + "actions/runs/" + PAGE_ID)
+
+
+class GitHubIssue(StrictInput):
+    kind: Literal["github-issue"]
+    url: str = Field(max_length=300, pattern=GITHUB_PAGE + "issues/" + PAGE_ID)
+
+
+class MergeRequest(StrictInput):
+    kind: Literal["gitlab-merge-request"]
+    url: str = Field(max_length=300, pattern=GITLAB_PAGE + "merge_requests/" + PAGE_ID)
+
+
+class GitLabPipeline(StrictInput):
+    kind: Literal["gitlab-pipeline"]
+    url: str = Field(max_length=300, pattern=GITLAB_PAGE + "pipelines/" + PAGE_ID)
+
+
+OwnerLink = PullRequest | ActionsRun | GitHubIssue | MergeRequest | GitLabPipeline
 
 
 class Attachment(StrictInput):
@@ -258,7 +285,7 @@ class Attachment(StrictInput):
     criterion: str = Field(pattern=r"^C[1-9][0-9]{0,3}$")
     title: Short
     note: str = Field(min_length=1, max_length=1000)
-    content: Comparison | Flow | Measurement | TestReport | LabResult | PullRequest = Field(discriminator="kind")
+    content: Comparison | Flow | Measurement | TestReport | LabResult | OwnerLink = Field(discriminator="kind")
 
 
 async def attachment_input(request: Request):

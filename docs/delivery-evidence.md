@@ -19,7 +19,7 @@ For example, a change to an issue importer can have three criteria. Compare the 
 Studio uses the committed plan's capabilities and selected skills. English and Portuguese terms in the confirmed outcome and acceptance criteria add hints for interfaces, infrastructure, design, performance and regression tests. These rules can miss synonyms or match a negated phrase. They affect presentation only. The selected criterion suggests an attachment type, which the owner can change. Other work keeps the general review view.
 
 1. **Delivery** presents the whole executor response. The [Substrate adapter](../charts/hybridteam-catalog/files/run_substrate.py) suggests formats when compatible with the request. A proposed test or diagram remains a claim.
-2. **Supporting evidence** filters runner observations and owner attachments by criterion. **Add evidence** accepts two screenshots, a flow, a before/after measurement with a unit, an expected/observed test report, a GitHub PR link or a [local lab result](evidence-lab.md). Record the source, revisions and conditions. Remove sensitive content and embedded metadata before sharing. Every authorized task reader can inspect the attachments.
+2. **Supporting evidence** filters runner observations and owner attachments by criterion. **Add evidence** accepts two screenshots, a flow, a before/after measurement with a unit, an expected/observed test report, a [GitHub or GitLab link](#link-an-external-result) or a [local lab result](evidence-lab.md). Record the source, revisions and conditions. Remove sensitive content and embedded metadata before sharing. Every authorized task reader can inspect the attachments.
 3. **Inputs** connects the task to the current import and catalog entries. Expand snapshots to read the request, confirmed brief, materials and recorded skill instructions. Compare the recorded versions with the current records before drawing conclusions.
 4. **Run checks** lists observations from the runtime for the whole task. A successful dispatch or a returned artifact alone cannot establish that a criterion was met.
 5. **Sources** retains the original result and receipt, execution ID, plan fingerprint, source revision when present, attachment references and review digests. A missing comparison is visible. Studio never fills it with an inferred observation.
@@ -31,9 +31,23 @@ The count above the criterion shows how many criteria have supporting material. 
 
 Open a screenshot and use **Before** or **After** to switch within a pair. **Previous image**, **Next image**, the arrow keys and a horizontal swipe in fit mode move through all pairs in the delivery. The viewer identifies the criterion and current position, including when crossing to another criterion. Home and End select the first and last image. Escape returns focus to the original capture.
 
-The [Evidence Runner](evidence-runner.md) can attach observations automatically after a successful managed engineering run. The runner label identifies the local collector. Owner-imported lab results carry a separate label. Neither changes a runtime check or submits an assessment.
+The [Evidence Runner](evidence-runner.md) can attach observations automatically after a successful managed engineering run. The runner label identifies the local collector. Open **Lab environment and inputs** to see **Tested Studio commit** when the runner recorded it. Owner-imported lab results carry a separate label. Neither changes a runtime check or submits an assessment.
 
-To connect an external change, choose **Add evidence → GitHub pull request**. Supply the canonical HTTPS PR URL, title and source note. Studio shows this as an unverified owner link. It makes no background request, extracts no links from model text and grants no access to GitHub. An authorized project reader can follow the link in a new tab. Use a PR that can be disclosed to those readers.
+## Link an external result
+
+Choose the criterion, open **Supporting evidence → Add evidence** and select a type under **External links**. Paste the page URL and enter a title. In **Source and conditions**, explain what to inspect and which revision it concerns. For example, link a pull request and the Actions run for its head commit separately so reviewers can compare the revisions.
+
+| Evidence type | API `content.kind` | Example `content.url` |
+| --- | --- | --- |
+| GitHub pull request | `pull-request` | `https://github.com/owner/repo/pull/42` |
+| GitHub Actions run | `github-actions-run` | `https://github.com/owner/repo/actions/runs/42` |
+| GitHub issue | `github-issue` | `https://github.com/owner/repo/issues/42` |
+| GitLab merge request | `gitlab-merge-request` | `https://gitlab.com/group/subgroup/project/-/merge_requests/42` |
+| GitLab pipeline | `gitlab-pipeline` | `https://gitlab.com/group/project/-/pipelines/42` |
+
+Studio accepts these HTTPS page formats on github.com and gitlab.com, including GitLab subgroups. Use at most 300 characters and end with the positive numeric ID (up to 13 digits). Omit credentials, ports, query parameters, fragments and trailing slashes. For an Actions job, use the parent run page.
+
+Every project reader sees the URL and **Owner link · unverified**. Studio checks the format only. It never fetches the destination or turns model text into links. Opening the link in a new tab requires the reader’s own access at the provider. The evidence digest covers the recorded URL and note. The destination may change, and the link establishes no check outcome or proof that the agent made a change.
 
 ## What an input label proves
 

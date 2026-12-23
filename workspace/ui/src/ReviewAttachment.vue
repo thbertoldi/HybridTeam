@@ -1,6 +1,7 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api, useAction } from './shared.js'
+import { evidenceLink, evidenceLinks } from './evidenceLinks.js'
 
 const props = defineProps({ task: Object, criterion: String, suggested: String })
 const emit = defineEmits(['cancel', 'refresh', 'saved'])
@@ -11,7 +12,9 @@ const kind = ref(props.suggested)
 const title = ref(''), note = ref(''), steps = ref(''), unit = ref('')
 const before = ref(''), after = ref(''), expected = ref(''), observed = ref('')
 const left = ref(null), right = ref(null)
-const pullRequest = ref('')
+const link = computed(() => evidenceLink(kind.value))
+const linkUrl = ref(''), linkInput = ref(null), linkTouched = ref(false)
+const linkInvalid = computed(() => link.value && linkTouched.value && !link.value.accepts(linkUrl.value))
 const lab = ref(null), scenario = ref('source-changed')
 const { busy, error, act } = useAction()
 
@@ -41,13 +44,20 @@ async function readLab() {
   return content
 }
 function submit() {
+  if (link.value) {
+    linkTouched.value = true
+    if (linkInvalid.value) {
+      linkInput.value.focus()
+      return
+    }
+  }
   act(async () => {
     const revision = props.task.metadata.resourceVersion
     let content = { kind: kind.value }
     if (kind.value === 'lab') {
       content = await readLab()
-    } else if (kind.value === 'pull-request') {
-      content.url = pullRequest.value
+    } else if (link.value) {
+      content.url = linkUrl.value
     } else if (kind.value === 'screenshots') {
       const images = await Promise.all([png(left.value), png(right.value)])
       Object.assign(content, { before: images[0], after: images[1] })
@@ -79,7 +89,9 @@ function submit() {
       <label>Evidence type
         <select v-model="kind">
           <option value="screenshots">Before and after screenshots</option>
-          <option value="pull-request">GitHub pull request</option>
+          <optgroup label="External links">
+            <option v-for="type in evidenceLinks" :key="type.kind" :value="type.kind">{{ type.label }}</option>
+          </optgroup>
           <option value="flow">Flow diagram</option>
           <option value="measurement">Measurement</option>
           <option value="test">Test observation</option>
@@ -111,10 +123,18 @@ function submit() {
           <label>After image<input ref="right" type="file" accept="image/png" :required="kind === 'screenshots'" /></label>
         </div>
       </div>
-      <label v-if="kind === 'pull-request'">Pull request URL
-        <input v-model.trim="pullRequest" type="url" maxlength="300" placeholder="https://github.com/owner/repo/pull/42" required />
-        <small>Use the GitHub PR page without query parameters. Project readers can see the link. Studio does not verify it.</small>
-      </label>
+      <div v-if="link">
+        <label>{{ link.label }} URL
+          <input ref="linkInput" v-model.trim="linkUrl" type="url" required :placeholder="link.example"
+            autocomplete="off" spellcheck="false" :aria-invalid="linkInvalid"
+            :aria-describedby="linkInvalid ? 'evidence-url-error evidence-url-hint' : 'evidence-url-hint'"
+            @blur="linkTouched = true" @invalid="linkTouched = true" />
+        </label>
+        <div v-if="linkInvalid" id="evidence-url-error" class="error" role="alert">
+          Enter a {{ link.label }} page URL like {{ link.example }}. Omit credentials, query parameters and fragments.
+        </div>
+        <small id="evidence-url-hint">HTTPS only, up to 300 characters. Studio shows an unverified link and never fetches the page.</small>
+      </div>
       <label v-else-if="kind === 'flow'">Steps in order (2–10, one per line)
         <textarea v-model="steps" rows="4" maxlength="1210" required placeholder="Client&#10;API&#10;Worker"></textarea>
       </label>

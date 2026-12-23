@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { BookOpen, ClipboardCheck, FileCheck2, Layers3, Paperclip, Plus, Files, CircleAlert, ChevronDown } from 'lucide-vue-next'
 import { when } from './shared.js'
+import { evidenceLink } from './evidenceLinks.js'
 import ReviewAttachment from './ReviewAttachment.vue'
 import ReviewGallery from './ReviewGallery.vue'
 import ReviewItem from './ReviewItem.vue'
@@ -98,7 +99,7 @@ const facts = computed(() => {
 function origin(item) {
   if (item.runner) return 'Evidence Runner'
   if (item.content.kind === 'lab') return 'Owner-imported lab result'
-  if (item.content.kind === 'pull-request') return 'Owner link · unverified'
+  if (evidenceLink(item.content.kind)) return 'Owner link · unverified'
   return 'Owner attachment'
 }
 function toAssessment() {

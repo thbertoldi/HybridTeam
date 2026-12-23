@@ -241,12 +241,27 @@ test('inspect inputs, run a local feature check and review the imported result',
   await review.getByText(result.build, { exact: true }).waitFor()
   await page.setViewportSize({ width: 390, height: 840 })
   await capture('lab-mobile')
-  const saved = (await (await page.request.get(origin + '/api/tasks/draft')).json()).deliveryReview
+  const endpoint = origin + '/api/tasks/draft'
+  const task = await (await page.request.get(endpoint)).json()
+  const saved = task.deliveryReview
   assert.equal(saved.labTarget, report.labTarget)
   assert.notEqual(saved.digest, report.digest)
   assert.equal(saved.items.length, 1)
   assert.equal(saved.items[0].content.after.sha256, result.afterSHA256)
   assert.equal(uploads.length, 1)
+  assert.equal(await review.getByText('Tested Studio commit').count(), 0)
+
+  // Simulate the runner read model in the browser only, without changing the owner import.
+  const revision = 'a'.repeat(40)
+  saved.items[0].runner = {
+    revision, executionId: task.status.executionId, namespace: 'lab', job: 'demo',
+    jobUID: 'job-id', podUID: 'pod-id', image: 'synthetic', imageID: 'test-image-id', cleanup: 'Deleted',
+  }
+  await page.route(endpoint, route => route.fulfill({ json: task }))
+  await page.reload()
+  await review.getByText('Lab environment and inputs', { exact: true }).click()
+  await review.getByText('Tested Studio commit', { exact: true }).waitFor()
+  await review.getByText(revision, { exact: true }).waitFor()
   assert.deepEqual(errors, [])
 })
 
@@ -317,5 +332,64 @@ test('browse every pair across criteria, return focus and follow only a recorded
   await link.waitFor()
   assert.equal(await link.getAttribute('href'), 'https://github.com/example/project/pull/123')
   assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
+  assert.deepEqual(errors, [])
+})
+
+test('validate and display typed owner links without fetching the destination', async (t) => {
+  const { page, origin, button, review, errors, capture } = await setup(t)
+  const endpoint = origin + '/api/tasks/draft'
+  const uploads = []
+  page.on('request', req => {
+    if (req.url() === endpoint + '/evidence' && req.method() === 'POST') uploads.push(req.url())
+  })
+  await page.setViewportSize({ width: 390, height: 850 })
+  await button(/Supporting evidence/).click()
+  const links = [
+    ['github-actions-run', 'GitHub Actions run', 'https://github.com/example/project/actions/runs/12345678901'],
+    ['github-issue', 'GitHub issue', 'https://github.com/example/project/issues/72'],
+    ['gitlab-merge-request', 'GitLab merge request', 'https://gitlab.com/group/subgroup/project/-/merge_requests/73'],
+    ['gitlab-pipeline', 'GitLab pipeline', 'https://gitlab.com/group/project/-/pipelines/74'],
+  ]
+  for (const [i, [kind, label, url]] of links.entries()) {
+    await button('Add evidence').click()
+    await page.getByLabel('Evidence type').selectOption(kind)
+    await page.getByLabel('Title', { exact: true }).fill('Review ' + label)
+    await page.getByLabel('Source and conditions').fill('Synthetic URL. No external request.')
+    const input = review.getByRole('textbox', { name: label + ' URL', exact: true })
+    await input.fill(i ? url + '?token=example' : links[1][2])
+    await page.keyboard.press('Enter')
+    const alert = review.getByRole('alert')
+    await alert.waitFor()
+    assert.ok((await alert.innerText()).includes(label))
+    assert.equal(await input.getAttribute('aria-invalid'), 'true')
+    assert.ok((await input.getAttribute('aria-describedby')).split(' ').includes(await alert.getAttribute('id')))
+    assert.ok(await input.evaluate(el => document.activeElement === el))
+    assert.equal(uploads.length, i)
+    if (!i) await capture('link-error-mobile')
+    await input.fill(url)
+    assert.equal(await input.getAttribute('aria-invalid'), 'false')
+    assert.equal(await alert.count(), 0)
+    await button('Attach evidence').click()
+    const card = review.locator('.ev-card').filter({ hasText: 'Review ' + label })
+    await card.getByText('Owner link · unverified', { exact: true }).waitFor()
+    const link = card.getByRole('link', { name: new RegExp(label) })
+    assert.equal(await link.getAttribute('href'), url)
+    assert.equal(await link.getAttribute('target'), '_blank')
+    assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
+    assert.equal(await link.getAttribute('referrerpolicy'), 'no-referrer')
+  }
+  await page.reload()
+  await review.getByText('Review GitLab pipeline', { exact: true }).waitFor()
+  await capture('links-mobile')
+  assert.equal(uploads.length, links.length)
+  const task = await (await page.request.get(endpoint)).json()
+  assert.deepEqual(task.deliveryReview.items.map(item => item.content), links.map(([kind, , url]) => ({ kind, url })))
+
+  // Even a malformed response must never turn an arbitrary string into an href.
+  task.deliveryReview.items[0].content.url = 'https://other.invalid/unknown'
+  await page.route(endpoint, route => route.fulfill({ json: task }))
+  await page.reload()
+  await review.getByText('The saved URL does not match the selected evidence type.').waitFor()
+  assert.equal(await review.getByRole('link').count(), links.length - 1)
   assert.deepEqual(errors, [])
 })
