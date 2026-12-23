@@ -13,8 +13,7 @@ const original = { summary: 'Document pagination', description: 'Show the next p
 const changed = { ...original, summary: 'Document the final page', description: 'Explain an empty cursor.' }
 const edited = 'Document cursor pagination for the Python SDK.\nInclude a runnable example and an empty cursor test.'
 
-async function rehearse(origin, browser, folder, writeIssue) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 980 }, serviceWorkers: 'block' })
+async function rehearse(origin, ctx, folder, writeIssue, scenario) {
   ctx.setDefaultTimeout(10000)
   const errors = []
   ctx.on('weberror', event => errors.push(event.error().message))
@@ -67,6 +66,29 @@ async function rehearse(origin, browser, folder, writeIssue) {
   await capture('01-draft')
 
   const tasks = () => get('tasks')
+  if (scenario) {
+    // Capture the observable behavior even on a regression. The standalone rehearsal
+    // below still asserts the entire expected sequence, including recovery and retry.
+    let latest = first
+    if (scenario === 'source-changed') latest = await sync(changed)
+    else if (scenario === 'source-paused') await postWithButton(manager, 'Pause', '/state', 200)
+    else throw Error('Unknown source scenario.')
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url() === origin + '/api/tasks' && r.request().method() === 'POST'),
+      button(page, 'Start a task').click(),
+    ])
+    if (response.status() === 409) {
+      const warning = scenario === 'source-changed' ? 'Source changed' : 'Source paused'
+      await text(page, warning).waitFor({ timeout: 3000 }).catch(() => {})
+    } else if (response.status() === 201) {
+      await page.waitForURL('**/#/task/*')
+    }
+    await capture('02-observed')
+    const draftPreserved = await composer.count() === 1 && await composer.inputValue() === edited
+    assert.deepEqual(errors, [])
+    return { sourceBefore: first.sourceRevision, sourceAfter: latest.sourceRevision,
+      httpStatus: response.status(), submissions: (await tasks()).length, draftPreserved }
+  }
   const start = expected => postWithButton(page, 'Start a task', '/api/tasks', expected)
   const checkBlocked = async message => {
     await text(page, message).waitFor()
@@ -142,10 +164,7 @@ async function rehearse(origin, browser, folder, writeIssue) {
   }
 }
 
-async function main() {
-  if (process.argv.length !== 3) throw Error('Specify a new output directory.')
-  const folder = path.resolve(process.argv[2])
-  fs.mkdirSync(folder, { mode: 0o700 })
+async function exercise(browser, folder, scenario) {
   const issue = path.join(folder, 'issue.json')
   const writeIssue = fields => fs.writeFileSync(issue, JSON.stringify(fields))
   writeIssue(original)
@@ -153,22 +172,35 @@ async function main() {
   const server = spawn(python, ['-B', path.join(__dirname, 'source_fixture.py'), '--issue', issue],
     { stdio: ['ignore', 'pipe', 'inherit'] })
   const exited = once(server, 'exit')
-  let browser
+  let ctx
   try {
     const lines = readline.createInterface({ input: server.stdout })
     const origin = await Promise.race([once(lines, 'line').then(([line]) => line), exited.then(() => '')])
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
-    browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH })
-    const report = await rehearse(origin, browser, folder, writeIssue)
-    fs.writeFileSync(path.join(folder, 'evidence.json'), JSON.stringify(report, null, 2) + '\n')
-    console.log('Studio source rehearsal passed. Evidence in ' + folder)
+    ctx = await browser.newContext({ viewport: { width: 1440, height: 980 }, serviceWorkers: 'block' })
+    return await rehearse(origin, ctx, folder, writeIssue, scenario)
   } finally {
     server.kill('SIGTERM')
-    await Promise.all([exited, browser?.close()])
+    await Promise.all([exited, ctx?.close()])
   }
 }
 
-main().catch(error => {
+async function main() {
+  if (process.argv.length !== 3) throw Error('Specify a new output directory.')
+  const folder = path.resolve(process.argv[2])
+  fs.mkdirSync(folder, { mode: 0o700 })
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH })
+  try {
+    const report = await exercise(browser, folder)
+    fs.writeFileSync(path.join(folder, 'evidence.json'), JSON.stringify(report, null, 2) + '\n')
+    console.log('Studio source rehearsal passed. Evidence in ' + folder)
+  } finally {
+    await browser.close()
+  }
+}
+
+module.exports = { exercise, chromium }
+if (require.main === module) main().catch(error => {
   console.error(error)
   process.exitCode = 1
 })

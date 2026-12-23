@@ -19,10 +19,24 @@ For example, a change to an issue importer can have three criteria. Compare the 
 Studio uses the committed plan's capabilities and selected skills. English and Portuguese terms in the confirmed outcome and acceptance criteria add hints for interfaces, infrastructure, design, performance and regression tests. These rules can miss synonyms or match a negated phrase. They affect presentation only. The selected criterion suggests an attachment type, which the owner can change. Other work keeps the general review view.
 
 1. **Delivery** presents the whole executor response. The [Substrate adapter](../charts/hybridteam-catalog/files/run_substrate.py) suggests formats when compatible with the request. A proposed test or diagram remains a claim.
-2. **Supporting evidence** filters owner attachments by criterion. **Add evidence** accepts two screenshots, a flow, a before/after measurement with a unit or an expected/observed test report. Record the source, revisions and conditions. Remove sensitive content and embedded metadata before sharing. Every authorized task reader can inspect the attachments.
-3. **Run checks** lists observations from the runtime for the whole task. A successful dispatch or a returned artifact alone cannot establish that a criterion was met.
-4. **Sources** retains the original result and receipt, execution ID, plan fingerprint, source revision when present, attachment references and review digests. A missing comparison is visible. Studio never fills it with an inferred observation.
-5. **Owner evaluation** starts with no verdict. Choose **Accepted** or **Needs work** and write an assessment of the whole delivery. Studio records the decision against the evidence revision. An approved [Case](case-draft.md) still requires separate human review of that revision by an authorized person.
+2. **Supporting evidence** filters owner attachments by criterion. **Add evidence** accepts two screenshots, a flow, a before/after measurement with a unit, an expected/observed test report or a [local lab result](evidence-lab.md). Record the source, revisions and conditions. Remove sensitive content and embedded metadata before sharing. Every authorized task reader can inspect the attachments.
+3. **Inputs** connects the task to the current import and catalog entries. Expand snapshots to read the request, confirmed brief, materials and recorded skill instructions. Compare the recorded versions with the current records before drawing conclusions.
+4. **Run checks** lists observations from the runtime for the whole task. A successful dispatch or a returned artifact alone cannot establish that a criterion was met.
+5. **Sources** retains the original result and receipt, execution ID, plan fingerprint, source revision when present, attachment references and review digests. A missing comparison is visible. Studio never fills it with an inferred observation.
+6. **Owner evaluation** starts with no verdict. Choose **Accepted** or **Needs work** and write an assessment of the whole delivery. Studio records the decision against the evidence revision. Reuse of a [Case](case-draft.md) requires separate human approval of the specific Case revision.
+
+## What an input label proves
+
+| Label | Basis |
+| --- | --- |
+| Imported for intake | Origin recorded at task creation. The link opens the current import, which can have changed. |
+| Check adopted or Plan adapted | A matched Case decision credited the check or a Case contributed component pins. Each link identifies the Case and the historical revision is shown separately. |
+| Recorded on task or Selected in plan | The task contains the input or the plan includes a skill. A matching dispatch receipt is absent. |
+| Sent to executor | The digest matches a field sent in the execution request, or the skill name, version, instructions and digest match the execution receipt. This says nothing about the model's reliance on that input. |
+| Digest mismatch | The current snapshot differs from the recorded dispatch. Inspect the source and receipt. |
+| Read at destination | A completed project report call matches the record, resource, execution and successful destination receipt. Denied operations appear under Run checks. |
+
+Older receipts can establish fewer facts. [Input attribution](../workspace/hybridteam_workspace/delivery_inputs.py) keeps missing evidence explicit. The task holder's imported lab report carries its own input revisions under **Lab environment and inputs**.
 
 ## Formats for agents
 
@@ -37,7 +51,7 @@ Stale draft | Same issue ID and changed body | HTTP 409, no new task
 Retry | Same key and same request | Existing task returned
 ```
 
-Use a `diff` fence for a requested patch. Documents support simple Markdown headings, bullet lists and fenced code. Studio interpolates text into its own templates. It never executes agent markup, visits embedded URLs or applies patches. Existing tool-free engineering executors can supply proposals. Screenshots and measurements currently require a separate source and an owner attachment. Automated capture by an independently authorized runner and export to a pull request are future work.
+Use a `diff` fence for a requested patch. Documents support simple Markdown headings, bullet lists and fenced code. Studio interpolates text into its own templates. It never executes agent markup, visits embedded URLs or applies patches. The [evidence skill](evidence-lab.md) adds proposed checks for each criterion. The local lab can produce screenshots and API observations. An owner imports them. Independent runner authentication and export to a pull request remain future work.
 
 ## Run an isolated example
 

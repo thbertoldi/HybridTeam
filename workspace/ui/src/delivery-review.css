@@ -106,6 +106,9 @@
 .ev-rows > div { border-top: 1px solid var(--line); padding: 14px 0 }
 .ev-shot { background: var(--surface); border-radius: 10px; margin: 0; overflow: hidden; border: 1px solid var(--line) }
 .ev-shot figcaption { padding: 8px 13px }
+.ev-facts .lab-fact { background: var(--surface); margin: 9px 0 14px }
+.ev-facts .discrepancy, .ev-facts .discrepancy small { color: var(--danger); background: var(--danger-soft) }
+.ev-card details { margin-top: 14px }
 .ev-shot button { display: block; position: relative; cursor: zoom-in; padding: 0; border: none; width: 100%; background: none }
 .ev-shot button:focus-visible { outline-offset: -4px }
 .ev-shot svg { position: absolute; bottom: 10px; right: 10px; background: var(--surface); border-radius: 8px; padding: 7px; box-sizing: content-box }

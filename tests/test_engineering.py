@@ -14,6 +14,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "charts/hybridteam-catalog/files"))
 from adaptation import GUARD, engineering_plan, guard_current
+from component_review import component_catalog
 from engineering_api import inference
 from planner import evaluate
 from run_substrate import engineering_delivery, prompt_for, resolve, run_task
@@ -173,6 +174,51 @@ class EngineeringTest(unittest.TestCase):
         for capability, hint in (("docs.write", "Markdown headings"), ("code.revise", "unified diff")):
             self.fit["capabilities"] = [capability]
             self.assertIn(hint, payload()["reviewGuidance"][1])
+
+    def test_evidence_skill_and_profile_need_separate_current_reviews(self):
+        rendered = subprocess.check_output([
+            "helm", "template", "example", str(ROOT / "charts/hybridteam-catalog"),
+            "--set", "workflow.enabled=true,workflow.evidenceProposals=true",
+        ])
+        baseline = {name: entry["spec"] for name, entry in self.catalog.items()}
+        names = {"engineering-with-evidence", "generate-evidence"}
+        self.assertFalse(names.intersection(baseline))
+        for obj in yaml.safe_load_all(rendered):
+            if obj and obj["kind"] == "CatalogEntry" and obj["metadata"]["name"] in names:
+                meta = obj["metadata"]
+                meta.update(uid="synthetic-" + meta["name"], generation=1)
+                self.entries[meta["name"]] = obj
+        self.task["requirements"]["requiredSkills"] = ["generate-evidence"]
+        self.task["brief"]["acceptance"] = "Include the boundary.\n\nExplain empty pages."
+
+        def proposal(active=True):
+            entries = component_catalog(self.entries, "hybridteam-demo", baseline, active)
+            return engineering_plan(self.task, self.fit, entries, None, "disabled")
+
+        for name in ("generate-evidence", "engineering-with-evidence"):
+            self.assertFalse(proposal()["ready"])
+            self.assertTrue(self.entries[name]["spec"]["reviewRequired"])
+            self.entries[name]["status"] = {"approvedBy": "synthetic-reviewer", "decision": "Approved",
+                                             "observedGeneration": 1}
+        p = proposal()
+        self.assertTrue(p["ready"], p["gaps"])
+        self.assertEqual(p["agent"], "engineering-with-evidence")
+        self.assertFalse({c["category"] for c in p["components"]} & {"Tool", "Permission"})
+        prompt, skills = prompt_for(self.task, p, "test")
+        source = ROOT / "charts/hybridteam-catalog/skills/generate-evidence/SKILL.md"
+        self.assertEqual(next(s["instructions"] for s in skills if s["name"] == "generate-evidence"),
+                         source.read_text().strip())
+        self.assertEqual(json.loads(prompt.split("\n", 1)[1])["criterionIds"],
+                         {"C1": "Include the boundary.", "C2": "Explain empty pages."})
+        self.task["requirements"].pop("requiredSkills")
+        self.assertNotIn("generate-evidence", [c["name"] for c in proposal()["components"]])
+        self.task["requirements"]["preferredAgent"] = "engineering-with-evidence"
+        fixed = proposal()
+        self.assertIn("generate-evidence", [c["name"] for c in fixed["components"]])
+        self.assertEqual(fixed["adaptation"]["requestedSkills"], [])
+        self.assertFalse(proposal(False)["ready"])
+        self.entries["generate-evidence"]["metadata"]["generation"] = 2
+        self.assertFalse(proposal()["ready"])
 
     def test_native_adapter_forwards_the_provider_artifact_and_offers_zero_tools(self):
         task = {"model": "project-model", "messages": [{"role": "user", "content": "Draft a design note."}],

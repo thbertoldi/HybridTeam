@@ -1,0 +1,44 @@
+{{- if and .Values.workflow.enabled .Values.workflow.evidenceProposals }}
+{{- $entries := include "hybridteam.projectComponentSpecs" .Values.workflow | fromYaml }}
+{{- $base := get $entries "engineering-executor" }}
+{{- $parts := append $base.components "generate-evidence" }}
+{{- $pins := dict "generate-evidence" "1.0.0" }}
+{{- range $name := $base.components }}
+{{- $_ := set $pins $name (get (get $entries $name) "version") }}
+{{- end }}
+apiVersion: hybridteam.local/v1alpha1
+kind: CatalogEntry
+metadata:
+  name: generate-evidence
+  namespace: {{ .Values.workflow.projectNamespace | quote }}
+spec:
+  category: Skill
+  displayName: Generate delivery evidence
+  version: "1.0.0"
+  enabled: true
+  reviewRequired: true
+  reference: hybridteam://skills/generate-evidence/1.0.0
+  description: Prepare a verification plan with reproducible checks and gaps for each acceptance criterion.
+  capabilities: [evidence.prepare]
+  settings:
+    instructions: |-
+      {{- required "Missing generate-evidence instructions" (.Files.Get "skills/generate-evidence/SKILL.md") | trim | nindent 6 }}
+---
+apiVersion: hybridteam.local/v1alpha1
+kind: CatalogEntry
+metadata:
+  name: engineering-with-evidence
+  namespace: {{ .Values.workflow.projectNamespace | quote }}
+spec:
+  category: Agent
+  displayName: Engineering executor with evidence planning
+  version: "1.0.0"
+  enabled: true
+  reviewRequired: true
+  reference: hybridteam://profiles/engineering-with-evidence/1.0.0
+  description: Use the installed engineering runtime to return a deliverable with a verification plan.
+  capabilities: {{ append $base.capabilities "evidence.prepare" | toJson }}
+  components: {{ $parts | toJson }}
+  componentVersions: {{ $pins | toJson }}
+  settings: {{ set $base.settings "evidenceSkill" "generate-evidence" | toJson }}
+{{- end }}

@@ -1,9 +1,10 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { BookOpen, ClipboardCheck, FileCheck2, Layers3, Paperclip, Plus } from 'lucide-vue-next'
+import { BookOpen, ClipboardCheck, FileCheck2, Layers3, Paperclip, Plus, Files } from 'lucide-vue-next'
 import { when } from './shared.js'
 import ReviewAttachment from './ReviewAttachment.vue'
 import ReviewItem from './ReviewItem.vue'
+import ReviewInputs from './ReviewInputs.vue'
 import ReviewText from './ReviewText.vue'
 import './delivery-review.css'
 
@@ -31,7 +32,9 @@ const relevant = computed(() => {
   if (criterion.value?.topics.length) return criterion.value.topics
   return report.value.profiles
 })
-const suggested = computed(() => guidance[relevant.value[0]]?.[2] || 'test')
+const plannedChecks = computed(() => report.value.proposals
+  .filter(p => p.kind === 'plan').flatMap(p => p.rows).filter(row => row[0] === criterionId.value))
+const suggested = computed(() => plannedChecks.value[0]?.[1] || guidance[relevant.value[0]]?.[2] || 'test')
 const attachments = computed(() => report.value.items.filter(i => i.criterion === criterionId.value))
 const section = ref(attachments.value.length ? 'support' : 'result')
 const adding = ref(false)
@@ -40,12 +43,17 @@ const destinations = computed(() => (run.value?.evidence || []).filter(e => e.ht
 const tabs = computed(() => [
   ['result', 'Delivery', BookOpen],
   ['support', 'Supporting evidence', Paperclip, attachments.value.length],
+  ['inputs', 'Inputs', Files, report.value.inputs?.length],
   ['checks', 'Run checks', FileCheck2, checks.value.length],
   ['source', 'Sources', Layers3],
 ])
 const missing = computed(() => {
   const includes = key => relevant.value.includes(key)
   const kinds = new Set(attachments.value.map(i => i.content.kind))
+  if (kinds.has('lab')) {
+    kinds.add('test')
+    kinds.add('screenshots')
+  }
   const gaps = []
   if (includes('ui') && !kinds.has('screenshots')) gaps.push('No before and after captures attached.')
   if (includes('performance') && !kinds.has('measurement')) gaps.push('No measured comparison attached.')
@@ -127,6 +135,9 @@ watch(criterionId, () => {
         </label>
         <small v-else>Acceptance criterion</small>
         <p>{{ criterion?.text || 'No confirmed acceptance criterion recorded.' }}</p>
+        <p v-for="([, type, advice], i) in plannedChecks" :key="i">
+          <strong>Agent suggestion · {{ type }}</strong> — {{ advice }}
+        </p>
         <p v-if="missing" class="ev-muted">{{ missing }}</p>
       </div>
       <div class="ev-nav" role="group" aria-label="Review views">
@@ -148,10 +159,10 @@ watch(criterionId, () => {
               <small>{{ run.missingInput ? 'Requested input' : has('docs') ? 'Proposed document' : 'Executor output' }}</small>
               <template v-for="(part, i) of parts" :key="i">
                 <article v-if="part.kind" class="ev-card">
-                  <h3>{{ part.kind === 'flow' ? 'Proposed flow' : 'Proposed tests · not run' }}</h3>
+                  <h3>{{ part.kind === 'plan' ? 'Proposed verification plan' : part.kind === 'flow' ? 'Proposed flow' : 'Proposed tests · not run' }}</h3>
                   <ReviewItem :content="part" />
                 </article>
-              <ReviewText v-else-if="has('change') || has('docs')" :text="part.text" :document="has('docs')" />
+                <ReviewText v-else-if="has('change') || has('docs')" :text="part.text" :document="has('docs')" />
                 <div v-else class="preserve ev-output">{{ part.text }}</div>
               </template>
             </div>
@@ -171,7 +182,7 @@ watch(criterionId, () => {
           @cancel="adding = false" @refresh="emit('refresh')" @saved="saved" />
         <p v-if="!attachments.length && !adding" class="ev-muted">No supporting material attached to this criterion.</p>
         <article v-for="item in attachments" :key="item.id" class="ev-card">
-          <small>Owner attachment · {{ item.by }} · {{ when(item.at) }}</small>
+          <small>{{ item.content.kind === 'lab' ? 'Owner-imported lab result' : 'Owner attachment' }} · {{ item.by }} · {{ when(item.at) }}</small>
           <h3>{{ item.title }}</h3>
           <ReviewItem :task-name="task.metadata.name" :item="item.id" :title="item.title" :content="item.content" />
           <p class="preserve">{{ item.note }}</p>
@@ -179,6 +190,7 @@ watch(criterionId, () => {
         <p v-if="attachments.length" class="ev-muted">Attachments are supplied by the owner. They do not change any run check.</p>
       </div>
 
+      <ReviewInputs v-else-if="section === 'inputs'" :task="task" />
       <div v-else-if="section === 'checks'">
         <h3>Recorded by the runtime · whole task</h3>
         <p v-if="!checks.length">No checks recorded.</p>

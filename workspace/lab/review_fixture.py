@@ -1,6 +1,7 @@
 """Run Studio on loopback with synthetic receipts and a disposable downstream project."""
 
 from copy import deepcopy
+from pathlib import Path
 
 from fastapi import HTTPException
 from source_fixture import FixtureRancher, main
@@ -63,14 +64,59 @@ def task(name, outcome, acceptance, caps, result, *, owner="fixture"):
 
 class ReviewProject(FixtureRancher):
     def __init__(self, *args):
+        from hybridteam_workspace.delivery_inputs import digest
+
         super().__init__(*args)
         ui = task(
             "draft",
             "Protect drafts when an issue changes",
             "Compare UI screenshots before and after the change.\nShow the regression check for retaining edits after a pause.\nMeasure p95 latency for a changed issue.",
-            ["engineering.deliver"],
-            "Keep the edited draft. Ask the author to review the newer issue before submitting.",
+            ["engineering.deliver", "evidence.prepare"],
+            "Keep the edited draft. Ask the author to review the newer issue before submitting.\n"
+            "```evidence-plan\n"
+            "C1 | screenshots | Compare the draft before and after the issue changes. The warning should keep the edits visible.\n"
+            "C2 | test | Submit while the connection is paused. Expect HTTP 409 and zero tasks created.\n"
+            "C3 | measurement | Compare p95 response times under the same load.\n```",
         )
+        # Synthetic receipt for the exact packaged instructions. No real review or model call.
+        skill = (
+            Path(__file__).resolve().parents[2]
+            / "charts/hybridteam-catalog/skills/generate-evidence/SKILL.md"
+        )
+        instructions = skill.read_text().strip()
+        self.skill = {
+            "metadata": {
+                "name": "generate-evidence",
+                "namespace": "engineering",
+                "uid": "demo-skill",
+                "resourceVersion": "1",
+                "generation": 1,
+            },
+            "spec": {
+                "category": "Skill",
+                "displayName": "Generate delivery evidence",
+                "version": "1.0.0",
+                "reference": "hybridteam://skills/generate-evidence/1.0.0",
+                "enabled": True,
+                "reviewRequired": True,
+                "capabilities": ["evidence.prepare"],
+                "settings": {"instructions": instructions},
+            },
+            "status": {"observedGeneration": 1, "decision": "Approved", "approvedBy": "synthetic-reviewer"},
+        }
+        ui["status"]["plan"]["components"] = [{**self.skill["spec"], **self.skill["metadata"]}]
+        ui["status"]["run"]["skills"] = [
+            {
+                "name": "generate-evidence",
+                "version": "1.0.0",
+                "instructions": instructions,
+                "sha256": digest(instructions),
+            }
+        ]
+        ui["status"]["run"]["inputDigests"] = {
+            "brief": digest(ui["spec"]["brief"]),
+            "materials": digest(ui["spec"]["requirements"]["materials"]),
+        }
         design = task(
             "design",
             "Design a safer issue import",
@@ -146,6 +192,12 @@ class ReviewProject(FixtureRancher):
         return super().permitted(token, verb, resource, *args, **kwargs)
 
     def call(self, method, path, token=None, data=None, patch=False):
+        if method == "GET" and path == self.project + "/catalogentries":
+            entries = super().call(method, path, token, data, patch)
+            entries["items"].append(deepcopy(self.skill))
+            return entries
+        if method == "GET" and path == self.project + "/catalogentries/generate-evidence":
+            return deepcopy(self.skill)
         if method != "PATCH":
             return super().call(method, path, token, data, patch)
         with self.lock:

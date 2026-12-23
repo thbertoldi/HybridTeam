@@ -132,6 +132,8 @@ TYPES = {
             field("namespace", "Runtime namespace"),
             field("briefAgent", "Installed agent name"),
             field("briefTemplate", "Installed template name"),
+            field("evidenceSkill", "Evidence skill name", optional=True,
+                  hint="Pin a skill with evidence.prepare to include it in every delivery from this profile."),
         ],
     ),
 }
@@ -311,6 +313,11 @@ def prepare(draft, entries):
                 )
             settings[key] = settings["namespace"] + "/" + name
         settings["role"] = "Executor"
+        if evidence := settings.get("evidenceSkill"):
+            skill = entries.get(evidence, {}).get("spec", {})
+            if (evidence not in pins or skill.get("category") != "Skill"
+                    or "evidence.prepare" not in skill.get("capabilities", [])):
+                invalid("Pin a skill with the evidence.prepare capability for this profile.")
         caps |= {
             cap
             for p in parts

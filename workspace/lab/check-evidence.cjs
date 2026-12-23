@@ -8,7 +8,7 @@ const fs = require('node:fs')
 const readline = require('node:readline')
 const { chromium } = require(require.resolve('playwright', { paths: [path.join(__dirname, '../../tests/rancher-ui')] }))
 
-test('inspect a delivery, attach two captures, change criterion and request rework', async (t) => {
+async function setup(t) {
   const server = spawn(process.env.STUDIO_PYTHON || path.join(__dirname, '../.venv/bin/python'),
     ['-B', path.join(__dirname, 'review_fixture.py')], { stdio: ['ignore', 'pipe', 'inherit'] })
   const exited = once(server, 'exit')
@@ -46,6 +46,11 @@ test('inspect a delivery, attach two captures, change criterion and request rewo
   await button('Sign in').click()
   await page.getByRole('heading', { name: 'Task studio' }).waitFor()
   await open('draft')
+  return { browser, page, errors, origin, button, text, review, capture, open }
+}
+
+test('inspect a delivery, attach two captures, change criterion and request rework', async (t) => {
+  const { browser, page, errors, origin, button, text, review, capture, open } = await setup(t)
   await text('Interface').waitFor()
   assert.equal(await page.getByRole('combobox', { name: 'Decision' }).inputValue(), '')
   assert.ok(await button('Save evaluation').isDisabled())
@@ -175,5 +180,70 @@ test('inspect a delivery, attach two captures, change criterion and request rewo
   await button('Attach evidence').click()
   await text('Change · -100 ms').waitFor()
   await capture('speed')
+  assert.deepEqual(errors, [])
+})
+
+test('inspect inputs, run a local feature check and review the imported result', async (t) => {
+  const { page, errors, origin, button, review, capture, open } = await setup(t)
+  await review.getByRole('heading', { name: 'Proposed verification plan' }).waitFor()
+  await capture('suggestions')
+  await button(/^Inputs/).click()
+  await review.getByRole('heading', { name: 'Inputs and provenance' }).waitFor()
+  assert.equal(await review.getByText('Sent to executor', { exact: true }).count(), 3)
+  const brief = review.locator('.input-row').filter({ hasText: 'Confirmed brief' })
+  await brief.locator('summary').click()
+  assert.match(await brief.locator('dl').innerText(), /Compare UI screenshots/)
+  await capture('inputs')
+  await review.getByRole('link', { name: 'Open generate-evidence' }).click()
+  await page.getByRole('heading', { name: 'Skill instructions' }).waitFor()
+  await open('draft')
+  const report = (await (await page.request.get(origin + '/api/tasks/draft')).json()).deliveryReview
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ht-test-'))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const runner = spawn(process.execPath, [path.join(__dirname, 'evidence-lab.cjs'),
+    'feature', report.labTarget, 'C1', 'source-changed'], {
+    env: { ...process.env, TMPDIR: tmp }, stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  let output = ''
+  runner.stdout.on('data', data => { output += data })
+  assert.equal((await once(runner, 'close'))[0], 0)
+  const record = JSON.parse(output)
+  assert.equal(record.httpStatus, 409)
+  assert.equal(record.draftPreserved, true)
+  assert.equal(record.submissions, 0)
+  assert.equal(fs.readdirSync(tmp).some(name => name.startsWith('ht-capture-')), false)
+  const result = JSON.parse(fs.readFileSync(record.file))
+  const uploads = []
+  page.on('request', req => {
+    if (req.url().endsWith('/evidence') && req.method() === 'POST') uploads.push(req.url())
+  })
+  await button(/Supporting evidence/).click()
+  await button('Add evidence').click()
+  await page.getByLabel('Evidence type').selectOption('lab')
+  await page.getByLabel('Title', { exact: true }).fill('Issue changed during editing')
+  await page.getByLabel('Source and conditions').fill('Automatic Studio replay, synthetic tracker.')
+  const file = page.getByLabel('Lab result JSON')
+  await file.setInputFiles({ name: 'other.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...result, criterion: 'C2' })) })
+  await button('Attach evidence').click()
+  await review.getByRole('alert').waitFor()
+  assert.equal(uploads.length, 0)
+  await file.setInputFiles(record.file)
+  await button('Attach evidence').click()
+  await review.getByText('Feature environment', { exact: true }).waitFor()
+  await page.reload()
+  await page.waitForFunction(() => document.querySelectorAll('.ev-shot img').length === 2 &&
+    Array.from(document.querySelectorAll('.ev-shot img')).every(img => img.naturalWidth))
+  await capture('lab')
+  await review.getByText('Lab environment and inputs', { exact: true }).click()
+  await review.getByText(result.build, { exact: true }).waitFor()
+  await page.setViewportSize({ width: 390, height: 840 })
+  await capture('lab-mobile')
+  const saved = (await (await page.request.get(origin + '/api/tasks/draft')).json()).deliveryReview
+  assert.equal(saved.labTarget, report.labTarget)
+  assert.notEqual(saved.digest, report.digest)
+  assert.equal(saved.items.length, 1)
+  assert.equal(saved.items[0].content.after.sha256, result.afterSHA256)
+  assert.equal(uploads.length, 1)
   assert.deepEqual(errors, [])
 })

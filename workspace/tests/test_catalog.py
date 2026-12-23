@@ -419,6 +419,12 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(spec["settings"]["briefAgent"], "kagent/engineering")
         self.assertEqual(spec["settings"]["role"], "Executor")
         self.assertEqual(spec["capabilities"], ["docs.write"])
+        review = deepcopy(body)
+        review["settings"]["evidenceSkill"] = "guide"
+        with self.assertRaises(HTTPException):
+            prepare(Draft(**review), entries)
+        entries["guide"]["spec"]["capabilities"].append("evidence.prepare")
+        self.assertEqual(prepare(Draft(**review), entries)["settings"]["evidenceSkill"], "guide")
         bad = deepcopy(body)
         bad["settings"]["briefAgent"] = "other/engineering"
         with self.assertRaises(HTTPException):

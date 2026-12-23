@@ -6,6 +6,8 @@ In **Task Studio → Agent catalog**, select **Skill** and open an entry. **Skil
 
 **Register component** is available to a project curator. A reviewer opens the record and chooses **Approve generation** or **Reject revision**. Each spec change requires a new review. The planner accepts the exact definitions shipped by the installed Blueprint and enabled registrations with current human approval. An executor profile pins named component versions. The plan also records the resolved Kubernetes UID and generation, the skill instructions and the physical runtime revision. The run receipt records the instruction digest and actual tool calls. [Component review](../charts/hybridteam-catalog/files/component_review.py) · [Project access](product.md#what-the-project-controls)
 
+For a profile that always prepares verification steps, pin a reviewed skill with `evidence.prepare` and set **Evidence skill name**. The [evidence lab guide](evidence-lab.md) covers the optional skill and profile, the test scenarios and how to attach observations.
+
 ## Compose an executor from a prior Case
 
 A Case may also supply a [reviewed check during elicitation](elicitation.md#offer-an-acceptance-check-from-a-reviewed-case). A project can share a lesson even if the original executor is unavailable.

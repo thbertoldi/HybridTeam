@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .delivery_inputs import delivery_inputs, skill_sent
 from .rancher import SOURCE_KEYS, phase
 from .store import now
 
@@ -100,7 +101,7 @@ def references(task):
     return ids
 
 
-def proposals(result):
+def proposals(result, criteria=()):
     """Decode bounded plain-text illustrations. Never produce check outcomes from model output."""
     if not isinstance(result, str):
         return []
@@ -111,12 +112,18 @@ def proposals(result):
             steps = [s.strip() for s in body.split("->")]
             if 2 <= len(steps) <= 10 and all(s and len(s) <= 120 and "\n" not in s for s in steps):
                 items.append({"kind": "flow", "steps": steps, "block": block})
-        elif kind.strip() == "test-cases":
+        elif kind.strip() in ("test-cases", "evidence-plan"):
             rows = [[s.strip() for s in line.strip("|").split("|")] for line in body.splitlines()]
             if 1 <= len(rows) <= 24 and all(
                 len(row) == 3 and all(0 < len(s) <= 500 for s in row) for row in rows
             ):
-                items.append({"kind": "cases", "rows": rows, "block": block})
+                if kind.strip() == "test-cases":
+                    items.append({"kind": "cases", "rows": rows, "block": block})
+                elif all(
+                    cid in criteria and view in {"screenshots", "test", "flow", "measurement"}
+                    for cid, view, _ in rows
+                ):
+                    items.append({"kind": "plan", "rows": rows, "block": block})
         if len(items) == 4:
             break
     return items
@@ -158,9 +165,18 @@ def review(task, store):
     unavailable = mismatch or ids is None or len(items) != len(ids)
     digest = fingerprint([key, ids]) if key and not unavailable else None
     recorded = (task["metadata"].get("annotations") or {}).get(REVIEWED)
-    examples = proposals(run.get("result")) if not run.get("missingInput") else []
+    planner = key and any(
+        c.get("category") == "Skill"
+        and "evidence.prepare" in c.get("capabilities", [])
+        and skill_sent(c, run)
+        for c in (status.get("plan") or {}).get("components", [])
+    )
+    ids_for_plan = {c["id"] for c in criteria} if planner else set()
+    examples = proposals(run.get("result"), ids_for_plan) if not run.get("missingInput") else []
     return {
         "profiles": views,
+        "inputs": delivery_inputs(task, bool(key)),
+        "labTarget": fingerprint(["lab-v1", key]) if key and not unavailable else None,
         "criteria": criteria,
         "items": items,
         "digest": digest,
@@ -182,6 +198,31 @@ class Comparison(StrictInput):
     kind: Literal["screenshots"]
     before: str
     after: str
+
+
+class LabResult(StrictInput):
+    """Owner-imported observations. These cannot add a passed check to the runtime receipt."""
+
+    kind: Literal["lab"]
+    target: str = Field(pattern=HEX)
+    criterion: str = Field(pattern=r"^C[1-9][0-9]{0,3}$")
+    scenario: Literal["source-changed", "source-paused"]
+    scope: Literal["feature", "persistent"]
+    environment: Short
+    trial: Short
+    build: str = Field(pattern=HEX)
+    browser: Short
+    started: int = Field(gt=0, le=4_102_444_800)
+    finished: int = Field(gt=0, le=4_102_444_800)
+    sourceBefore: str = Field(pattern=HEX)
+    sourceAfter: str = Field(pattern=HEX)
+    httpStatus: int = Field(ge=100, le=599)
+    draftPreserved: bool
+    submissions: int = Field(ge=0, le=10000)
+    before: str
+    after: str
+    beforeSHA256: str = Field(pattern=HEX)
+    afterSHA256: str = Field(pattern=HEX)
 
 
 class Flow(StrictInput):
@@ -209,7 +250,7 @@ class Attachment(StrictInput):
     criterion: str = Field(pattern=r"^C[1-9][0-9]{0,3}$")
     title: Short
     note: str = Field(min_length=1, max_length=1000)
-    content: Comparison | Flow | Measurement | TestReport = Field(discriminator="kind")
+    content: Comparison | Flow | Measurement | TestReport | LabResult = Field(discriminator="kind")
 
 
 async def attachment_input(request: Request):
@@ -271,7 +312,7 @@ def intact_capture(record, side, data):
     return bool(
         data
         and record
-        and record["content"]["kind"] == "screenshots"
+        and record["content"]["kind"] in ("screenshots", "lab")
         and hashlib.sha256(data).hexdigest() == record["content"][side]["sha256"]
     )
 
@@ -285,7 +326,7 @@ def checked_review(task, store, expected, *, verify_images=False):
         )
     if verify_images:
         for item in report["items"]:
-            if item["content"]["kind"] != "screenshots":
+            if item["content"]["kind"] not in ("screenshots", "lab"):
                 continue
             row = store.one("SELECT before_png, after_png FROM evidence WHERE id=?", (item["id"],))
             if not row or not all(
@@ -324,9 +365,21 @@ def register_evidence(app, rancher, store, session):
         ids = references(task)
         record = body.model_dump(include={"title", "note", "criterion", "content"})
         images = {}
-        if isinstance(body.content, Comparison):
+        if isinstance(body.content, LabResult):
+            lab = body.content
+            if lab.target != report["labTarget"] or lab.criterion != body.criterion:
+                raise HTTPException(409, "This lab result belongs to another delivery or criterion.")
+            if lab.finished < lab.started or (lab.sourceBefore == lab.sourceAfter) != (
+                lab.scenario == "source-paused"
+            ):
+                raise HTTPException(422, "Inconsistent lab timing or input revisions.")
+        if isinstance(body.content, (Comparison, LabResult)):
             for side in ("before", "after"):
                 images[side], record["content"][side] = png(record["content"][side])
+                if isinstance(body.content, LabResult) and (
+                    record["content"][side]["sha256"] != record["content"][side + "SHA256"]
+                ):
+                    raise HTTPException(422, "This capture does not match the lab manifest.")
         uid = fingerprint([key, user["owner"], record])
         if uid in ids or len(ids) >= MAX_ITEMS:
             raise HTTPException(

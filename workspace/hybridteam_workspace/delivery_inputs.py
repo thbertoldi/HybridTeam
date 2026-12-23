@@ -1,0 +1,149 @@
+"""Project inputs with separate attribution for intake, planning, dispatch and destination reads."""
+
+import hashlib
+import json
+
+
+def digest(value):
+    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def skill_sent(component, run):
+    settings = component.get("settings", {})
+    text = (settings.get("instructions") or settings.get("instruction") or "").strip()
+    return bool(text) and any(
+        item.get("name") == component.get("name")
+        and item.get("version") == component.get("version")
+        and item.get("instructions") == text
+        and item.get("sha256") == digest(text)
+        for item in run.get("skills") or []
+    )
+
+
+def project_reads(plan, run, record):
+    """Only link a retrieved input to the selected record and a completed, correlated read."""
+    sources = [
+        c for c in plan.get("components", []) if c.get("category") == "KnowledgeSource" and c.get("name")
+    ]
+    calls = {
+        c.get("id")
+        for c in run.get("toolCalls", [])
+        if c.get("name", "").endswith("read_ci_report") and not c.get("pending") and c.get("id")
+    }
+    for component in sources:
+        settings = component.get("settings") or {}
+        if not record or settings.get("record") != record:
+            continue
+        for item in run.get("evidence") or []:
+            if (
+                item.get("operation") != "read_ci_report"
+                or item.get("httpStatus") != 200
+                or item.get("outcome") != "Allowed"
+                or item.get("toolCallId") not in calls
+                or not all(item.get(k) for k in ("receiptId", "sha256", "uid", "resourceVersion"))
+                or item.get("modelChoice", {}).get("executionId") != run.get("executionId")
+                or settings.get("resource") != f"{item.get('namespace')}/{item.get('resource')}"
+            ):
+                continue
+            yield {
+                "label": component.get("displayName") or component["name"],
+                "entry": component["name"],
+                "version": component.get("version"),
+                "role": "read",
+                "sha256": item["sha256"],
+                "detail": f"{settings['resource']} · resource version {item['resourceVersion']}",
+                "receipt": item["receiptId"],
+                "call": item["toolCallId"],
+                "uid": item["uid"],
+            }
+
+
+def delivery_inputs(task, matched):
+    spec, status = task["spec"], task["status"]
+    plan, req = status.get("plan") or {}, spec.get("requirements") or {}
+    run = (status.get("run") or {}) if matched else {}
+    ann = task["metadata"].get("annotations") or {}
+    rows = []
+    if ann.get("hybridteam.local/source"):
+        rows.append(
+            {
+                "label": "Imported activity",
+                "role": "origin",
+                "activity": ann["hybridteam.local/source"],
+                "revision": ann.get("hybridteam.local/source-revision"),
+            }
+        )
+    offer, decision = status.get("caseSuggestion") or {}, status.get("caseDecision") or {}
+    if decision.get("used") is True and offer.get("id") and decision.get("suggestionId") == offer["id"]:
+        case = offer.get("case") or {}
+        if case.get("name"):
+            rows.append(
+                {
+                    "label": "Case check in the brief",
+                    "role": "intake",
+                    "entry": case["name"],
+                    "version": case.get("version"),
+                    "generation": case.get("generation"),
+                    "uid": case.get("uid"),
+                    "detail": decision.get("decision"),
+                }
+            )
+    case = (plan.get("adaptation") or {}).get("case")
+    if case and case.get("name"):
+        rows.append(
+            {
+                "label": "Case used to compose the plan",
+                "role": "planning",
+                "entry": case["name"],
+                "version": case.get("version"),
+                "uid": case.get("uid"),
+                "generation": case.get("generation"),
+                "detail": "Retained pins · " + ", ".join(plan["adaptation"].get("retained") or []),
+            }
+        )
+    fields = [
+        ("request", "Original request", spec.get("request")),
+        ("brief", "Confirmed brief", spec.get("brief") or status.get("brief")),
+    ]
+    source = plan.get("source") or req.get("source")
+    if source == "brief":
+        fields.append(("materials", "Supplied materials", req.get("materials")))
+    if source == "supplied":
+        fields.append(("suppliedReport", "Supplied CI report", req.get("report")))
+    if source == "project":
+        fields.append(("record", "Requested record ID", req.get("record")))
+    for field, label, value in fields:
+        if not value:
+            continue
+        checksum = digest(value)
+        recorded = (run.get("inputDigests") or {}).get(field)
+        # Older receipts include the supplied report or materials digest alone.
+        for item in run.get("evidence") or []:
+            if (
+                field == "materials"
+                and item.get("operation") == "Deliver the engineering artifact in the task"
+            ):
+                recorded = recorded or item.get("materialsSHA256")
+            if field == "suppliedReport" and item.get("operation") == "Receive supplied report":
+                recorded = recorded or item.get("sha256")
+        role = "sent" if recorded == checksum else "mismatch" if recorded else "recorded"
+        rows.append({"label": label, "role": role, "field": field, "sha256": checksum})
+    for item in plan.get("components") or []:
+        if item.get("category") != "Skill" or not item.get("name"):
+            continue
+        sent = skill_sent(item, run)
+        rows.append(
+            {
+                "label": item.get("displayName") or item["name"],
+                "role": "sent" if sent else "planned",
+                "entry": item["name"],
+                "version": item.get("version"),
+                "generation": item.get("generation"),
+                "uid": item.get("uid"),
+                "skill": True,
+            }
+        )
+    if source == "project":
+        rows.extend(project_reads(plan, run, req.get("record")))
+    return rows

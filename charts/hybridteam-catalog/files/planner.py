@@ -160,6 +160,12 @@ def evaluate(profile, entries, requirements, skill_caps, agent_caps, check, forc
     if missing:
         gaps.append("The executor lacks " + ", ".join(sorted(missing)) + ".")
     pool = available(profile, entries)
+    if source == "brief" and (evidence := settings.get("evidenceSkill")):
+        pinned = pool.get(evidence, {})
+        if pinned.get("category") != "Skill" or "evidence.prepare" not in pinned.get("capabilities", []):
+            gaps.append("The profile requires a current pinned evidence preparation skill: " + evidence + ".")
+        else:
+            forced = sorted({*forced, evidence})
     stacks = execution_stacks(pool, namespace)
     if not stacks:
         gaps.append("No enabled pinned model, harness and isolated runtime share compatible execution bindings.")

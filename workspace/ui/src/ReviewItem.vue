@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { Maximize2, X } from 'lucide-vue-next'
+import { when } from './shared.js'
 
 const props = defineProps({ content: Object, taskName: String, item: String, title: String })
 const viewer = ref(null), selected = ref(''), actual = ref(false), unavailable = ref({})
@@ -15,7 +16,23 @@ function enlarge(side) {
 </script>
 
 <template>
-  <template v-if="content.kind === 'screenshots'">
+  <template v-if="content.kind === 'screenshots' || content.kind === 'lab'">
+    <template v-if="content.kind === 'lab'">
+      <div class="ev-check">
+        <strong>{{ content.scenario === 'source-changed' ? 'Source changed' : 'Source paused' }} · ENG-7</strong>
+        <span>{{ content.scope === 'feature' ? 'Feature environment' : 'Persistent environment' }}</span>
+      </div>
+      <p class="ev-muted">{{ content.browser }} · {{ when(content.started) }} · Synthetic tracker · Same build, before and after the interaction</p>
+      <div class="ev-facts">
+        <div v-for="[label, value, ok] in [
+          ['Expected HTTP 409', 'HTTP ' + content.httpStatus, content.httpStatus === 409],
+          ['Draft preserved', content.draftPreserved ? 'Yes' : 'No', content.draftPreserved],
+          ['Expected zero new tasks', content.submissions, content.submissions === 0],
+        ]" :key="label" class="lab-fact" :class="{ discrepancy: !ok }">
+          <small>{{ label }}</small><strong>{{ value }}</strong><small v-if="!ok">Unexpected result</small>
+        </div>
+      </div>
+    </template>
     <div class="ev-pair">
       <figure v-for="side in sides" :key="side" class="ev-shot">
         <figcaption><strong>{{ side === 'before' ? 'Before' : 'After' }}</strong>
@@ -37,10 +54,27 @@ function enlarge(side) {
         <img :src="url(selected)" :alt="title + ' · ' + selected" :class="{ actual }" />
       </div>
     </dialog>
+    <details v-if="content.kind === 'lab'">
+      <summary>Lab environment and inputs</summary>
+      <dl class="ev-source">
+        <template v-for="[label, value] in [
+          ['Environment', content.environment], ['Trial', content.trial], ['Build SHA-256', content.build],
+          ['Input before', content.sourceBefore], ['Input after', content.sourceAfter], ['Finished', when(content.finished)]
+        ]" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></template>
+      </dl>
+      <p class="ev-muted">The owner supplied this report. Capture hashes are checked on import. Studio cannot authenticate the lab or attest to the tested build.</p>
+    </details>
   </template>
   <ol v-else-if="content.kind === 'flow'" class="ev-flow" :class="{ vertical: content.steps.length > 4 }" aria-label="Flow diagram">
     <li v-for="(step, i) in content.steps" :key="i"><small>Step {{ i + 1 }}</small>{{ step }}</li>
   </ol>
+  <div v-else-if="content.kind === 'plan'" class="ev-rows">
+    <div v-for="([id, type, check], i) in content.rows" :key="i">
+      <strong>{{ id }} · {{ type }}</strong>
+      <p>{{ check }}</p>
+    </div>
+    <small>Suggested checks only. Compare with the attached observations and run checks.</small>
+  </div>
   <div v-else-if="content.kind === 'cases'" class="ev-rows">
     <div v-for="([label, input, expected], i) in content.rows" :key="i">
       <strong>{{ label }}</strong>

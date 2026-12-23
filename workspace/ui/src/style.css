@@ -149,7 +149,8 @@ svg {
   border-radius: 8px;
 }
 .skip-link:not(:focus) {
-  transform: translateY(-200%);
+  clip-path: inset(50%);
+  pointer-events: none;
 }
 .sidebar,
 .mobile-top,

@@ -8,6 +8,8 @@ workflow:
   # Each task can hold a catalog in memory and wait on a model or worker.
   maxConcurrentTasks: 3
   organizationalMemory: false
+  # Propose an evidence skill and an engineering profile. Both require project review.
+  evidenceProposals: false
   projectNamespace: hybridteam-demo
   # Scoped Kubernetes usernames allowed to submit and evaluate their own tasks.
   # A project administrator can also bind the project Role to a Rancher group.

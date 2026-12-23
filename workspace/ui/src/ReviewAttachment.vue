@@ -11,6 +11,7 @@ const kind = ref(props.suggested)
 const title = ref(''), note = ref(''), steps = ref(''), unit = ref('')
 const before = ref(''), after = ref(''), expected = ref(''), observed = ref('')
 const left = ref(null), right = ref(null)
+const lab = ref(null), scenario = ref('source-changed')
 const { busy, error, act } = useAction()
 
 function png(input) {
@@ -24,11 +25,27 @@ function png(input) {
     reader.readAsDataURL(file)
   })
 }
+async function readLab() {
+  const file = lab.value.files[0]
+  if (!file || file.size > 3 * 1024 * 1024) throw new Error('Select a lab JSON file up to 3 MiB.')
+  let content
+  try {
+    content = JSON.parse(await file.text())
+  } catch {
+    throw new Error('Choose a complete lab result in JSON format.')
+  }
+  if (content?.kind !== 'lab' || content.target !== props.task.deliveryReview.labTarget ||
+      content.criterion !== props.criterion || content.scenario !== scenario.value)
+    throw new Error('Select the result for this delivery, criterion and scenario.')
+  return content
+}
 function submit() {
   act(async () => {
     const revision = props.task.metadata.resourceVersion
     let content = { kind: kind.value }
-    if (kind.value === 'screenshots') {
+    if (kind.value === 'lab') {
+      content = await readLab()
+    } else if (kind.value === 'screenshots') {
       const images = await Promise.all([png(left.value), png(right.value)])
       Object.assign(content, { before: images[0], after: images[1] })
     } else if (kind.value === 'flow') {
@@ -62,9 +79,27 @@ function submit() {
           <option value="flow">Flow diagram</option>
           <option value="measurement">Measurement</option>
           <option value="test">Test observation</option>
+          <option v-if="task.deliveryReview.labTarget" value="lab">Import local lab result</option>
         </select>
       </label>
       <label>Title<input v-model.trim="title" required maxlength="120" /></label>
+      <template v-if="kind === 'lab'">
+        <label>Studio lab scenario
+          <select v-model="scenario">
+            <option value="source-changed">Issue changed during editing</option>
+            <option value="source-paused">Source paused during editing</option>
+          </select>
+        </label>
+        <details>
+          <summary>Collect this evidence locally</summary>
+          <p>The lab runs the built Studio with a synthetic issue. From the HybridTeam checkout, run the command below for this feature.</p>
+          <pre>node workspace/lab/evidence-lab.cjs feature {{ task.deliveryReview.labTarget }} {{ criterion }} {{ scenario }}</pre>
+          <p>For multiple checks, start <code>node workspace/lab/evidence-lab.cjs persistent</code> once and enter one line per check. Close the input to shut it down.</p>
+          <pre>{{ task.deliveryReview.labTarget }} {{ criterion }} {{ scenario }}</pre>
+        </details>
+        <label>Lab result JSON<input ref="lab" required type="file" accept=".json,application/json" /></label>
+        <p>Check the file and conditions before sharing. This will be recorded as an owner import.</p>
+      </template>
       <div v-show="kind === 'screenshots'">
         <p>Use matching viewports. PNG only, up to 1 MiB each.</p>
         <div class="ev-pair">

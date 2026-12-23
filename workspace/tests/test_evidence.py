@@ -1,6 +1,7 @@
 """Contract between the task, the local evidence store and the owner's decision."""
 
 import base64
+import hashlib
 import os
 import sqlite3
 import tempfile
@@ -13,6 +14,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from hybridteam_workspace.app import create_app
+from hybridteam_workspace.delivery_inputs import digest
 from hybridteam_workspace.evidence import ATTACHMENTS, REVIEWED, profiles, proposals
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
@@ -146,6 +148,143 @@ class EvidenceApi(unittest.TestCase):
 
     def upload(self, item):
         return self.client.post(URL + "/evidence", json=item)
+
+    def test_inputs_distinguish_origin_planning_dispatch_and_an_unverified_skill(self):
+        t, status = self.task, self.task["status"]
+        t["metadata"]["annotations"] = {
+            "hybridteam.local/source": "import-1",
+            "hybridteam.local/source-revision": "b" * 64,
+        }
+        case = {"name": "draft-case", "version": "1", "generation": 3, "uid": "case-uid"}
+        status.update(
+            caseSuggestion={"case": case, "id": "d" * 64},
+            caseDecision={"decision": "accepted", "suggestionId": "d" * 64, "used": True},
+        )
+        status["plan"]["adaptation"] = {"case": case, "retained": ["prepare"]}
+        status["plan"]["components"] = [
+            {
+                "name": "prepare",
+                "category": "Skill",
+                "version": "1",
+                "settings": {"instructions": "Propose one check."},
+                "capabilities": ["evidence.prepare"],
+            }
+        ]
+        run = status["run"]
+        run.update(
+            inputDigests={"brief": digest(t["spec"]["brief"]), "materials": "5" * 64},
+            result="```evidence-plan\nC1 | test | Show the failed request.\n```",
+        )
+        rows = self.report()["inputs"]
+        self.assertEqual(
+            [r["role"] for r in rows], ["origin", "intake", "planning", "sent", "mismatch", "planned"]
+        )
+        self.assertEqual(rows[0]["revision"], "b" * 64)
+        self.assertEqual(self.report()["proposals"], [])
+        run["skills"] = [
+            {
+                "name": "prepare",
+                "version": "1",
+                "instructions": "Propose one check.",
+                "sha256": digest("Propose one check."),
+            }
+        ]
+        status["caseDecision"]["used"] = False
+        self.assertNotIn("intake", [r["role"] for r in self.report()["inputs"]])
+        self.assertEqual(self.report()["inputs"][-1]["role"], "sent")
+        self.assertEqual(self.report()["proposals"][0]["kind"], "plan")
+        run["result"] = run["result"].replace("C1", "C3")
+        self.assertEqual(self.report()["proposals"], [])
+        run["skills"][0]["version"] = "2"
+        self.assertEqual(self.report()["inputs"][-1]["role"], "planned")
+
+    def test_read_requires_a_destination_receipt_for_the_current_execution_and_call(self):
+        status = self.task["status"]
+        status["plan"].update(
+            source="project",
+            components=[
+                {
+                    "name": "source",
+                    "category": "KnowledgeSource",
+                    "settings": {"resource": "project/report", "record": "record-id"},
+                }
+            ],
+        )
+        self.task["spec"]["requirements"] = {"source": "project", "record": "record-id"}
+        read = {
+            "operation": "read_ci_report",
+            "namespace": "project",
+            "resource": "report",
+            "uid": "resource-uid",
+            "resourceVersion": "18",
+            "outcome": "Allowed",
+            "httpStatus": 200,
+            "receiptId": "read-1",
+            "sha256": "e" * 64,
+            "toolCallId": "call-1",
+            "modelChoice": {"executionId": "ht-a"},
+        }
+        run = status["run"]
+        run.update(inputDigests={"record": digest("record-id")}, evidence=[read])
+
+        def reads():
+            return [row for row in self.report()["inputs"] if row["role"] == "read"]
+
+        self.assertEqual(reads(), [])
+        run["toolCalls"] = [{"id": "call-1", "name": "read_ci_report"}]
+        self.assertEqual(reads()[0]["receipt"], "read-1")
+        for change in (
+            {"resource": "other"},
+            {"httpStatus": 403},
+            {"modelChoice": {"executionId": "other"}},
+            {"toolCallId": "call-2"},
+        ):
+            run["evidence"] = [{**read, **change}]
+            self.assertEqual(reads(), [])
+
+    def test_lab_upload_has_exact_scope_and_integrity_but_cannot_set_a_run_check(self):
+        sha = hashlib.sha256(base64.b64decode(PNG)).hexdigest()
+        lab = {
+            "kind": "lab",
+            "target": self.report()["labTarget"],
+            "criterion": "C2",
+            "scenario": "source-paused",
+            "scope": "persistent",
+            "environment": "env",
+            "trial": "try1",
+            "build": "b" * 64,
+            "browser": "Chromium",
+            "started": 10,
+            "finished": 15,
+            "sourceBefore": "e" * 64,
+            "sourceAfter": "e" * 64,
+            "httpStatus": 201,
+            "draftPreserved": False,
+            "submissions": 1,
+            "before": PNG,
+            "after": PNG,
+            "beforeSHA256": sha,
+            "afterSHA256": sha,
+        }
+        for bad, code in [
+            ({"target": "1" * 64}, 409),
+            ({"criterion": "C1"}, 409),
+            ({"beforeSHA256": "0" * 64}, 422),
+            ({"scenario": "source-changed"}, 422),
+            ({"finished": 1}, 422),
+            ({"passed": True}, 422),
+            ({"command": "unavailable"}, 422),
+        ]:
+            self.assertEqual(self.upload(self.attachment({**lab, **bad})).status_code, code)
+        self.assertEqual(self.upload(self.attachment(lab)).status_code, 200)
+        info = self.report()
+        self.assertEqual(info["labTarget"], lab["target"])
+        self.assertNotIn(PNG, str(info))
+        item = info["items"][0]
+        self.assertFalse(item["content"]["draftPreserved"])
+        self.assertEqual(self.client.get(URL + "/evidence/" + item["id"] + "/after").status_code, 200)
+        self.assertEqual(self.task["status"]["run"]["checks"], [])
+        self.assertNotIn("evaluation", self.task["spec"])
 
     def test_measurement_and_assessment_are_bound_to_the_selected_revision(self):
         measure = self.attachment({"kind": "measurement", "unit": "ms", "before": 2, "after": 0})

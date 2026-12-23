@@ -193,6 +193,11 @@ def prompt_for(task, configuration, execution_id):
             if component_spec["category"] == "Skill":
                 capabilities.update(component_spec.get("capabilities", []))
         guidance = []
+        if "evidence.prepare" in capabilities:
+            lines = [s.strip() for s in task["brief"]["acceptance"].splitlines() if s.strip()]
+            payload["criterionIds"] = {f"C{i}": line for i, line in enumerate(lines, 1)}
+            guidance.append("Follow the evidence skill for the listed criteria. Keep proposed checks separate "
+                            "from observations. This executor has no access to a test lab.")
         if "design.compare" in capabilities:
             guidance.append("If a sequence helps explain the proposed design, show it in a Markdown "
                             "code fence named flow with one line like Client -> API -> Store.")
@@ -224,6 +229,17 @@ def prompt_for(task, configuration, execution_id):
         fields["suppliedReport"] = report
         instruction = "Summarize the supplied report."
     return instruction + " Return only JSON with check, outcome and marker.\n" + json.dumps(fields, ensure_ascii=False), skills
+
+
+def input_digests(prompt):
+    """Record what the adapter sent, independently of any claims in the reply."""
+    payload = json.loads(prompt.split("\n")[-1])
+    inputs = {}
+    for name in ("brief", "request", "materials", "suppliedReport", "record"):
+        if value := payload.get(name):
+            text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, separators=(",", ":"))
+            inputs[name] = hashlib.sha256(text.encode()).hexdigest()
+    return inputs
 
 
 def send_task(agent, execution_id, prompt):
@@ -357,7 +373,7 @@ def run_task(task, configuration, namespace, execution_id):
                          "toolCalls": len(calls)})
         checks.extend([{"label": "Artifact returned for owner review", "passed": complete and bool(artifact) and not missing_input,
                         "expected": task["brief"]["acceptance"], "observed": "Requires owner evaluation"},
-                       {"label": "Only supplied materials used by the tool-free agent", "passed": not calls,
+                       {"label": "No external tool calls recorded", "passed": not calls,
                         "expected": 0, "observed": len(calls)}])
     elif source == "supplied":
         evidence.append({"operation": "Receive supplied report", "outcome": "Supplied in the task",
@@ -405,4 +421,5 @@ def run_task(task, configuration, namespace, execution_id):
         pass
     return {**runtime, "executionId": execution_id, "sessionId": session_id, "taskId": task_id, "actor": "kagent/session-" + session_id,
             "state": turn["state"], "result": result, "skills": skills, "evidence": evidence, "usage": usage,
+            "inputDigests": input_digests(prompt),
             "toolCalls": calls, "checks": checks, **({"missingInput": missing_input} if missing_input else {})}

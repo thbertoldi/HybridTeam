@@ -1,5 +1,7 @@
 # Run a temporary Kubernetes smoke test
 
+For UI and API observations from the current Studio build, use the separate [local evidence lab](evidence-lab.md). It offers feature and persistent browser sessions and does not call Kubernetes.
+
 The pilot checks whether the dedicated local kind cluster can run a restricted Python Job and remove its fresh namespace. It records the current checkout's Git commit for traceability. The Job runs only the fixed runtime checks. It never mounts the checkout or executes application code.
 
 ## Preview the plan

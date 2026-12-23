@@ -109,6 +109,8 @@ Run `python3 -B tests/test_controller_pool.py` for an [offline burst and restart
 
 ## P3. Run an integration test in a temporary environment
 
+**Studio evidence lab.** [Run the fixed source-change and pause checks](evidence-lab.md) in a dedicated browser or a reusable browser session with fresh project state. A task owner can attach the resulting captures and API observations to one criterion. Next, bind the build to a verified checkout, authorize a separate runner identity at the destination and give each environment a lifetime and resource budget.
+
 **Local pilot.** [Preview a restricted Job](temporary-environments.md) without a cluster, or opt in on the dedicated kind lab. The pilot checks a non-root identity, a read-only filesystem root and the absence of a mounted service account token. It records the task, namespace identity and cleanup result. Project test suites, network isolation and cleanup after process loss remain open.
 
 Start with an approved Kubernetes test target. Give a developer one action to run the project's integration checks against a selected revision. Record the source, image digests, environment template, expected checks, quota and expiry before provisioning. The executor requests a scoped environment through the platform. A separate controller provisions it and enforces cleanup.
