@@ -92,7 +92,7 @@ class UsageAPITest(unittest.TestCase):
              "model": "unknown", "inputTokens": None, "outputTokens": None, "tools": [], "finishedAt": earlier,
              "durationMs": None, "evaluation": None},
             {"task": "unknown", "agent": "engineering-executor", "phase": "Succeeded", "provider": "Ollama",
-             "model": "qwen2.5-coder:7b", "inputTokens": 512, "outputTokens": 109, "tools": [], "finishedAt": None,
+             "model": "qwen2.5-coder:7b", "inputTokens": 512, "outputTokens": 109, "cachedInputTokens": 0, "tools": [], "finishedAt": None,
              "durationMs": None, "evaluation": None},
         ]})
 

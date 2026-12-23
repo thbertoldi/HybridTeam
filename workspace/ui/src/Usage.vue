@@ -54,7 +54,10 @@ function totals(runs) {
     return values.length ? values.reduce((a, b) => a + b, 0) : null
   }
   const input = sum('inputTokens'), output = sum('outputTokens')
-  return { input, output, total: input == null && output == null ? null : (input ?? 0) + (output ?? 0) }
+  return {
+    input, output, total: input == null && output == null ? null : (input ?? 0) + (output ?? 0),
+    cached: sum('cachedInputTokens'), cacheRuns: runs.filter(run => run.cachedInputTokens != null).length,
+  }
 }
 
 const overview = computed(() => {
@@ -148,6 +151,9 @@ function showRuns(selection = {}) {
             <span>Input <b>{{ count(overview.input) }}</b></span>
             <span>Output <b>{{ count(overview.output) }}</b></span>
           </div>
+          <small v-if="overview.cacheRuns">
+            Input includes {{ count(overview.cached) }} cached tokens · {{ overview.cacheRuns }} of {{ receipts.length }} runs reported cache usage
+          </small>
           <h3>By provider and model</h3>
           <div class="breakdown columns" aria-hidden="true">
             <span>API label / model</span><span>Runs</span><span>Input</span><span>Output</span>
@@ -267,7 +273,10 @@ function showRuns(selection = {}) {
                 <small>{{ run.agent }}</small>
               </th>
               <td>{{ apiLabel(run.provider) }}<small>{{ run.model }}</small></td>
-              <td :class="{ missing: run.inputTokens == null }"><small>Input</small>{{ count(run.inputTokens) }}</td>
+              <td :class="{ missing: run.inputTokens == null }">
+                <small>Input</small>{{ count(run.inputTokens) }}
+                <span v-if="run.cachedInputTokens != null" class="cache-count">{{ count(run.cachedInputTokens) }} cached</span>
+              </td>
               <td :class="{ missing: run.outputTokens == null }"><small>Output</small>{{ count(run.outputTokens) }}</td>
               <td>
                 <small>Tool events</small>

@@ -21,6 +21,17 @@ def token_samples(run):
     return result
 
 
+def cached_input_tokens(run):
+    usage = run.get("usage") if isinstance(run, dict) else None
+    if not isinstance(usage, dict):
+        return None
+    inputs = usage.get("inputTokens")
+    cached = usage.get("cachedInputTokens")
+    if type(inputs) is int and type(cached) is int and 0 <= cached <= inputs:
+        return cached
+    return None
+
+
 def label_value(value):
     if not isinstance(value, str) or not value:
         return "unknown"
@@ -102,6 +113,9 @@ def usage_receipts(tasks):
             "durationMs": duration_ms,
             "evaluation": verdict,
         }
+        cached = cached_input_tokens(run)
+        if cached is not None:
+            row["cachedInputTokens"] = cached
         rows.append((finished or datetime.min.replace(tzinfo=timezone.utc), row))
     rows.sort(key=lambda pair: pair[0], reverse=True)
     return [row for _, row in rows]
@@ -109,6 +123,7 @@ def usage_receipts(tasks):
 
 def receipt_metrics(tasks):
     tokens = Counter()
+    cached_tokens = Counter()
     calls = Counter()
     coverage = dict.fromkeys(("complete", "partial", "unreported"), 0)
     durations = dict.fromkeys(("known", "unknown"), 0)
@@ -123,9 +138,13 @@ def receipt_metrics(tasks):
         samples = token_samples(run)
         level = {0: "unreported", 1: "partial", 2: "complete"}[len(samples)]
         coverage[level] += 1
+        provider = label_value(run.get("modelProvider"))
+        model = label_value(run.get("model"))
         for direction, count in samples:
-            key = (label_value(run.get("modelProvider")), label_value(run.get("model")), direction)
-            tokens[key] += count
+            tokens[provider, model, direction] += count
+        cached = cached_input_tokens(run)
+        if cached is not None:
+            cached_tokens[provider, model] += cached
         for name in tool_names(run):
             calls[label_value(name)] += 1
 
@@ -145,6 +164,17 @@ def receipt_metrics(tasks):
         lines.append(
             f'hybridteam_recorded_model_tokens{{provider="{provider}",model="{model}",direction="{direction}"}} {count}'
         )
+    if cached_tokens:
+        lines.extend(
+            (
+                "# HELP hybridteam_recorded_cached_input_tokens Cached tokens included in reported input tokens.",
+                "# TYPE hybridteam_recorded_cached_input_tokens gauge",
+            )
+        )
+        for (provider, model), count in sorted(cached_tokens.items()):
+            lines.append(
+                f'hybridteam_recorded_cached_input_tokens{{provider="{provider}",model="{model}"}} {count}'
+            )
     lines.extend(
         (
             "# HELP hybridteam_observed_tool_calls Recorded tool call events in retained executor receipts.",
