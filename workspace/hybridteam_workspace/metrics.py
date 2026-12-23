@@ -123,6 +123,7 @@ def usage_receipts(tasks):
 
 def receipt_metrics(tasks):
     tokens = Counter()
+    delivery_tokens = Counter()
     cached_tokens = Counter()
     calls = Counter()
     coverage = dict.fromkeys(("complete", "partial", "unreported"), 0)
@@ -131,7 +132,8 @@ def receipt_metrics(tasks):
     elapsed_ms = 0
     for task, status, run in retained_runs(tasks):
         _, duration_ms, verdict = run_readings(task, status)
-        evaluations[verdict or "unreported"] += 1
+        verdict = verdict or "unreported"
+        evaluations[verdict] += 1
         durations["unknown" if duration_ms is None else "known"] += 1
         if duration_ms is not None:
             elapsed_ms += duration_ms
@@ -142,6 +144,7 @@ def receipt_metrics(tasks):
         model = label_value(run.get("model"))
         for direction, count in samples:
             tokens[provider, model, direction] += count
+            delivery_tokens[verdict, direction] += count
         cached = cached_input_tokens(run)
         if cached is not None:
             cached_tokens[provider, model] += cached
@@ -202,6 +205,12 @@ def receipt_metrics(tasks):
     ))
     for verdict, count in evaluations.items():
         lines.append(f'hybridteam_delivery_evaluations{{verdict="{verdict}"}} {count}')
+    lines.extend((
+        "# HELP hybridteam_delivery_tokens Reported executor tokens by current delivery verdict and direction.",
+        "# TYPE hybridteam_delivery_tokens gauge",
+    ))
+    for (verdict, direction), count in sorted(delivery_tokens.items()):
+        lines.append(f'hybridteam_delivery_tokens{{verdict="{verdict}",direction="{direction}"}} {count}')
     return "\n".join(lines) + "\n"
 
 

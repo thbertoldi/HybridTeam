@@ -118,11 +118,13 @@ class UsageAPITest(unittest.TestCase):
         rows = self.client.get("/api/usage").json()["receipts"]
         metrics = self.client.get("/api/metrics")
         self.assertTrue(metrics.headers["content-type"].startswith("text/plain; version=0.0.4"))
-        coverage, tools, totals = Counter(), Counter(), Counter()
+        coverage, tools, totals, by_verdict = Counter(), Counter(), Counter(), Counter()
         for row in rows:
             reported = {d: row[d + "Tokens"] for d in ("input", "output") if row[d + "Tokens"] is not None}
             coverage[("unreported", "partial", "complete")[len(reported)]] += 1
             totals.update(reported)
+            for direction, count in reported.items():
+                by_verdict[row["evaluation"] or "unreported", direction] += count
             for call in row["tools"]:
                 tools[call["name"]] += call["count"]
         self.assertEqual(coverage, {"complete": 1, "partial": 2, "unreported": 1})
@@ -137,6 +139,8 @@ class UsageAPITest(unittest.TestCase):
         lines.append(f'hybridteam_run_duration_receipts{{duration="known"}} {len(durations)}')
         lines.append(f'hybridteam_run_duration_receipts{{duration="unknown"}} {len(rows) - len(durations)}')
         lines.extend(f'hybridteam_delivery_evaluations{{verdict="{key}"}} {n}' for key, n in evaluations.items())
+        lines.extend(f'hybridteam_delivery_tokens{{verdict="{v}",direction="{d}"}} {n}'
+                     for (v, d), n in by_verdict.items())
         lines.extend(f'hybridteam_observed_tool_calls{{tool="{key}"}} {n}' for key, n in tools.items())
         lines.extend(f'hybridteam_recorded_model_tokens{{provider="Ollama",model="fixture",direction="{d}"}} {n}'
                      for d, n in totals.items())

@@ -64,6 +64,9 @@ Each token direction accepts a nonnegative integer, including zero. A missing or
 | `hybridteam_recorded_run_duration_seconds` | Sum of known `durationMs` values divided by 1,000. Concurrent runs each contribute their own elapsed time. The sample is absent when no duration is known. |
 | `hybridteam_run_duration_receipts{duration}` | Receipt counts by `known` or `unknown` duration. A recorded zero counts as known. |
 | `hybridteam_delivery_evaluations{verdict}` | Receipt counts by current delivery verdict. `accepted`, `needs-work` and `unreported` cover all retained runs. The last category includes every `null` evaluation. |
+| `hybridteam_delivery_tokens{verdict,direction}` | The same reported tokens as `hybridteam_recorded_model_tokens`, grouped by current verdict and input or output. Missing and stale verdicts count as `unreported`. Missing counts produce no sample. |
+
+To inspect usage associated with deliveries that need another pass, select `hybridteam_delivery_tokens{verdict="needs-work"}`. A new evaluation moves that run's tokens between groups. Adding the two token metrics would double count usage. This grouping cannot attribute the cost of a later correction.
 
 These are **gauges over the current records**. Removing a task can reduce a value. Missing usage stays unknown. Charges, retries hidden by a provider, unrecorded runs and elicitation or Liz calls are outside this snapshot. A local provider label such as `OpenAI` identifies the API binding and carries no billing implication.
 
