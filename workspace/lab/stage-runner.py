@@ -1,5 +1,6 @@
 """Stage a local-only Linux lab image using the installed, trusted Studio toolchain."""
 
+import argparse
 import os
 import re
 import shutil
@@ -7,11 +8,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-lab = Path(__file__).resolve().parent
-root = lab.parents[1]
-dest = Path(sys.argv[1]).resolve()
-dest.mkdir(mode=0o700)
-tree = dest / "rootfs"
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "tools"))
+from ephemeral_kube import TrialError
+from evidence_build import prepare_studio
 
 
 def copy(source, target):
@@ -35,6 +35,17 @@ def runtime(binary):
 
 if sys.version_info[:2] != (3, 12) or sys.platform != "linux":
     raise SystemExit("Use the Studio CPython 3.12 environment on Linux.")
+parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+parser.add_argument("destination", type=Path)
+parser.add_argument("--revision", required=True, help="Full Git commit ID of the reviewed local HEAD.")
+args = parser.parse_args()
+dest = args.destination.resolve()
+dest.mkdir(mode=0o700)
+tree = dest / "rootfs"
+try:
+    source = prepare_studio(root, args.revision, tree / "workspace")
+except TrialError as exc:
+    raise SystemExit(str(exc)) from None
 chrome = Path(os.environ["CHROMIUM_EXECUTABLE_PATH"]).resolve()
 node = Path(shutil.which("node")).resolve()
 python = Path(sys.executable).resolve()
@@ -62,17 +73,12 @@ for face in ("DejaVuSans", "DejaVuSans-Bold"):
 (tree / "etc/passwd").write_text("runner:x:65532:65532:runner:/tmp:/bin/false\n")
 (tree / "tmp").mkdir()
 (tree / "tmp").chmod(0o1777)
-for file in ("source_fixture.py", "rehearse-source.cjs", "evidence-lab.cjs", "runner-job.cjs"):
-    copy(lab / file, "workspace/lab/" + file)
-for file in (lab.parent / "hybridteam_workspace").glob("*.py"):
-    copy(file, "workspace/hybridteam_workspace/" + file.name)
-dist = Path(os.environ["HT_STUDIO_DIST"])
-copy(dist / "index.html", "workspace/ui/dist/index.html")
-copy(dist / "assets", "workspace/ui/dist/assets")
-(dest / "Dockerfile").write_text("""FROM scratch
+(dest / "Dockerfile").write_text(f"""FROM scratch
+LABEL org.opencontainers.image.revision="{args.revision}"
 COPY rootfs /
 ENV HOME=/tmp FONTCONFIG_FILE=/etc/fonts.conf PYTHONPATH=/packages LD_LIBRARY_PATH=/python/lib:/lib64:/usr/lib64
 ENV CHROMIUM_EXECUTABLE_PATH=/chromium/chrome-headless-shell STUDIO_PYTHON=/python/bin/python3.12
 USER 65532:65532
 ENTRYPOINT ["/bin/node", "/workspace/lab/runner-job.cjs"]
 """)
+print(source["build"])

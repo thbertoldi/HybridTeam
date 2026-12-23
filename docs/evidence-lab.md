@@ -43,20 +43,32 @@ Open the completed task in **Task Studio → Supporting evidence → Add evidenc
 | Scope | What stays alive | When it ends |
 | --- | --- | --- |
 | `feature` | A dedicated Chromium process for one scenario | After the trial or an ordinary error |
-| `persistent` | The Chromium process, environment ID and pinned build across multiple trials | When the operator closes input, a build changes or the lab encounters an error |
+| `persistent` | The Chromium process, environment ID and pinned build across multiple trials | At the trial or time limit, on input closure, on a detected build change or on error |
 
 Both modes start each trial with a fresh browser context, session, local Studio API, temporary SQLite database and synthetic ENG-7 tracker. The persistent process does not retain project data for subsequent trials. The fixed scenarios compare two states of **the same build**. They do not compare versions of a codebase.
 
 - `source-changed` changes the issue body with the same ID and timestamp, resynchronizes, and submits the old draft.
 - `source-paused` pauses the connection while the author edits, then attempts submission against the same revision.
 
-For repeated checks, launch the following once. Paste one line at a time from the attachment form, then send EOF with Ctrl+D.
+For repeated checks, start a persistent session and paste one line at a time from the attachment form. By default, the lab accepts up to 12 trials over 900 seconds (15 minutes).
 
 ```sh
 node workspace/lab/evidence-lab.cjs persistent
 ```
 
+The operator can set either limit at launch. For example, allow up to four trials over five minutes.
+
+```sh
+node workspace/lab/evidence-lab.cjs persistent --max-trials 4 --lifetime-seconds 300
+```
+
+`--max-trials` accepts whole numbers from 1 to 50. `--lifetime-seconds` accepts whole numbers from 1 to 3600. The lab prints the active limits when ready. The clock starts then and includes time spent waiting for input. Blank lines do not count. A new request cannot extend the session.
+
+Press Ctrl+D on an empty line to close input early. The idle browser closes on EOF or expiry, even if no trial ran. Once either limit is reached, the lab discards queued requests and lets an active trial finish and clean up before closing Chromium. Start a new session to run additional checks. Completed reports remain available for review.
+
 Each completed trial prints an output file path, environment ID, trial ID, HTTP status, submission count and draft observation. The JSON file includes the screenshots and their digests. The [runner](../workspace/lab/evidence-lab.cjs) fingerprints the compiled UI, API modules and exercise files before and after capture. A build change invalidates the trial. The exercise accepts no agent-provided shell command, URL, script or credential.
+
+Run `node --test workspace/lab/check-lab-limits.cjs` for the [offline lifecycle checks](../workspace/lab/check-lab-limits.cjs). These use a disposable browser fixture to exercise the command line, limits, report fields and cleanup.
 
 ## Review and retain
 

@@ -9,6 +9,7 @@ const { chromium, exercise } = require('./rehearse-source.cjs')
 
 const hash = data => createHash('sha256').update(data).digest('hex')
 const seconds = () => Math.floor(Date.now() / 1000)
+const reports = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ht-reports-'))
 const dist = path.resolve(process.env.HT_STUDIO_DIST || process.env.HT_STATIC || path.join(__dirname, '../ui/dist'))
 const api = path.join(__dirname, '../hybridteam_workspace')
 
@@ -28,6 +29,19 @@ function request(line) {
       !['source-changed', 'source-paused'].includes(scenario) || rest.length)
     throw Error('Expected a delivery target, criterion ID and source-changed or source-paused.')
   return { target, criterion, scenario }
+}
+
+function sessionLimits(args) {
+  const values = { '--max-trials': 12, '--lifetime-seconds': 900 }
+  const available = new Map([['--max-trials', 50], ['--lifetime-seconds', 3600]])
+  for (let i = 0; i < args.length; i += 2) {
+    const name = args[i], value = args[i + 1]
+    if (!available.has(name) || !/^[1-9][0-9]*$/.test(value) || Number(value) > available.get(name))
+      throw Error('Use --max-trials 1–50 and --lifetime-seconds 1–3600 at most once each.')
+    values[name] = Number(value)
+    available.delete(name)
+  }
+  return { maxTrials: values['--max-trials'], lifetime: values['--lifetime-seconds'] }
 }
 
 async function collect(lab, browser, job, output) {
@@ -53,26 +67,57 @@ async function collect(lab, browser, job, output) {
   }
 }
 
+async function persistent(lab, browser, { maxTrials, lifetime }) {
+  const input = readline.createInterface({ input: process.stdin })
+  const deadline = performance.now() + lifetime * 1000
+  let output
+  let trials = 0
+  let expired = false
+  const expire = () => {
+    if (expired) return
+    expired = true
+    input.close()
+    console.error('Studio lab lifetime reached. No further trials will start.')
+  }
+  const timer = setTimeout(expire, lifetime * 1000)
+  try {
+    console.error(`Studio lab ready for up to ${maxTrials} trials or ${lifetime} seconds. ` +
+      'Enter TARGET CRITERION SCENARIO. Close stdin to stop.')
+    for await (const line of input) {
+      // Buffered lines can outlive the timer. Let the active capture finish its cleanup.
+      if (expired || performance.now() >= deadline) {
+        expire()
+        break
+      }
+      if (!line.trim()) continue
+      const job = request(line)
+      output ??= reports()
+      trials += 1
+      await collect(lab, browser, job, output)
+      if (expired) break
+      if (trials === maxTrials) {
+        console.error('Studio lab trial limit reached.')
+        break
+      }
+    }
+  } finally {
+    clearTimeout(timer)
+    input.close()
+  }
+}
+
 async function main() {
   const [scope, ...args] = process.argv.slice(2)
-  if (scope !== 'feature' && scope !== 'persistent' || scope === 'persistent' && args.length)
+  if (scope !== 'feature' && scope !== 'persistent')
     throw Error('Choose feature TARGET CRITERION SCENARIO or persistent with one request per input line.')
   const single = scope === 'feature' && request(args.join(' '))
+  const limits = scope === 'persistent' && sessionLimits(args)
   const build = buildDigest()
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH })
   try {
     const lab = { scope, build, environment: randomUUID(), browser: 'Chromium ' + browser.version() }
-    const output = fs.mkdtempSync(path.join(os.tmpdir(), 'ht-reports-'))
-    if (single) return await collect(lab, browser, single, output)
-    console.error('Studio lab ready. Enter TARGET CRITERION SCENARIO. Close stdin to stop.')
-    const input = readline.createInterface({ input: process.stdin })
-    try {
-      for await (const line of input) {
-        if (line.trim()) await collect(lab, browser, request(line), output)
-      }
-    } finally {
-      input.close()
-    }
+    if (single) return await collect(lab, browser, single, reports())
+    await persistent(lab, browser, limits)
   } finally {
     await browser.close()
   }

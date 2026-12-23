@@ -12,14 +12,16 @@ sequenceDiagram
   participant R as Evidence Runner
   participant J as Temporary Kubernetes Job
   participant S as Studio
-  O->>R: Authorize task UID, plan, checks, build and image
+  O->>R: Authorize task UID, plan, checks, Studio commit, build and image
+  R->>R: Rebuild the committed Studio snapshot offline
   O->>T: Run the confirmed plan
   T->>A: Dispatch through the workflow controller
   A-->>T: Delivery and execution receipt
   R->>T: Read current task and check receipt against plan
   loop Each authorized criterion
     R->>J: Start a fixed exercise with a fresh namespace
-    J-->>R: Before and after PNGs, HTTP response and draft state
+    J-->>R: Packaged revision, build, entrypoint hash and capture
+    R->>R: Compare with the rebuild and verify the Pod image
     R->>J: Verify ownership, remove namespace and confirm absence
   end
   R->>S: Stage validated results in the local evidence store
@@ -42,7 +44,7 @@ Each Job runs the built UI, Studio API, disposable SQLite database, local tracke
 
 The [temporary environment lifecycle](temporary-environments.md) provides a fresh restricted namespace, verified ownership and conditional deletion. The browser Job uses a pinned, cached image, no service account token, an unprivileged UID, a read-only root and a 256 MiB scratch volume. It requests 250m CPU, 256 MiB memory and 64 MiB local ephemeral storage. Limits are two CPUs, 1 GiB memory and 384 MiB local ephemeral storage. The Job and Pod deadlines are 90 seconds. The namespace lease is five minutes. Each scenario gets its own environment. The [reusable browser](evidence-lab.md) remains a separate local option.
 
-The Job receives an opaque target digest, build, criterion, scenario and trial ID. It receives no task text or workspace credentials. The operator reads the bounded report from the owned Pod log, checks the Pod UID again, and checks the capture digests before publishing. Logs contain the synthetic screenshots. Use this only with the bundled synthetic tracker. The images are visible to authorized project readers in Studio.
+The Job receives an opaque target digest, build, criterion, scenario and trial ID. It reads the Studio commit from a file packaged in the image. It receives no task text or workspace credentials. The operator reads the bounded report from the owned Pod log, checks the Pod UID again, and checks the capture digests before publishing. Logs contain the synthetic screenshots. Use this only with the bundled synthetic tracker. The images are visible to authorized project readers in Studio.
 
 ## Reproduce locally
 
@@ -52,13 +54,14 @@ Use the dedicated Linux x86_64 lab. The operator needs the existing project work
 
 Use the locked Studio CPython 3.12 environment, the browser dependencies from the [review walkthrough](delivery-evidence.md#run-an-isolated-example) and the workstation's Chromium headless shell. The [staging script](../workspace/lab/stage-runner.py) expects the openSUSE lab's library and font layout, a relocatable Python installation and the repository's installed dependencies. It copies those trusted local binaries to build a private test image. Keep the image local.
 
+Review the local HEAD commit first. The [builder](../tools/evidence_build.py) exports the UI sources, API, both linked Python modules, fixtures and Job entrypoint from that commit. It builds the UI offline in a temporary directory. Uncommitted edits, `HT_STUDIO_DIST` and `HT_STATIC` have no effect on the selected Studio inputs. The staging script prints the build SHA-256 and packages the full commit, build and entrypoint SHA-256 in `/workspace/lab/runner-source.json`.
+
 ```sh
-export HT_STUDIO_DIST="$(mktemp -d)/dist"
-npm --offline --prefix workspace/ui run build -- --outDir "$HT_STUDIO_DIST"
-build=$(node -e "console.log(require('./workspace/lab/evidence-lab.cjs').buildDigest())")
+revision=$(git rev-parse --verify 'HEAD^{commit}')
 stage="$(mktemp -d)/build"
-workspace/.venv/bin/python -B workspace/lab/stage-runner.py "$stage"
-tag="localhost/hybridteam-evidence:$build"
+build=$(workspace/.venv/bin/python -B workspace/lab/stage-runner.py --revision "$revision" "$stage")
+cat "$stage/rootfs/workspace/lab/runner-source.json"
+tag="localhost/hybridteam-evidence:$revision-$build"
 docker build --network=none -t "$tag" "$stage"
 ```
 
@@ -81,17 +84,22 @@ set -a
 source "$HOME/.local/share/hackweek-26-agents/workspace-demo/workspace.env"
 set +a
 workspace/.venv/bin/python -B tools/evidence_runner.py \
-  --task "$task" --uid "$uid" --plan "$plan" --build "$build" --image "$image" \
+  --task "$task" --uid "$uid" --plan "$plan" \
+  --revision "$revision" --build "$build" --image "$image" \
   --check C1=source-changed --check C2=source-paused
 ```
 
-Without `--run` this prints the requested scope offline. Append `--run` to arm the watcher. Start the planned task through the normal workflow. The runner waits up to ten minutes for the agent. It never starts a second model turn. It also supports a completed task. Repeating the same checks on the same build skips results already recorded. Inspect **Lab environment and inputs** for the build, job, pod, source revisions and cleanup. The **Sources** view includes the full recorded references.
+Without `--run` this prints the requested scope offline. Preview also accepts older commands without a revision. Append `--run` to arm the watcher. This requires the full `--revision`. Before contacting the cluster, the operator checks that the selected commit is still HEAD and rebuilds it with the same local dependencies. A different build stops the run.
+
+Start the planned task through the normal workflow. The runner waits up to ten minutes for the agent. It never starts a second model turn. It also supports a completed task. The Job rehashes the compiled UI, API, fixtures and entrypoint in the image. A missing or mismatched source receipt stops publication. The runner skips a recorded check only when the Studio commit, build and pinned image all match. Older captures remain readable. Rebuild older images from a commit that includes the source-reporting Job entrypoint.
+
+Inspect **Lab environment and inputs** for the Studio commit, build, image, Job, Pod, tracker revisions and cleanup. The stored runner receipt includes `revision`, `build`, `entrypointSHA256`, the pinned `image` and observed `imageID`. The tracker revisions describe the synthetic issue. The **Sources** view includes the full recorded references.
 
 ## What still needs work
 
-- The operator chooses the build. Its content digest covers the compiled UI, Python API modules and scenario files. The image digest covers the packaged environment. The reported Git revision identifies the runner checkout. No independent build service has proven a relationship between that image, the requested commit and the agent's contribution.
+- The operator selects a trusted Studio commit, toolchain and image. The local rebuild and Job checks rely on that trust. They provide no independent attestation of the image or its dependencies. The tested commit alone cannot establish which revision the task intended, who authored it or whether the agent contributed to it.
 - This pilot exercises a known product build. It never applies a generated patch, clones a user branch or executes untrusted project code. Browser and fixture restrictions do not provide cluster network isolation.
 - A single operator and one Studio database are assumed. Process loss can leave a namespace or an unpublished row. Use the [recovery procedure](temporary-environments.md#review-interrupted-cleanup) on partial cleanup. Do not rely on a permanent cleanup controller.
-- The next step for shared installations is a project-scoped runner identity, delegated permission checked at dispatch, verified checkouts and durable artifact retention. Add links from authenticated connector receipts when a real PR or deployment is created. A manually supplied PR link remains an owner reference.
+- The next step for shared installations is a project-scoped runner identity, delegated permission checked at dispatch, independently attested builds and durable artifact retention. Add links from authenticated connector receipts when a real PR or deployment is created. A manually supplied PR link remains an owner reference.
 
-See the [operator](../tools/evidence_runner.py), [Job contract](../tools/evidence_job.py), [browser entry point](../workspace/lab/runner-job.cjs) and [offline tests](../workspace/tests/test_evidence_runner.py).
+See the [operator](../tools/evidence_runner.py), [Job contract](../tools/evidence_job.py), [browser entry point](../workspace/lab/runner-job.cjs), [build tests](../workspace/tests/test_evidence_build.py) and [runner tests](../workspace/tests/test_evidence_runner.py).

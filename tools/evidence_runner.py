@@ -15,7 +15,8 @@ from pathlib import Path
 import ephemeral
 from draft_case import InvalidDraft, verified_pins
 from ephemeral_kube import LocalKind, TrialError
-from evidence_job import HASH, IMAGE_PATTERN, SCENARIOS, Capture, require
+from evidence_build import HASH, REVISION, prepare_studio
+from evidence_job import IMAGE_PATTERN, SCENARIOS, Capture, require
 
 sys.path.insert(0, str(ephemeral.ROOT / "workspace"))
 from fastapi import HTTPException
@@ -95,14 +96,17 @@ def authorized_report(task, store, grant, owner):
     checked_review(task, store, report["digest"], verify_images=True)
     criteria = {row["id"] for row in report["criteria"]}
     seen = {
-        (item["criterion"], item["content"].get("scenario"), item["content"].get("build"))
+        (item["criterion"], item["content"].get("scenario"))
         for item in report["items"]
         if item.get("runner")
+        and item["runner"].get("revision") == grant.revision
+        and item["runner"].get("image") == grant.image
+        and item["content"].get("build") == grant.build
     }
     pending = []
     for criterion, scenario in grant.checks:
         require(criterion in criteria, "The criterion does not exist on this task.")
-        if (criterion, scenario, grant.build) not in seen:
+        if (criterion, scenario) not in seen:
             pending.append((criterion, scenario))
     require(len(report["items"]) + len(pending) <= report["limit"], "Insufficient evidence slots.")
     return report, pending
@@ -140,12 +144,21 @@ def emit(data):
     print(json.dumps(data, separators=(",", ":")), flush=True)
 
 
-def collect(api, store, grant, owner, cancelled, revision):
+def collect(api, store, grant, owner, cancelled, source):
     def read():
         return api.request(PATH + grant.task)
 
     deadline = time.monotonic() + 600
-    emit({"watching": grant.task, "uid": grant.uid, "plan": grant.plan, "checks": grant.checks})
+    emit(
+        {
+            "watching": grant.task,
+            "uid": grant.uid,
+            "plan": grant.plan,
+            "checks": grant.checks,
+            "image": grant.image,
+            **source,
+        }
+    )
     while not cancelled() and time.monotonic() < deadline:
         task = read()
         if validate_task(task, grant, owner):
@@ -168,17 +181,21 @@ def collect(api, store, grant, owner, cancelled, revision):
             and references(latest) == references(task),
             "Review changed before capture.",
         )
-        trial = ephemeral.Trial(grant.task, "evidence-runner", revision)
-        workload = Capture(api, grant.image, grant.build, report["labTarget"], criterion, scenario)
+        trial = ephemeral.Trial(grant.task, "evidence-runner", grant.revision)
+        workload = Capture(api, grant.image, source, report["labTarget"], criterion, scenario)
         emit({"namespace": trial.name, "criterion": criterion, "scenario": scenario})
         result = ephemeral.execute(api, trial, cancelled, workload=workload)
         emit({"environment": result})
         require(result["cleanup"]["state"] == "absent", "Inspect unresolved cleanup before retrying.")
         require(
-            not cancelled() and result["test"]["state"] == "passed" and workload.result,
+            not cancelled()
+            and result["test"]["state"] == "passed"
+            and source.items() <= result["test"].items()
+            and workload.result,
             "No complete capture. Check the trial receipt.",
         )
         provenance = {
+            **source,
             "namespace": trial.name,
             "namespaceUID": result["setup"]["namespaceUID"],
             "job": ephemeral.smoke.NAME,
@@ -228,19 +245,25 @@ def arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for name in ("task", "uid", "plan", "build", "image"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--revision", help="Full Git commit ID of the staged Studio source, required to run.")
     parser.add_argument("--check", action="append", required=True, metavar="C1=source-changed")
     parser.add_argument(
         "--run", action="store_true", help="Watch one authorized task and collect on success."
     )
     args = parser.parse_args(argv)
+    if args.run and args.revision is None:
+        parser.error("--run requires --revision with the full staged Studio commit.")
     if not (
         re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", args.task)
         and re.fullmatch(r"[a-f0-9-]{36}", args.uid)
         and re.fullmatch(HASH, args.plan)
         and re.fullmatch(HASH, args.build)
         and re.fullmatch(IMAGE_PATTERN, args.image)
+        and (args.revision is None or re.fullmatch(REVISION, args.revision))
     ):
-        parser.error("Expected the exact task, UID, plan digest, build digest and local image digest.")
+        parser.error(
+            "Expected the exact task, UID, plan digest, Studio commit, build and local image digest."
+        )
     args.checks = [tuple(value.split("=")) for value in args.check]
     if (
         not 1 <= len(args.checks) <= 4
@@ -268,9 +291,6 @@ def main(argv=None):
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
     try:
-        revision = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=ephemeral.ROOT, text=True
-        ).strip()
         require(
             os.environ["HT_NAMESPACE"] == PROJECT and os.environ["HT_CLUSTER"] == "c-42dx9",
             "Use the dedicated Studio project.",
@@ -280,12 +300,17 @@ def main(argv=None):
             (Path(os.environ["HT_DATA"]) / "workspace.sqlite3").is_file(), "Studio must initialize its store."
         )
         with tempfile.TemporaryDirectory(prefix="ht-runner-") as cache:
+            source = prepare_studio(ephemeral.ROOT, grant.revision, Path(cache) / "workspace")
+            require(
+                source["revision"] == grant.revision and source["build"] == grant.build,
+                "The build does not match the authorized Studio commit.",
+            )
             api = LocalKind(cache)
             api.connect(grant.image)
             identity = json.loads(api._command("auth", "whoami", "-o", "json"))
             owner = identity["status"]["userInfo"]["username"]
             store = Store(os.environ["HT_DATA"], os.environ["HT_WORKSPACE_KEY"], scope)
-            collect(api, store, grant, owner, lambda: stopping, revision)
+            collect(api, store, grant, owner, lambda: stopping, source)
     except (TrialError, InvalidDraft) as exc:
         emit({"stopped": str(exc)})
         return 1

@@ -5,13 +5,13 @@ import re
 
 import ephemeral_smoke as smoke
 from ephemeral_kube import NODE, TRIAL_NAME, TrialError
+from evidence_build import HASH, REVISION
 
 SCENARIOS = {
     "source-changed": "Issue changed during editing",
     "source-paused": "Source paused during editing",
 }
 IMAGE_PATTERN = r"localhost/hybridteam-evidence@sha256:[0-9a-f]{64}"
-HASH = r"[0-9a-f]{64}"
 MAX_LOG = 3 * 1024 * 1024
 
 
@@ -36,21 +36,29 @@ def read_record(log):
 class Capture:
     DEADLINE = 90
 
-    def __init__(self, api, image, build, target, criterion, scenario):
+    def __init__(self, api, image, source, target, criterion, scenario):
         require(
             re.fullmatch(IMAGE_PATTERN, image)
-            and re.fullmatch(HASH, build)
+            and isinstance(source, dict)
+            and set(source) == {"revision", "build", "entrypointSHA256"}
+            and re.fullmatch(REVISION, source["revision"])
+            and re.fullmatch(HASH, source["build"])
+            and re.fullmatch(HASH, source["entrypointSHA256"])
             and re.fullmatch(HASH, target)
             and re.fullmatch(r"C[1-9][0-9]{0,3}", criterion)
             and scenario in SCENARIOS,
             "Invalid capture request.",
         )
-        self.api, self.IMAGE, self.build = api, image, build
+        self.api, self.IMAGE, self.source = api, image, source.copy()
         self.target, self.criterion, self.scenario = target, criterion, scenario
         self.result = None
 
     def job(self, namespace, labels, annotations):
-        require(re.fullmatch(TRIAL_NAME, namespace), "Invalid environment.")
+        require(
+            re.fullmatch(TRIAL_NAME, namespace)
+            and annotations.get("hybridteam.local/revision") == self.source["revision"],
+            "Invalid environment or Studio revision.",
+        )
         self.namespace = namespace
         self.trial = namespace.removeprefix("ht-trial-")
         manifest = smoke.job(namespace, labels, annotations)
@@ -61,7 +69,7 @@ class Capture:
         self.command = [
             "/bin/node",
             "/workspace/lab/runner-job.cjs",
-            self.build,
+            self.source["build"],
             self.trial,
             self.target,
             self.criterion,
@@ -108,8 +116,8 @@ class Capture:
             and spec["automountServiceAccountToken"] is False
             and not spec.get("initContainers")
             and not spec.get("ephemeralContainers")
-            and len(spec["volumes"]) == 1
-            and "emptyDir" in spec["volumes"][0]
+            and spec["volumes"] == [{"name": "scratch", "emptyDir": {"sizeLimit": "256Mi"}}]
+            and container["volumeMounts"] == [{"name": "scratch", "mountPath": "/tmp"}]
             and security["runAsUser"] == security["runAsGroup"] == 65532
             and security["seccompProfile"]["type"] == "RuntimeDefault"
             and process["allowPrivilegeEscalation"] is False
@@ -131,21 +139,29 @@ class Capture:
         name = meta["name"]
         require(re.fullmatch(r"runtime-check-[a-z0-9]+", name), "Unexpected capture Pod name.")
         path = f"/api/v1/namespaces/{self.namespace}/pods/{name}"
-        data = read_record(
+        record = read_record(
             self.api._command("get", f"--raw={path}/log?container={smoke.NAME}&limitBytes={MAX_LOG}")
         )
         require(self.api.request(path)["metadata"]["uid"] == meta["uid"], "Capture Pod changed.")
+        require(
+            isinstance(record, dict)
+            and record.get("source") == self.source
+            and isinstance(record.get("content"), dict),
+            "The image did not report the verified Studio source.",
+        )
+        data = record["content"]
         for key, expected in {
             "target": self.target,
             "scope": "feature",
             "environment": self.trial,
-            "build": self.build,
+            "build": self.source["build"],
             "criterion": self.criterion,
             "scenario": self.scenario,
         }.items():
             require(data.get(key) == expected, "Unexpected capture binding.")
         self.result = data
         return {
+            **self.source,
             "podUID": meta["uid"],
             "imageID": image_id,
             "exitCode": 0,
