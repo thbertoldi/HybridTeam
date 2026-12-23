@@ -59,6 +59,40 @@ def project_reads(plan, run, record):
             }
 
 
+def _valid_hex(value, length):
+    return isinstance(value, str) and len(value) == length and all(c in "0123456789abcdef" for c in value)
+
+
+def _source_file_inputs(plan, run):
+    commit, files = plan.get("baseCommit"), plan.get("sourceFiles")
+    if not _valid_hex(commit, 40) or not isinstance(files, list):
+        return
+    change, digests = run.get("codeChange"), run.get("inputDigests")
+    actual_commit = change.get("baseCommit") if isinstance(change, dict) else None
+    actual_files = digests.get("files") if isinstance(digests, dict) else None
+    for item in files:
+        if not isinstance(item, dict):
+            continue
+        path, checksum = item.get("path"), item.get("sha256")
+        if (
+            not isinstance(path, str)
+            or not path.isprintable()
+            or "\\" in path
+            or (path[:1].isalpha() and path[1:2] == ":")
+            or any(part.strip() in ("", ".", "..") for part in path.split("/"))
+            or not _valid_hex(checksum, 64)
+        ):
+            continue
+        actual = actual_files.get(path) if isinstance(actual_files, dict) else None
+        if not _valid_hex(actual_commit, 40) or not _valid_hex(actual, 64):
+            role = "planned"
+        elif actual_commit == commit and actual == checksum:
+            role = "sent"
+        else:
+            role = "mismatch"
+        yield {"label": path, "role": role, "sha256": checksum, "detail": f"Git commit {commit}"}
+
+
 def delivery_inputs(task, matched):
     spec, status = task["spec"], task["status"]
     plan, req = status.get("plan") or {}, spec.get("requirements") or {}
@@ -146,4 +180,5 @@ def delivery_inputs(task, matched):
         )
     if source == "project":
         rows.extend(project_reads(plan, run, req.get("record")))
+    rows.extend(_source_file_inputs(plan, run))
     return rows
