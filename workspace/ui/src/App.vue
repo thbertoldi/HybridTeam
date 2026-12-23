@@ -36,6 +36,8 @@ const route = useRoute(),
   password = ref('')
 const { busy, error, act } = useAction()
 const localCodexReview = Boolean(document.querySelector('meta[name="hybridteam-codex-review"][content="local"]'))
+const pilotLogin = Boolean(document.querySelector('meta[name="hybridteam-codex-pilot"][content="local"]'))
+const codexPilot = computed(() => session.value?.codexPilot === true)
 const nav = [
   { id: 'studio', title: 'Task studio', icon: PanelsTopLeft, group: 'Workspace' },
   { id: 'catalog', title: 'Agent catalog', icon: Shapes, group: 'Workspace' },
@@ -47,6 +49,7 @@ const nav = [
 ]
 const navigation = computed(() => {
   if (localCodexReview) return nav.filter((item) => ['studio', 'catalog', 'usage'].includes(item.id))
+  if (codexPilot.value) return nav.filter((item) => ['studio', 'catalog', 'activity', 'usage', 'connections'].includes(item.id))
   return session.value?.readTasks === false ? nav.filter((item) => ['catalog', 'permissions'].includes(item.id)) : nav
 })
 const home = computed(() => '#/' + navigation.value[0].id)
@@ -116,6 +119,7 @@ watch(route, focusContent, { flush: 'post' })
       <form v-else class="login-form" @submit.prevent="login">
         <h1>Sign in to Task studio</h1>
         <p v-if="localCodexReview">Use the temporary operator account to inspect this read-only Codex batch.</p>
+        <p v-else-if="pilotLogin">Use the local operator account for this Codex pilot.</p>
         <p v-else>Use your local Rancher account.</p>
         <label>Username<input v-model="username" autocomplete="username" required autofocus /></label>
         <label>Password<input v-model="password" type="password" autocomplete="current-password" required /></label>
@@ -130,7 +134,7 @@ watch(route, focusContent, { flush: 'post' })
     <button class="skip-link" @click="focusContent">Skip to content</button>
     <header class="mobile-top">
       <a :href="home" class="brand-link" aria-label="HybridTeam home" @click="menu = false"><Brand /></a>
-      <span v-if="!menu" class="mobile-project">{{ session.projectName }}</span>
+      <span v-if="!menu" class="mobile-project">{{ codexPilot ? 'Local pilot' : session.projectName }}</span>
       <button
         ref="menuButton"
         class="icon"
@@ -162,7 +166,7 @@ watch(route, focusContent, { flush: 'post' })
         </template>
       </nav>
       <div class="sidebar-foot">
-        <a v-if="!localCodexReview" :href="session.rancher + '/tasks'" target="_blank" rel="noopener">
+        <a v-if="!localCodexReview && !codexPilot" :href="session.rancher + '/tasks'" target="_blank" rel="noopener">
           <Monitor :size="17" />Rancher console<ArrowUpRight :size="15" />
         </a>
         <div class="identity">
@@ -186,8 +190,9 @@ watch(route, focusContent, { flush: 'post' })
         :source="localCodexReview ? null : route.query.get('source')"
       />
       <Usage v-else-if="route.page === 'usage' && session.readTasks !== false" />
-      <TaskDetail v-else-if="route.page === 'task'" :key="route.id" :id="route.id" :session="session" />
-      <Catalog v-else-if="route.page === 'catalog'" :id="route.id" :local-review="localCodexReview" />
+      <TaskDetail v-else-if="route.page === 'task'" :key="route.id" :id="route.id" :session="session"
+        @codex-dispatched="session.codexRunEnabled = false" />
+      <Catalog v-else-if="route.page === 'catalog'" :id="route.id" :local-review="localCodexReview" :codex-pilot="codexPilot" />
       <div v-else-if="localCodexReview" class="panel">
         <h1>Outside this batch</h1>
         <a href="#/studio">Return to Task studio</a>
@@ -199,8 +204,8 @@ watch(route, focusContent, { flush: 'post' })
         :page="route.page"
         :session="session"
       />
-      <Permissions v-else-if="route.page === 'permissions'" />
-      <Automations v-else-if="route.page === 'automations'" :session="session" />
+      <Permissions v-else-if="!codexPilot && route.page === 'permissions'" />
+      <Automations v-else-if="!codexPilot && route.page === 'automations'" :session="session" />
       <div v-else class="panel">
         <h1>Page unavailable</h1>
         <a :href="home">Return to {{ navigation[0].title }}</a>

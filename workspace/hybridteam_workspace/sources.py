@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
@@ -16,6 +17,10 @@ from .review import component_guard, reviewed
 
 RUN_REFERENCE = re.compile(r"^HybridTeam-Run:[ \t]*(ht-[0-9a-f]{22})[ \t]*$", re.IGNORECASE | re.MULTILINE)
 SLUG = re.compile(r"^[\w.-]+(?:/[\w.-]+)*$", re.ASCII)
+KEY_LIMIT = 180
+TITLE_LIMIT = 500
+BODY_LIMIT = 4000
+GITHUB_API = "https://api.github.com"
 
 
 class SourceReviewRequired(HTTPException):
@@ -92,13 +97,37 @@ def item(kind, key, title, body, recorded, link=""):
         recorded = ""
     return {
         "kind": kind,
-        "key": str(key)[:180],
-        "title": str(title or "Untitled")[:500],
-        "body": source[:4000],
+        "key": str(key)[:KEY_LIMIT],
+        "title": str(title or "Untitled")[:TITLE_LIMIT],
+        "body": source[:BODY_LIMIT],
         "recorded": str(recorded or "")[:40],
         "url": safe_link[:1600],
         "references": identifiers(str(title or "") + "\n" + source),
     }
+
+
+def github_commit(data):
+    commit = data["commit"]
+    message = commit["message"]
+    return item(
+        "commit",
+        data["sha"],
+        message.split("\n", 1)[0],
+        message,
+        commit["committer"]["date"],
+        data["html_url"],
+    )
+
+
+def github_issue(data):
+    return item(
+        "pull request" if "pull_request" in data else "issue",
+        data["number"],
+        data["title"],
+        data.get("body"),
+        data["updated_at"],
+        data["html_url"],
+    )
 
 
 class Sources:
@@ -200,16 +229,8 @@ class Sources:
             raise HTTPException(422, "Enter a branch such as main.")
         return site
 
-    def read(self, cfg):
-        site = self.validate(cfg["site"], cfg["project"], cfg["ref"])
-        if site["kind"] == "git":
-            return self.git(site["projects"][cfg["project"]], cfg["ref"])
-        project = cfg["project"]
-        if site["kind"] == "jira" and site.get("tenantProject"):
-            tenant, project = project.split("/")
-            base = "https://" + tenant + ".atlassian.net"
-        else:
-            base = site["base"].rstrip("/")
+    @contextmanager
+    def _reader(self, site, base):
         if urlsplit(base).scheme != "https" and self.transport is None:
             raise HTTPException(503, "The remote provider needs a configured HTTPS endpoint.")
         headers = {"Accept": "application/json"}
@@ -252,6 +273,19 @@ class Sources:
                 except (httpx.RequestError, ValueError) as exc:
                     raise HTTPException(502, "The provider could not return its activity.") from exc
 
+            yield get
+
+    def read(self, cfg):
+        site = self.validate(cfg["site"], cfg["project"], cfg["ref"])
+        if site["kind"] == "git":
+            return self.git(site["projects"][cfg["project"]], cfg["ref"])
+        project = cfg["project"]
+        if site["kind"] == "jira" and site.get("tenantProject"):
+            tenant, project = project.split("/")
+            base = "https://" + tenant + ".atlassian.net"
+        else:
+            base = site["base"].rstrip("/")
+        with self._reader(site, base) as get:
             if site["kind"] == "github":
                 path = "/repos/" + quote(project, safe="/")
                 params = {"sha": cfg["ref"]} if cfg["ref"] else {}
@@ -259,30 +293,7 @@ class Sources:
                 issues = get(
                     path + "/issues", per_page=50, state="all", sort="updated", direction="desc"
                 )
-                records = []
-                for c in commits:
-                    message = c["commit"]["message"]
-                    records.append(
-                        item(
-                            "commit",
-                            c["sha"],
-                            message.split("\n", 1)[0],
-                            message,
-                            c["commit"]["committer"]["date"],
-                            c["html_url"],
-                        )
-                    )
-                return records + [
-                    item(
-                        "pull request" if "pull_request" in i else "issue",
-                        i["number"],
-                        i["title"],
-                        i.get("body"),
-                        i["updated_at"],
-                        i["html_url"],
-                    )
-                    for i in issues
-                ]
+                return [github_commit(c) for c in commits] + [github_issue(i) for i in issues]
             if site["kind"] == "gitlab":
                 path = "/projects/" + quote(project, safe="")
                 params = {"ref_name": cfg["ref"]} if cfg["ref"] else {}
@@ -329,6 +340,86 @@ class Sources:
                     for i in result["issues"]
                 ]
             raise HTTPException(422, "Unknown provider.")
+
+    def recheck_github(self, cfg, event):
+        """Check one captured import before dispatch without updating the stored revision."""
+        invalid = "Select a complete GitHub issue or commit from the configured repository."
+        changed = "The GitHub activity changed or is no longer eligible. Sync and review it again."
+        try:
+            project, connection = cfg["project"], cfg["id"]
+            site = self.validate(cfg["site"], project, cfg["ref"])
+            kind, key = event["kind"], event["source_key"]
+            if (
+                site["kind"] != "github"
+                or site["base"] not in (GITHUB_API, GITHUB_API + "/")
+                or not connection
+                or event["connection"] != connection
+                or not event["id"]
+                or not event["recorded"]
+                or len(key) >= KEY_LIMIT
+            ):
+                raise HTTPException(409, invalid)
+            if kind == "issue" and re.fullmatch(r"[1-9][0-9]*", key):
+                page, endpoint = "issues", "issues"
+            elif kind == "commit" and re.fullmatch(r"[0-9a-f]{40}", key):
+                page, endpoint = "commit", "commits"
+            else:
+                raise HTTPException(409, invalid)
+            url = f"https://github.com/{project}/{page}/{key}"
+            if event["url"] != url:
+                raise HTTPException(409, invalid)
+            # Earlier imports have no truncation flag. At either limit a removed
+            # suffix could otherwise leave the same stored revision.
+            if len(event["title"]) >= TITLE_LIMIT or len(event["body"]) >= BODY_LIMIT:
+                raise HTTPException(
+                    409, "This GitHub import may be truncated. Dispatch requires complete text."
+                )
+            expected = activity_revision(event)
+        except (KeyError, TypeError, ValueError, RecursionError) as exc:
+            raise HTTPException(409, invalid) from exc
+
+        repo = "/repos/" + quote(project, safe="/")
+        path = f"{repo}/{endpoint}/{key}"
+        try:
+            with self._reader(site, GITHUB_API) as get:
+                data = get(path)
+            if (
+                data["html_url"] != url
+                or data.get("url", GITHUB_API + path) != GITHUB_API + path
+                or data.get("repository_url", GITHUB_API + repo) != GITHUB_API + repo
+                or "pull_request" in data
+            ):
+                raise HTTPException(409, changed)
+            if kind == "issue":
+                if (
+                    data["state"] != "open"
+                    or type(data["number"]) is not int
+                    or not isinstance(data["title"], str)
+                    or not data["title"]
+                    or (data["body"] is not None and not isinstance(data["body"], str))
+                    or not isinstance(data["updated_at"], str)
+                ):
+                    raise HTTPException(409, changed)
+                record = github_issue(data)
+            else:
+                if (
+                    data["sha"] != key
+                    or not isinstance(data["commit"]["message"], str)
+                    or not isinstance(data["commit"]["committer"]["date"], str)
+                ):
+                    raise HTTPException(409, changed)
+                record = github_commit(data)
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
+            raise HTTPException(502, "GitHub returned an invalid activity.") from exc
+        current = {
+            **record,
+            "id": event["id"],
+            "connection": connection,
+            "source_key": record["key"],
+            "run_ref": json.dumps(record["references"]),
+        }
+        if activity_revision(current) != expected:
+            raise HTTPException(409, changed)
 
     @staticmethod
     def git(repo, ref):

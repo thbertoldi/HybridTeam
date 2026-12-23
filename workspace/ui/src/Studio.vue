@@ -53,7 +53,8 @@ function nextAction(task) {
     case 'Blocked': return 'block'
     case 'Planned': return task.planReady === true ? 'plan' : undefined
     case 'Succeeded':
-    case 'Failed': return task.hasRun === true && task.accepted == null ? 'evaluate' : undefined
+    case 'Failed': return task.hasRun === true && task.accepted == null &&
+      (!props.session.codexPilot || task.phase === 'Succeeded') ? 'evaluate' : undefined
   }
 }
 
@@ -78,9 +79,12 @@ const visible = computed(() => {
   return groups.value.views[filter.value] || []
 })
 const missingSource = computed(() => Boolean(props.source && !draftSource.value))
+const requestLimit = computed(() => props.session.codexPilot ? 1500 : 8000)
+const tooLong = computed(() => request.value.length > requestLimit.value)
 const sourceReady = computed(() => currentSource.value?.sourceEnabled === true &&
   validSourceRevision(currentSource.value.sourceRevision))
-const canStart = computed(() => props.session.author && !busy.value && !!request.value.trim() &&
+const canStart = computed(() => props.session.author && !busy.value && !tooLong.value && !!request.value.trim() &&
+  (!props.session.codexPilot || Boolean(props.source && draftSource.value)) &&
   (!props.source || (sourceReady.value && !needsReview.value)))
 
 function profileIcon(spec) {
@@ -93,7 +97,8 @@ function profileIcon(spec) {
 async function refresh() {
   const [items, entries] = await Promise.all([api('tasks'), api('catalog')])
   tasks.value = items
-  profiles.value = entries.filter((e) => e.spec.category === 'Agent' && (props.session.localCodexReview || e.spec.enabled))
+  profiles.value = entries.filter((e) => e.spec.category === 'Agent' &&
+    (props.session.localCodexReview || props.session.codexPilot || e.spec.enabled))
   loaded.value = true
   if (missingSource.value) await readSource()
 }
@@ -103,6 +108,9 @@ async function readSource() {
   const activity = await api('activity?item=' + encodeURIComponent(props.source))
   const item = activity.find((e) => e.id === props.source)
   if (!item) throw Error('This source item is unavailable.')
+  const scope = props.session.codexPilot && props.session.codexScope
+  if (scope && (item.kind !== scope.kind || item.source_key !== scope.key || item.project !== scope.project))
+    throw Error('Choose the selected pilot item in Activity.')
   currentSource.value = item
   // Only the first import seeds the editor. A refreshed item is a comparison, even after a pause.
   if (!draftSource.value) {
@@ -159,6 +167,12 @@ function start() {
         <p>Open a task to compare the proposed patch with the original file, inspect its inputs and check the regression result.</p>
         <small>Read only · A passing check leaves the decision with the task owner.</small>
       </section>
+      <section v-else-if="session.codexPilot && !source" class="composer batch-overview">
+        <h2>Start from imported activity</h2>
+        <p>Select <strong>Draft task</strong> on the synced item to review the brief and the proposed file.</p>
+        <p v-if="session.codexRunEnabled === false" class="notice">Plan only · No Codex run is available in this session.</p>
+        <a class="btn primary" href="#/activity">Open activity <ArrowRight :size="16" aria-hidden="true" /></a>
+      </section>
       <form v-else class="composer" @submit.prevent="start">
         <label class="composer-title" for="task-request">
           <SquarePen :size="20" />What needs doing?
@@ -166,13 +180,15 @@ function start() {
         <DraftSource v-if="draftSource" :draft="draftSource" :current="currentSource"
           :busy="busy" :ready="sourceReady" :review="needsReview"
           @refresh="act(readSource)" @use-current="useCurrentRevision" />
+        <p v-if="session.codexPilot" class="meta">Starting a task opens a conversation. Review the plan before sending anything to Codex.</p>
         <span v-if="draftSource" class="draft-label">Your draft</span>
         <textarea
           id="task-request"
           ref="editor"
-          :aria-describedby="draftSource ? 'source-status' : undefined"
+          :aria-describedby="tooLong ? 'request-length' : draftSource ? 'source-status' : undefined"
+          :aria-invalid="tooLong || undefined"
           v-model="request"
-          maxlength="8000"
+          :maxlength="requestLimit"
           :rows="draftSource ? 5 : 3"
           placeholder="Describe the outcome and how to verify it…"
           :disabled="!session.author || missingSource"
@@ -181,16 +197,17 @@ function start() {
           @keydown.ctrl.enter.prevent="start"
           @keydown.meta.enter.prevent="start"
         ></textarea>
+        <p v-if="tooLong" role="alert" id="request-length" class="error">Shorten the imported text to 1,500 characters to start.</p>
         <div class="composer-bottom">
           <a v-if="!source" href="#/activity"><Paperclip :size="16" /> Import activity</a>
-          <small v-if="request.length >= 7200">{{ request.length }} / 8000</small>
+          <small v-if="request.length >= requestLimit * .9">{{ request.length }} / {{ requestLimit }}</small>
           <small v-else class="shortcut">Ctrl or ⌘ + Enter</small>
           <button class="btn primary" :disabled="!canStart" title="Start a task (Ctrl or ⌘ + Enter)">
             Start a task <ArrowRight :size="16" />
           </button>
         </div>
         <p v-if="!session.author" class="notice">
-          You can’t create tasks in this project. <a href="#/permissions">Check project access</a>
+          You can’t create tasks in this project. <a v-if="!session.codexPilot" href="#/permissions">Check project access</a>
         </p>
       </form>
       <p v-if="busy && missingSource" class="notice" role="status">Loading activity…</p>
@@ -244,7 +261,7 @@ function start() {
             <span class="row-body">
               <strong>{{ title(t) }}</strong>
               <small>
-                {{ mine(t) ? 'You' : t.owner }} · {{ when(t.created) }}
+                {{ mine(t) && !session.codexPilot ? 'You' : t.owner }} · {{ when(t.created) }}
                 <template v-if="t.scheduled"> · Scheduled</template>
               </small>
             </span>
@@ -260,7 +277,7 @@ function start() {
     </div>
     <aside class="profile-panel" aria-labelledby="agents-heading">
       <div class="section-header">
-        <h2 id="agents-heading">{{ session.localCodexReview ? 'Batch agents' : 'Project agents' }}</h2>
+        <h2 id="agents-heading">{{ session.localCodexReview ? 'Batch agents' : session.codexPilot ? 'Local profile' : 'Project agents' }}</h2>
         <span v-if="loaded" class="count">{{ profiles.length }}</span>
       </div>
       <p v-if="!loaded" role="status">{{ busy ? 'Loading agents…' : 'Agents unavailable.' }}</p>

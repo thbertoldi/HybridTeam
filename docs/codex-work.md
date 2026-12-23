@@ -78,4 +78,4 @@ For the two sample deliveries, [the browser walkthrough](../workspace/lab/rehear
 
 ## Boundary with the shared project
 
-The operator starts these local tasks from a file. They use Studio-compatible records on disk. They never enter the Substrate queue or change live CatalogEntries. The local actor `operator` is independent of any project user. The next step is to claim a confirmed Studio task, recheck project grants and the GitHub source at dispatch, and return evidence for the authenticated owner. Human assessment and Case promotion remain separate decisions. See the [roadmap](roadmap.md#use-hybridteam-on-itself).
+The operator starts these batch tasks from a file. They use Studio-compatible records on disk. They never enter the Substrate queue or change live CatalogEntries. The [interactive Studio pilot](studio-codex.md) can also dispatch a single confirmed task and recheck its GitHub source and local allowance. The local actor `operator` is independent of any project user. Human assessment and Case promotion remain separate decisions. See the [roadmap](roadmap.md#use-hybridteam-on-itself).

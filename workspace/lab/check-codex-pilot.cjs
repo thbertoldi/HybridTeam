@@ -1,0 +1,322 @@
+/* Exercise a local Codex plan with synthetic responses. No request reaches a server or executor. */
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { test } = require('node:test')
+const { chromium } = require(require.resolve('playwright', { paths: [path.join(__dirname, '../../tests/rancher-ui')] }))
+
+const dist = path.resolve(process.env.HT_STUDIO_DIST || path.join(__dirname, '../ui/dist'))
+const origin = 'https://studio.test'
+const item = {
+  id: 'a'.repeat(32), title: 'Report token use by verdict', body: 'Retain reported zero values.',
+  connection_name: 'Example', project: 'example/HybridTeam', kind: 'commit', source_key: 'b'.repeat(40),
+  sourceRevision: 'c'.repeat(64), sourceEnabled: true, refs: [],
+}
+const brief = { outcome: item.title, context: item.body, constraints: 'Use the standard library.',
+  acceptance: 'Omit missing values and count every reported zero.' }
+const requirements = { source: 'brief', preferredAgent: 'codex-patch-author', requiredSkills: ['revise-code'],
+  materials: 'A single file at a fixed revision.' }
+const plan = {
+  ready: true, source: 'brief', agent: requirements.preferredAgent, fingerprint: 'd'.repeat(64),
+  baseCommit: 'e'.repeat(40),
+  sourceFiles: [{ path: 'workspace/hybridteam_workspace/metrics.py', sha256: 'f'.repeat(64) }],
+  check: { module: 'test_verdict_tokens', sha256: '1'.repeat(64) },
+  origin: { project: item.project, key: item.source_key, kind: item.kind, revision: item.sourceRevision,
+    url: 'https://example.test/HybridTeam/commit/' + item.source_key },
+  components: [
+    { name: 'codex-model', category: 'Model', version: 'test-model', displayName: 'Test model',
+      settings: { requestedModel: 'test-model', effort: 'high' } },
+    { name: 'revise-code', category: 'Skill', version: '1.0', displayName: 'Revise code',
+      settings: { instructions: 'Keep the public API.' } },
+  ],
+}
+const catalog = [
+  { name: requirements.preferredAgent, spec: { category: 'Agent', displayName: 'Patch author', version: '1.0',
+    componentVersions: Object.fromEntries(plan.components.map(c => [c.name, c.version])) } },
+  ...plan.components.map(c => ({ name: c.name, spec: c, registrationKind: c.category.toLowerCase() })),
+]
+const digest = '2'.repeat(64)
+function detail(phase, revision) {
+  const task = {
+    metadata: { name: 'usage', uid: 'fixture', generation: 1, resourceVersion: String(revision),
+      annotations: { 'hybridteam.local/source': item.id, 'hybridteam.local/source-revision': item.sourceRevision } },
+    spec: { requestedBy: 'operator', request: item.title },
+    status: { phase, observedGeneration: 1, suggestedRequirements: requirements,
+      dialogue: [{ role: 'user', text: item.title }, { role: 'assistant', text: 'How should zero be handled?' }] },
+  }
+  if (phase === 'Clarifying') return task
+  task.status.brief = brief
+  if (phase === 'AwaitingConfirmation') return task
+  Object.assign(task.spec, { brief, requirements })
+  task.status.plan = structuredClone(plan)
+  if (phase === 'Running') return task
+  task.deliveryReview = { profiles: ['change'], proposals: [], items: [], inputs: [], limit: 10,
+    criteria: [{ id: 'C1', text: brief.acceptance, topics: [] }] }
+  if (phase === 'Planned') return task
+  task.deliveryReview.digest = digest
+  task.status.executionId = 'run-1'
+  task.status.run = { executionId: 'run-1', result: 'An example patch', toolCalls: [], model: 'test-model',
+    checks: [{ label: 'Candidate · test_verdict_tokens', passed: phase === 'Succeeded' }],
+    codeChange: { baseCommit: plan.baseCommit, changedFiles: [plan.sourceFiles[0].path] } }
+  return task
+}
+
+async function studio(t, initial, { review = false } = {}) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH })
+  const issues = [], posts = []
+  t.after(async () => {
+    await browser.close()
+    assert.deepEqual(issues, [])
+  })
+  const page = await browser.newPage({ offline: true, serviceWorkers: 'block', viewport: { width: 1366, height: 860 } })
+  page.setDefaultTimeout(6000)
+  page.on('pageerror', error => issues.push(error.message))
+  const session = { codexPilot: true, display: 'operator', owner: 'operator', readTasks: true, editTasks: true,
+    author: true, namespace: 'engineering', projectName: 'HybridTeam · Local pilot' }
+  if (review) Object.assign(session, { codexPilot: false, editTasks: false, author: false })
+  const state = { signedIn: Boolean(initial), task: initial, conflict: false, session, items: [item],
+    connections: { sites: [], connections: [], integrations: [] } }
+  const index = fs.readFileSync(path.join(dist, 'index.html'), 'utf8')
+    .replace('</head>', '<meta name="hybridteam-codex-' + (review ? 'review' : 'pilot') + '" content="local"></head>')
+  await page.context().route('**/*', route => {
+    const request = route.request(), url = new URL(request.url())
+    const key = url.pathname + url.search
+    if (url.origin === origin && request.method() === 'GET') {
+      if (key === '/') return route.fulfill({ contentType: 'text/html', body: index })
+      if (key.startsWith('/assets/')) return route.fulfill({ path: path.join(dist, key) })
+      if (key === '/api/session' && !state.signedIn) return route.fulfill({ status: 401, json: {} })
+      const reads = {
+        '/api/session': session, '/api/catalog': catalog, '/api/tasks': [], '/api/tasks/usage': state.task,
+        '/api/connections': state.connections, '/api/activity': state.items,
+      }
+      if (url.pathname === '/api/activity' && url.searchParams.has('item'))
+        return route.fulfill({ json: state.items.filter(e => e.id === url.searchParams.get('item')) })
+      if (reads[key]) return route.fulfill({ json: reads[key] })
+    }
+    if (url.origin === origin && request.method() === 'POST') {
+      const body = request.postDataJSON()
+      posts.push({ key, body })
+      if (key === '/api/login') {
+        state.signedIn = true
+        return route.fulfill({ json: { owner: 'operator' } })
+      }
+      if (key === '/api/tasks') state.task = detail('Clarifying', 1)
+      else if (key !== '/api/tasks/usage/actions') issues.push(key)
+      else if (body.action === 'reply') state.task = detail('AwaitingConfirmation', 2)
+      else if (body.action === 'plan') state.task = detail('Planned', 3)
+      else if (body.action === 'run' && state.conflict) {
+        state.task = detail('Planned', 4)
+        state.task.status.plan.fingerprint = '7'.repeat(64)
+        return route.fulfill({ status: 409, json: { detail: 'The plan changed. Review the latest revision.' } })
+      } else if (body.action === 'run') state.task = detail('Running', 4)
+      else if (body.action === 'evaluate') state.task.status.evaluation = {
+        by: 'operator', verdict: body.verdict, comment: body.comment,
+      }
+      else issues.push(key)
+      return route.fulfill({ json: state.task })
+    }
+    issues.push(request.method() + ' ' + key)
+    return route.abort()
+  })
+  await page.goto(origin + (initial ? '/#/task/usage' : '/#/studio'))
+  return { page, posts, state, button: name => page.getByRole('button', { name, exact: true }) }
+}
+
+async function layout(page, width, name) {
+  await page.setViewportSize({ width, height: 844 })
+  await page.evaluate(() => document.fonts.ready)
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ' ' + width)
+  assert.doesNotMatch(await page.locator('body').innerText(), /Rancher|Substrate|Kubernetes/)
+  if (process.env.HT_CODEX_PILOT_SHOTS)
+    await page.screenshot({ path: path.join(process.env.HT_CODEX_PILOT_SHOTS, name + '-' + width + '.png'), fullPage: true })
+}
+
+async function checkContrast(button) {
+  const colors = await button.evaluate(el => {
+    const button = getComputedStyle(el)
+    const panel = getComputedStyle(el.closest('section'))
+    return [button.color, button.backgroundColor, button.outlineColor, panel.backgroundColor,
+      getComputedStyle(document.getElementById('dispatch-effect')).color]
+  })
+  const [text, fill, focus, surface, description] = colors.map(color => {
+    const [r, g, b] = color.match(/\d+/g).map(s => Number(s) / 255)
+      .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
+    return .2126 * r + .7152 * g + .0722 * b
+  })
+  const contrast = (a, b) => (Math.max(a, b) + .05) / (Math.min(a, b) + .05)
+  assert.ok(contrast(text, fill) >= 4.5 && contrast(description, surface) >= 4.5)
+  assert.ok(contrast(focus, surface) >= 3)
+}
+
+test('the operator reviews an import and a fingerprint before the single synthetic dispatch', async t => {
+  const { page, posts, state, button } = await studio(t)
+  state.session.codexRunEnabled = true
+  await page.getByText(/local operator account/).waitFor()
+  await page.getByLabel('Username').fill('operator')
+  await page.getByLabel('Password').fill('test')
+  await button('Sign in').press('Enter')
+  const open = page.getByRole('link', { name: 'Open activity' })
+  await open.waitFor()
+  assert.equal(await page.locator('form.composer, a[href="#/automations"], a[href="#/permissions"]').count(), 0)
+  assert.deepEqual(await page.locator('nav a').allTextContents(),
+    ['Task studio', 'Agent catalog', 'Activity', 'Usage metrics', 'Connections'])
+  await layout(page, 320, 'studio')
+  await open.press('Enter')
+  await page.getByRole('link', { name: 'Draft task' }).press('Enter')
+  const editor = page.locator('#task-request')
+  await editor.fill(item.title)
+  await button('Start a task').click()
+  await page.getByText('How should zero be handled?').waitFor()
+  assert.equal(posts[1].body.source, item.id)
+  assert.equal(posts[1].body.sourceRevision, item.sourceRevision)
+  await page.getByLabel('Your reply').fill('Retain zero.')
+  await button('Send reply').click()
+  await page.locator('#task-brief:focus').waitFor()
+  for (const name of ['Outcome', 'Context', 'Constraints', 'Acceptance criteria'])
+    assert.equal(await page.getByLabel(name, { exact: true }).getAttribute('maxlength'), '1500')
+  assert.equal(await page.getByLabel(/Supporting material|Executor profile|Delivery mode/).count(), 0)
+  assert.equal(await page.getByText('Require specific skills').count(), 0)
+  const criterion = page.getByLabel('Acceptance criteria', { exact: true })
+  await criterion.fill('First criterion\nAnother one')
+  assert.ok(await button('Confirm brief & plan').isDisabled())
+  await criterion.fill(brief.acceptance)
+  await layout(page, 390, 'brief')
+  await button('Confirm brief & plan').press('Enter')
+  await page.locator('#codex-scope:focus').waitFor()
+  assert.deepEqual(posts[3].body, { action: 'plan', uid: 'fixture', revision: '2', brief, requirements })
+  const scope = page.locator('#codex-scope'), dispatch = button('Run with Codex')
+  await scope.getByText(plan.sourceFiles[0].path, { exact: true }).waitFor()
+  await scope.getByText(plan.check.module, { exact: true }).waitFor()
+  await page.keyboard.press('Tab')
+  await scope.locator('summary:focus-visible').waitFor()
+  await page.keyboard.press('Space')
+  for (const value of [plan.fingerprint, plan.check.sha256, plan.sourceFiles[0].sha256, item.sourceRevision])
+    await scope.getByText(value, { exact: true }).waitFor()
+  await page.keyboard.press('Tab')
+  assert.ok(await dispatch.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'))
+  await checkContrast(dispatch)
+  for (const width of [320, 390, 1024, 1440]) {
+    await layout(page, width, 'plan')
+    assert.ok(await dispatch.evaluate(el => el.offsetHeight >= 44))
+  }
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await layout(page, 390, 'plan-dark')
+  await checkContrast(dispatch)
+  const outcome = page.getByLabel('Outcome', { exact: true })
+  await outcome.fill('Edit after planning')
+  assert.ok(await dispatch.isDisabled())
+  await outcome.fill(brief.outcome)
+  assert.equal(posts.length, 4)
+  await dispatch.press('Enter')
+  await page.getByText('The local operator is running the Codex plan.').waitFor()
+  assert.deepEqual(posts[4].body, { action: 'run', uid: 'fixture', revision: '3', planDigest: plan.fingerprint })
+  assert.equal(await dispatch.count(), 0)
+  state.task = detail('Succeeded', 5)
+  await button('Owner evaluation').waitFor({ timeout: 10000 })
+  await page.getByRole('button', { name: /Supporting evidence/ }).click()
+  assert.equal(await button('Add evidence').count(), 0)
+  await button('Owner evaluation').click()
+  await page.locator('#owner-evaluation:focus').waitFor()
+  await layout(page, 320, 'delivery')
+  assert.equal(await page.getByLabel('Decision').inputValue(), '')
+  assert.ok(await button('Save evaluation').isDisabled())
+  assert.equal(posts.length, 5)
+  await page.getByLabel('Decision').selectOption('needs-work')
+  await page.getByLabel('Assessment').fill('Review the zero case.')
+  await button('Save evaluation').click()
+  await page.getByText('Review the zero case.', { exact: true }).waitFor()
+  assert.deepEqual(posts[5].body, { action: 'evaluate', uid: 'fixture', revision: '5', verdict: 'needs-work',
+    comment: 'Review the zero case.', evidenceDigest: digest })
+  await page.goto(origin + '/#/studio')
+  await page.getByText(/No Codex run is available/).waitFor()
+  assert.equal(posts.length, 6)
+})
+
+test('a stale plan is refreshed without a second dispatch and incomplete receipts cannot be assessed', async t => {
+  const { page, posts, state, button } = await studio(t, detail('Planned', 3))
+  state.conflict = true
+  await button('Run with Codex').click()
+  await page.getByRole('alert').filter({ hasText: 'The plan changed' }).waitFor()
+  await page.locator('#task-error:focus').waitFor()
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].body.planDigest, plan.fingerprint)
+  delete state.task.status.plan.fingerprint
+  await page.reload()
+  await button('Run with Codex').waitFor()
+  assert.ok(await button('Run with Codex').isDisabled())
+  for (const phase of ['Failed', 'Succeeded']) {
+    state.task = detail(phase, 4)
+    if (phase === 'Succeeded') delete state.task.deliveryReview.digest
+    await page.reload()
+    await page.getByRole('heading', { name: 'Execution result' }).waitFor()
+    assert.equal(await button('Save evaluation').count(), 0)
+  }
+  await page.goto(origin + '/#/catalog/codex-model')
+  await page.getByText('Local snapshot').waitFor()
+  await layout(page, 390, 'catalog')
+  assert.equal(await button('Verify runtime binding').count(), 0)
+  for (const path of ['permissions', 'automations']) {
+    await page.goto(origin + '/#/' + path)
+    await page.getByRole('heading', { name: 'Page unavailable' }).waitFor()
+  }
+  assert.equal(posts.length, 1)
+})
+
+test('only the configured import offers a draft and plan-only mode keeps the source inspectable', async t => {
+  const { page, state, button, posts } = await studio(t, detail('Planned', 3))
+  Object.assign(state.session, { codexScope: { project: item.project, kind: item.kind, key: item.source_key },
+    codexRunEnabled: false, curate: true })
+  state.items = [
+    { ...item, id: '1'.repeat(32), title: 'Other repository', project: 'other/repository' },
+    { ...item, id: '2'.repeat(32), title: 'Different kind', kind: 'issue' },
+    { ...item, id: '3'.repeat(32), title: 'Other commit', source_key: '3'.repeat(40) },
+    { ...item, body: 'X'.repeat(1600), localTasks: [{ name: 'usage', phase: 'Planned', current: false }] },
+  ]
+  state.connections.sites = [{ id: 'github', name: 'GitHub', kind: 'github', projects: [] }]
+  state.connections.integrations = [{ site: 'github', project: item.project, ref: 'main',
+    displayName: 'Local repository', catalogRevision: { name: 'github-hybridteam', version: '1.0', generation: 1 } }]
+  await page.reload()
+  await page.getByText(/no available run allowance/).waitFor()
+  assert.equal(await button('Run with Codex').count(), 0)
+  await page.goto(origin + '/#/connections')
+  await button('Add connection').click()
+  await page.getByText('Inspect revision').waitFor()
+  assert.doesNotMatch(await page.locator('body').innerText(), /approved/i)
+  await layout(page, 320, 'connections')
+  await page.goto(origin + '/#/activity')
+  const draft = page.getByRole('link', { name: 'Draft task' })
+  await draft.waitFor()
+  assert.equal(await draft.count(), 1)
+  assert.equal(await page.getByRole('link', { name: 'Local task · Planned' }).getAttribute('href'), '#/task/usage')
+  await page.getByText('Earlier import revision').waitFor()
+  assert.equal(await page.locator('.activity-row').count(), 4)
+  assert.equal(await page.locator('.activity-row h2').first().innerText(), item.title)
+  assert.equal(await draft.getAttribute('href'), '#/studio?source=' + item.id)
+  await layout(page, 320, 'activity')
+  await draft.click()
+  await page.getByText(/Shorten the imported text/).waitFor()
+  const editor = page.locator('#task-request')
+  assert.ok((await editor.inputValue()).endsWith('X'.repeat(1600)))
+  assert.ok(await button('Start a task').isDisabled())
+  await editor.fill('My revised task')
+  assert.ok(await button('Start a task').isEnabled())
+  await page.goto(origin + '/#/studio?source=' + state.items[0].id)
+  await page.getByText(/Choose the selected pilot item/).waitFor()
+  assert.ok(await button('Start a task').isDisabled())
+  assert.equal(posts.length, 0)
+})
+
+test('the read-only batch still offers inspection without dispatch, evaluation or imports', async t => {
+  const { page, state, button, posts } = await studio(t, detail('Planned', 3), { review: true })
+  await page.getByText('Local batch · Read only').waitFor()
+  assert.equal(await button('Run with Codex').count(), 0)
+  assert.equal(await button('Run in Substrate').count(), 0)
+  state.task = detail('Succeeded', 4)
+  await page.reload()
+  await page.getByRole('heading', { name: 'Execution result' }).waitFor()
+  assert.equal(await button('Save evaluation').count(), 0)
+  await page.goto(origin + '/#/studio')
+  await page.getByRole('heading', { name: 'Local Codex batch' }).waitFor()
+  assert.equal(await page.locator('a[href="#/activity"], form.composer').count(), 0)
+  assert.equal(posts.length, 0)
+})

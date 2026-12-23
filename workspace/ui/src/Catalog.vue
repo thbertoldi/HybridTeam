@@ -4,7 +4,8 @@ import { ArrowLeft, ArrowUpRight, Layers3, Search, ChevronRight, Plus } from 'lu
 import { api, label, catalogLink, useAction } from './shared.js'
 import CatalogEditor from './CatalogEditor.vue'
 
-const props = defineProps({ id: String, localReview: Boolean })
+const props = defineProps({ id: String, localReview: Boolean, codexPilot: Boolean })
+const localSnapshot = computed(() => props.localReview || props.codexPilot)
 const entries = ref([]), settings = ref({ types: {}, guard: false }), access = ref({})
 const loaded = ref(false), category = ref('Agent'), query = ref(''), editor = ref(false), notice = ref('')
 const { busy, error, act } = useAction()
@@ -46,7 +47,7 @@ function setEntry(e) {
 }
 async function loadAccess(name) {
   access.value = {}
-  if (!name) return
+  if (!name || props.codexPilot) return
   try {
     const result = await api('catalog/' + encodeURIComponent(name) + '/access')
     if (props.id === name) access.value = result
@@ -56,6 +57,7 @@ async function load() {
   // Catalog reading remains available when administration is unavailable.
   entries.value = await api('catalog')
   loaded.value = true
+  if (props.codexPilot) return
   settings.value = await api('catalog/registration')
   await loadAccess(props.id)
 }
@@ -92,13 +94,13 @@ function review(decision) {
       <div>
         <section v-if="instructions" class="panel instruction-panel">
           <h2>Skill instructions</h2><pre>{{ instructions }}</pre>
-          <small v-if="localReview">Instructions captured in the local plan. Inspect Inputs on the task to verify dispatch.</small>
+          <small v-if="localSnapshot">Instructions captured in the local plan. Inspect Inputs on the task to verify dispatch.</small>
           <small v-else>Stored in this project's Kubernetes CatalogEntry. A managed run records the selected skill version and instruction digest.</small>
         </section>
         <section class="panel">
           <h2>Configuration</h2>
           <dl class="brief-read">
-            <div v-if="localReview"><dt>Batch snapshot</dt><dd><code>{{ selected.name }}</code></dd></div>
+            <div v-if="localSnapshot"><dt>{{ codexPilot ? 'Local snapshot' : 'Batch snapshot' }}</dt><dd><code>{{ selected.name }}</code></dd></div>
             <template v-else>
               <div><dt>Catalog entry</dt><dd><code>{{ selected.namespace }}/{{ selected.name }}</code> · generation {{ selected.generation }}</dd></div>
               <div><dt>Project state</dt><dd>{{ selected.spec.enabled === undefined ? 'Unspecified' : selected.spec.enabled ? 'Enabled' : 'Disabled' }}</dd></div>
@@ -111,7 +113,7 @@ function review(decision) {
         </section>
       </div>
       <div>
-        <section v-if="bindingKind && !localReview" class="panel instruction-panel">
+        <section v-if="bindingKind && !localSnapshot" class="panel instruction-panel">
           <h2>Runtime binding</h2>
           <p v-if="bindingName">{{ bindingKind }} · <code>{{ bindingName }}</code></p>
           <p v-else>Set the <code>namespace/name</code> of the installed {{ bindingKind }} to verify this revision.</p>
@@ -129,7 +131,7 @@ function review(decision) {
           </div>
           <small>Compares declared settings to the Kubernetes object using your Rancher session. Connection or inference traffic is outside this check.</small>
         </section>
-        <section v-if="selected.spec.reviewRequired" class="panel instruction-panel">
+        <section v-if="!codexPilot && selected.spec.reviewRequired" class="panel instruction-panel">
           <h2>Revision review</h2>
           <p><strong>{{ selected.reviewState }}</strong> · generation {{ selected.generation }}</p>
           <p v-if="selected.status.decision">Recorded {{ selected.status.decision.toLowerCase() }} for generation
@@ -163,6 +165,7 @@ function review(decision) {
     <header class="page-title">
       <h1>Agent <em>catalog</em></h1>
       <p v-if="localReview">This batch records the local profile, model, harness, runtime and skills. Project approval is separate.</p>
+      <p v-else-if="codexPilot">Inspect the profile and component versions pinned for this local Codex pilot.</p>
       <p v-else>Inspect project agents, configure components and review revisions for use.</p>
     </header>
     <div class="tools">
@@ -170,7 +173,7 @@ function review(decision) {
       <label class="inline">Category<select v-model="category"><option v-for="c in categories" :key="c">{{ c }}</option></select></label>
       <button v-if="settings.canCreate && !editor" class="btn primary" :disabled="!settings.guard" @click="editor = true"><Plus :size="16" />Register component</button>
     </div>
-    <p v-if="!localReview && settings.canCreate === false" class="binding-hint">A project catalog curator can register a component.</p>
+    <p v-if="!localSnapshot && settings.canCreate === false" class="binding-hint">A project catalog curator can register a component.</p>
     <p v-if="settings.canCreate && !settings.guard" class="notice">Registration requires the project component review policy.</p>
     <CatalogEditor v-if="editor" :entries="entries" :types="settings.types" @cancel="editor = false" @saved="saved" />
     <div class="cards">

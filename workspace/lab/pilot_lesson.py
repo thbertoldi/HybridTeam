@@ -1,0 +1,227 @@
+"""Prepare one disabled Case from a local operator's reviewed Codex proposal."""
+
+import re
+
+from hybridteam_workspace.delivery_inputs import digest
+from hybridteam_workspace.draft_case import (
+    API,
+    LABEL,
+    VERSION,
+    InvalidDraft,
+    filled,
+    generation,
+    public,
+    require,
+)
+from hybridteam_workspace.evidence import (
+    ATTACHMENTS,
+    HEX,
+    REVIEWED,
+    fingerprint,
+    review,
+)
+from hybridteam_workspace.rancher import phase
+
+PROFILE = [
+    ("Model", "codex-model"),
+    ("Harness", "codex-cli"),
+    ("Runtime", "local-check"),
+    ("Skill", "revise-code"),
+    ("Skill", "generate-evidence"),
+]
+
+
+def _pins(plan, run):
+    parts = plan["components"]
+    require(
+        plan["agent"] == run["agent"] == "codex-patch-author"
+        and plan["agentVersion"] == "1.0.0"
+        and [(part["category"], part["name"]) for part in parts] == PROFILE,
+        "Expected the local Codex pilot profile and its five components.",
+    )
+    model, cli, runtime, *skills = parts
+    require(
+        run["modelProvider"] == "Codex"
+        and run["modelSource"] == "requested"
+        and run["model"] == model["version"] == model["settings"]["requestedModel"]
+        and model["settings"]["effort"] in ("high", "xhigh", "max")
+        and run["harness"] == cli["version"]
+        and re.fullmatch(r"codex-cli [0-9]+\.[0-9]+\.[0-9]+", cli["version"])
+        and cli["settings"] == {"shell": "disabled", "access": "read-only", "output": "exact replacements"}
+        and run["workerPool"] == "Local operator"
+        and runtime["settings"] == {"mode": "operator", "test": "Bubblewrap · isolated Python"}
+        and all(part["version"] == "1.0.0" for part in (runtime, *skills)),
+        "The local executor receipt does not match the selected profile.",
+    )
+    snapshots = []
+    for part in skills:
+        text = part["settings"]["instructions"]
+        require(filled(text), "Missing selected skill instructions.")
+        snapshots.append(
+            {"name": part["name"], "version": part["version"], "instructions": text, "sha256": digest(text)}
+        )
+    require(run["skills"] == snapshots, "The executed skills differ from the selected revisions.")
+    pins = {plan["agent"]: plan["agentVersion"]}
+    for part in parts:
+        version = part["version"].removeprefix("codex-cli ") if part is cli else part["version"]
+        pins[part["name"]] = public(version, VERSION)
+    return pins
+
+
+def _check_patch(spec, plan, run):
+    (source,) = plan["sourceFiles"]
+    path, checksum = source["path"], source["sha256"]
+    materials = spec["requirements"]["materials"]
+    require(
+        re.fullmatch(r"workspace/hybridteam_workspace/[a-z][a-z0-9_]*\.py", path)
+        and re.fullmatch(HEX, checksum)
+        and filled(spec["request"])
+        and filled(spec["brief"]["acceptance"])
+        and filled(materials)
+        and re.fullmatch(HEX, plan["promptSha256"])
+        and run["promptSha256"] == plan["promptSha256"]
+        and run["inputDigests"]
+        == {
+            "request": digest(spec["request"]),
+            "brief": digest(spec["brief"]),
+            "materials": digest(materials),
+            "files": {path: checksum},
+        },
+        "The supplied inputs differ from the recorded execution.",
+    )
+    change = run["codeChange"]
+    _, marker, block = run["result"].partition("```diff\n")
+    patch = block.removesuffix("```")
+    require(
+        re.fullmatch(r"[0-9a-f]{40}", plan["baseCommit"])
+        and change["baseCommit"] == plan["baseCommit"]
+        and change["changedFiles"] == [path]
+        and re.fullmatch(HEX, change["candidateSha256"])
+        and change["candidateSha256"] != checksum
+        and marker
+        and block.endswith("```")
+        and "```" not in patch
+        and patch.startswith(f"--- a/{path}\n+++ b/{path}\n@@ ")
+        and digest(patch) == change["patchSha256"],
+        "The displayed patch and recorded change must match the selected source.",
+    )
+    module = plan["check"]["module"]
+    expected = [
+        ("Patch scope", "One file from the selected commit", path),
+        ("Original · " + module, "Reproduce the missing behavior", "Assertion failed"),
+        ("Candidate · " + module, "All checks pass", "Passed"),
+    ]
+    checks = run["checks"]
+    require(
+        re.fullmatch(r"test_[a-z0-9_]{1,60}", module)
+        and re.fullmatch(HEX, plan["check"]["sha256"])
+        and [(c["label"], c["expected"], c["observed"]) for c in checks] == expected
+        and all(c["passed"] is True for c in checks),
+        "The original must reproduce the failure and the exact candidate must pass the selected check.",
+    )
+
+
+def _verify(task):
+    require(task["apiVersion"] == API and task["kind"] == "EngineeringTask", "Expected an EngineeringTask.")
+    meta, spec, status = task["metadata"], task["spec"], task["status"]
+    plan, run = status["plan"], status["run"]
+    require(
+        meta["namespace"] == "engineering"
+        and generation(meta["generation"])
+        and not meta.get("deletionTimestamp")
+        and phase(task) == "Succeeded"
+        and status["classification"] == "engineering"
+        and spec["action"] == "run"
+        and spec["requirements"]["source"] == plan["source"] == "brief"
+        and plan["ready"] is True
+        and not plan.get("gaps")
+        and not plan.get("destinationAccess")
+        and plan["adaptation"]["memory"] == "enabled"
+        and run["state"] == "TASK_STATE_COMPLETED"
+        and not run.get("missingInput")
+        and run["toolCalls"] == [],
+        "A current, successful local pilot task with memory enabled is required.",
+    )
+    annotations = meta["annotations"]
+    origin = plan["origin"]["revision"]
+    require(
+        re.fullmatch(HEX, origin)
+        and annotations["hybridteam.local/source-revision"] == origin
+        and plan["taskUID"] == meta["uid"]
+        and generation(plan["planRevision"])
+        and plan["planRevision"] == spec["planRevision"]
+        and re.fullmatch(HEX, plan["scopeSha256"])
+        and plan["fingerprint"] == fingerprint({k: v for k, v in plan.items() if k != "fingerprint"})
+        and re.fullmatch("ht-[0-9a-f]{32}", status["executionId"])
+        and status["executionId"] == run["executionId"],
+        "The source, confirmed plan or execution does not match.",
+    )
+    assessment, recorded = spec["evaluation"], status["evaluation"]
+    require(
+        spec["requestedBy"] == recorded["by"] == "operator"
+        and filled(recorded["at"])
+        and assessment["verdict"] == recorded["verdict"] == "accepted"
+        and filled(assessment["comment"])
+        and assessment["comment"] == recorded["comment"],
+        "A matching local operator acceptance is required.",
+    )
+    # The pilot has no attachment store. Reject references before recomputing the Studio review.
+    require(annotations.get(ATTACHMENTS, "") == "", "Pilot drafts cannot include attachment references.")
+    report = review(task, None)
+    require(
+        not report["unavailable"] and report["digest"] and annotations.get(REVIEWED) == report["digest"],
+        "The acceptance must cover the exact current evidence.",
+    )
+    _check_patch(spec, plan, run)
+    return _pins(plan, run)
+
+
+def draft(task, *, opt_in, name, version, lesson, applicability, counterexample):
+    require(opt_in is True, "Case capture requires explicit opt-in.")
+    try:
+        pins = _verify(task)
+    except InvalidDraft:
+        raise
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError, RecursionError):
+        raise InvalidDraft("Incomplete local pilot task or receipt.") from None
+    name = public(name, LABEL)
+    require(name not in pins, "Choose a Case name distinct from the selected components.")
+    meta, status = task["metadata"], task["status"]
+    uid = public(meta["uid"], r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
+    execution = status["executionId"]
+    change = status["run"]["codeChange"]
+    return {
+        "apiVersion": API,
+        "kind": "CatalogEntry",
+        "metadata": {"namespace": meta["namespace"], "name": name},
+        "spec": {
+            "category": "Case",
+            "enabled": False,
+            "reviewRequired": True,
+            "displayName": name,
+            "version": public(version, VERSION),
+            "description": public(lesson, r".{1,240}"),
+            "reference": (
+                f"hybridteam://local-codex/engineering/tasks/{uid}/generations/{meta['generation']}"
+                f"/runs/{execution}"
+            ),
+            "components": list(pins),
+            "componentVersions": pins,
+            "settings": {
+                "applicability": public(applicability, r".{1,240}"),
+                "counterexample": public(counterexample, r".{1,240}"),
+                "taskUID": uid,
+                "taskGeneration": str(meta["generation"]),
+                "executionId": execution,
+                "reviewScope": "local-codex-pilot",
+                "reviewedBy": status["evaluation"]["by"],
+                "ownerVerdict": status["evaluation"]["verdict"],
+                "evidenceDigest": meta["annotations"][REVIEWED],
+                "originRevision": status["plan"]["origin"]["revision"],
+                "baseCommit": change["baseCommit"],
+                "patchSha256": change["patchSha256"],
+                "candidateSha256": change["candidateSha256"],
+                "modelSource": status["run"]["modelSource"],
+            },
+        },
+    }

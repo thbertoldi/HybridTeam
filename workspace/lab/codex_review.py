@@ -45,6 +45,23 @@ def read_file(path):
     return path.read_bytes()
 
 
+def verify_change(path, status):
+    run = status.get("run") or {}
+    result = run.get("result", "")
+    shows_patch = status["phase"] == "Succeeded" or "```diff" in result
+    if shows_patch or "codeChange" in run:
+        change = read_file(path.with_name("change.patch"))
+        diff = "```diff\n" + change.decode("utf-8") + "```"
+        if (
+            not change
+            or not status["executionId"]
+            or run["executionId"] != status["executionId"]
+            or hashlib.sha256(change).hexdigest() != run["codeChange"]["patchSha256"]
+            or (shows_patch and (result.count("```diff") != 1 or not result.endswith(diff)))
+        ):
+            raise ValueError
+
+
 def read_tasks(batch):
     """Read new task revisions on each request. Never build paths from HTTP input."""
     tasks = {}
@@ -66,20 +83,7 @@ def read_tasks(batch):
                 or "evaluation" in status
             ):
                 raise ValueError
-            run = status.get("run") or {}
-            result = run.get("result", "")
-            shows_patch = status["phase"] == "Succeeded" or "```diff" in result
-            if shows_patch or "codeChange" in run:
-                change = read_file(path.with_name("change.patch"))
-                diff = "```diff\n" + change.decode("utf-8") + "```"
-                if (
-                    not change
-                    or not status["executionId"]
-                    or run["executionId"] != status["executionId"]
-                    or hashlib.sha256(change).hexdigest() != run["codeChange"]["patchSha256"]
-                    or (shows_patch and (result.count("```diff") != 1 or not result.endswith(diff)))
-                ):
-                    raise ValueError
+            verify_change(path, status)
             tasks[name] = task
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             raise HTTPException(422, f"Cannot verify the local task or patch for {name}.") from exc

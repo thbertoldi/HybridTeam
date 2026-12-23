@@ -107,6 +107,7 @@ class TaskAction(Input):
     verdict: str = Field(default="", pattern="^(|accepted|needs-work)$")
     comment: str = Field(default="", max_length=3000)
     evidenceDigest: str | None = Field(default=None, pattern=HEX)
+    planDigest: str | None = Field(default=None, pattern=HEX)
 
 
 class ActivityRevision(Input):
@@ -159,23 +160,35 @@ def public_rule(rule):
     }
 
 
-def create_app():
+def create_app(*, pilot=None):
     cluster = os.environ["HT_CLUSTER"]
     namespace = os.environ["HT_NAMESPACE"]
     origin = os.environ["HT_ORIGIN"].rstrip("/")
-    rancher = Rancher(os.environ["HT_RANCHER_API"], cluster, namespace, os.environ.get("HT_RANCHER_CA"))
+    project_name = os.environ.get("HT_PROJECT_NAME", namespace)
+    rancher = pilot if pilot is not None else Rancher(
+        os.environ["HT_RANCHER_API"], cluster, namespace, os.environ.get("HT_RANCHER_CA")
+    )
     public = os.environ.get("HT_RANCHER_PUBLIC", os.environ["HT_RANCHER_API"]).rstrip("/")
     store = Store(
         os.environ["HT_DATA"], os.environ["HT_WORKSPACE_KEY"], public + "/" + cluster + "/" + namespace
     )
-    sites = json.loads(Path(os.environ["HT_SOURCES"]).read_text())["sites"]
-    sources = Sources(sites)
-    scheduler = Scheduler(store, rancher, sources)
+    if pilot is None:
+        sites = json.loads(Path(os.environ["HT_SOURCES"]).read_text())["sites"]
+        sources = Sources(sites)
+        scheduler = Scheduler(store, rancher, sources)
+    else:
+        sources = pilot.bind(store)
     attempts = deque(maxlen=48)
     attempt_lock = threading.Lock()
 
     @asynccontextmanager
     async def lifespan(_):
+        if pilot is not None:
+            try:
+                yield
+            finally:
+                pilot.close()
+            return
         worker = threading.Thread(target=scheduler.serve, name="workspace-schedules", daemon=True)
         worker.start()
         yield
@@ -227,7 +240,8 @@ def create_app():
             raise HTTPException(403, "Read access to this project's tasks or catalog is required.")
         return read_tasks
 
-    register_access(app, rancher, session, os.environ.get("HT_CATALOG_RELEASE", "hybridteam-catalog"))
+    if pilot is None:
+        register_access(app, rancher, session, os.environ.get("HT_CATALOG_RELEASE", "hybridteam-catalog"))
 
     def reader(user=Depends(session)):
         rancher.require(user["token"], "list", "engineeringtasks")
@@ -248,7 +262,7 @@ def create_app():
             "namespace": namespace,
             "cluster": cluster,
             "rancher": public + "/dashboard/c/" + cluster + "/hybridteam",
-            "projectName": os.environ.get("HT_PROJECT_NAME", namespace),
+            "projectName": project_name,
         }
 
     @app.get("/healthz")
@@ -313,7 +327,10 @@ def create_app():
                 read_tasks and rancher.permitted(token, "get", "engineeringtasks")
                 and rancher.permitted(token, "patch", "engineeringtasks")
             ),
-            "proposeCases": read_tasks and rancher.permitted(token, "create", "catalogentries"),
+            "proposeCases": read_tasks and (
+                pilot.memory if pilot is not None else rancher.permitted(token, "create", "catalogentries")
+            ),
+            **(pilot.session_info() if pilot is not None else {}),
             **project_info(),
             "owner": user["owner"],
             "display": user["display"],
@@ -345,19 +362,22 @@ def create_app():
             return {**task, "deliveryReview": review(task, store)}
         return task
 
-    register_evidence(app, rancher, store, session)
+    if pilot is None:
+        register_evidence(app, rancher, store, session)
 
     @app.post("/api/tasks/{name}/case-draft")
     def preview_case(name: str, body: CasePreview, user=Depends(reader)):
         token = user["token"]
-        rancher.require(token, "create", "catalogentries")
+        if pilot is None:
+            rancher.require(token, "create", "catalogentries")
         task = rancher.task(token, name)
         meta = task["metadata"]
         if (meta.get("namespace") != namespace or meta.get("name") != name
                 or meta.get("uid") != body.uid or meta.get("resourceVersion") != body.revision):
             raise HTTPException(409, "The source task changed. Review the delivery again.")
         try:
-            return draft_case(
+            build_draft = draft_case if pilot is None else pilot.draft
+            return build_draft(
                 task, opt_in=body.optIn, name=body.name, version=body.version, lesson=body.lesson,
                 applicability=body.applicability, counterexample=body.counterexample,
             )
@@ -385,6 +405,8 @@ def create_app():
     def start(body: Start, user=Depends(session)):
         name = "studio-" + str(body.key)
         if not body.source:
+            if pilot is not None:
+                raise HTTPException(422, "Start this task from the configured GitHub activity.")
             if body.sourceRevision:
                 raise HTTPException(422, "A source revision needs an imported item.")
             return rancher.create(user["token"], user["owner"], name, body.request.strip(), {})
@@ -429,6 +451,8 @@ def create_app():
         if body.uid != meta["uid"] or body.revision != meta["resourceVersion"]:
             raise HTTPException(409, "The task changed. Reload the current revision.")
         p = phase(t)
+        if body.planDigest and (pilot is None or body.action != "run"):
+            raise HTTPException(422, "A local plan digest is only valid for a local Codex run.")
         if body.action == "reply" and p == "Clarifying" and body.answer:
             fields = {
                 "action": "elicit",
@@ -463,6 +487,8 @@ def create_app():
             ):
                 fields["caseDecision"] = None
         elif body.action == "run" and p == "Planned" and status.get("plan", {}).get("ready"):
+            if pilot is not None:
+                return pilot.dispatch(user, t, body.planDigest)
             fields = {"action": "run"}
         elif (
             body.action == "evaluate"
@@ -472,6 +498,8 @@ def create_app():
             and body.verdict
             and body.comment
         ):
+            if pilot is not None and (not body.evidenceDigest or p != "Succeeded"):
+                raise HTTPException(409, "Review the successful delivery and its current evidence first.")
             fields = {"evaluation": {"verdict": body.verdict, "comment": body.comment}}
             if body.evidenceDigest or (meta.get("annotations") or {}).get(ATTACHMENTS):
                 report = checked_review(t, store, body.evidenceDigest, verify_images=True)
@@ -561,7 +589,7 @@ def create_app():
 
     @app.get("/api/activity")
     def activity(item: str | None = None, user=Depends(reader)):
-        query = """SELECT a.*,c.name AS connection_name,c.site AS site,c.enabled FROM activity a
+        query = """SELECT a.*,c.name AS connection_name,c.site AS site,c.project,c.enabled FROM activity a
                    JOIN connections c ON a.connection=c.id"""
         if item is not None:
             events = store.rows(query + " WHERE a.id=?", (item,))
@@ -577,6 +605,8 @@ def create_app():
                 if t.get("status", {}).get("run", {}).get("taskId")
             }
         for event in events:
+            if pilot is None:
+                event.pop("project")
             event["sourceRevision"] = activity_revision(event)
             event["sourceEnabled"] = bool(event.pop("enabled"))
             event["refs"] = [
@@ -588,7 +618,15 @@ def create_app():
                 }
                 for ref in json.loads(event.pop("run_ref"))
             ]
+        if pilot is not None:
+            pilot.link_tasks(user["token"], events)
         return events
+
+    static_dir = os.environ.get("HT_STATIC", str(Path(__file__).resolve().parents[1] / "ui/dist"))
+    if pilot is not None:
+        # A local Codex grant never delegates a scheduled run or a project credential.
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="workspace")
+        return app
 
     @app.get("/api/automations")
     def automations(user=Depends(reader)):
@@ -640,6 +678,5 @@ def create_app():
     def run_rule(key: str, user=Depends(reader)):
         return {"occurrence": scheduler.queue_now(key, user["owner"])}
 
-    static_dir = os.environ.get("HT_STATIC", str(Path(__file__).resolve().parents[1] / "ui/dist"))
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="workspace")
     return app

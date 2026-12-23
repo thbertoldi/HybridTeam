@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import {
   ArrowLeft,
   ArrowRight,
@@ -15,8 +15,10 @@ import {
 import { api, useAction, fieldNames, taskPhase, taskTitle, catalogLink, when, validSourceRevision } from './shared.js'
 import Status from './Status.vue'
 import CaseDraft from './CaseDraft.vue'
+import CodexScope from './CodexScope.vue'
 import DeliveryReview from './DeliveryReview.vue'
 const props = defineProps({ id: String, session: Object })
+const emit = defineEmits(['codex-dispatched'])
 const task = ref(null),
   names = ref({}),
   answer = ref(''),
@@ -25,6 +27,8 @@ const task = ref(null),
   verdict = ref(''),
   comment = ref('')
 const { busy, error, act } = useAction()
+const pilot = computed(() => props.session.codexPilot === true)
+const sending = ref(false)
 const source = computed(() => task.value?.metadata.annotations?.['hybridteam.local/source'])
 const sourceRevision = computed(() => task.value?.metadata.annotations?.['hybridteam.local/source-revision'])
 const status = computed(() => task.value?.status || {}),
@@ -32,12 +36,18 @@ const status = computed(() => task.value?.status || {}),
 const mine = computed(() => task.value?.spec.requestedBy === props.session.owner),
   plan = computed(() => status.value.plan),
   run = computed(() => status.value.run)
+const canEdit = computed(() => mine.value && !props.session.localCodexReview &&
+  (!pilot.value || props.session.editTasks === true))
 const canEvaluate = computed(() => mine.value && props.session.editTasks === true && run.value &&
-  ['Succeeded', 'Failed'].includes(phase.value) && !status.value.evaluation && !task.value.spec.evaluation)
+  (pilot.value
+    ? phase.value === 'Succeeded' && validSourceRevision(task.value.deliveryReview?.digest) &&
+      !task.value.deliveryReview.unavailable && status.value.executionId && run.value.executionId === status.value.executionId
+    : ['Succeeded', 'Failed'].includes(phase.value)) &&
+  !status.value.evaluation && !task.value.spec.evaluation)
 const reviewNotice = ref('')
 const addingEvidence = ref(false)
 const editable = computed(
-  () => mine.value && !props.session.localCodexReview && ['AwaitingConfirmation', 'Blocked', 'Planned'].includes(phase.value)
+  () => canEdit.value && ['AwaitingConfirmation', 'Blocked', 'Planned'].includes(phase.value)
 )
 const canDraft = computed(() =>
   props.session.proposeCases === true && phase.value === 'Succeeded' &&
@@ -55,7 +65,10 @@ const proposedBrief = computed(() => {
   }
   return result
 })
-const overLimit = computed(() => proposedBrief.value.acceptance?.length > 3000)
+const overLimit = computed(() => pilot.value
+  ? Object.keys(fieldNames).some(k => proposedBrief.value[k]?.length > 1500) ||
+    /[\r\n]/.test(proposedBrief.value.acceptance)
+  : proposedBrief.value.acceptance?.length > 3000)
 function buildPlan() {
   const fields = { brief: proposedBrief.value, requirements: requirements.value }
   if (phase.value === 'AwaitingConfirmation' && offer.value && choice.value) {
@@ -133,8 +146,9 @@ function assign(t, force = false) {
   }
 }
 async function refresh() {
+  const before = task.value
   const t = await api('tasks/' + encodeURIComponent(props.id))
-  if (alive) assign(t)
+  if (alive && (!pilot.value || before === task.value)) assign(t)
 }
 async function poll() {
   try {
@@ -162,13 +176,19 @@ onUnmounted(() => {
 function reloadReview() {
   act(refresh)
 }
+function focusSection(id) {
+  const section = document.getElementById(id)
+  section?.focus()
+  section?.scrollIntoView({ block: 'start' })
+}
 function evaluate() {
   if (!canEvaluate.value || addingEvidence.value || !verdict.value || !comment.value.trim() || task.value.deliveryReview?.unavailable) return
   change('evaluate', { verdict: verdict.value, comment: comment.value, evidenceDigest: task.value.deliveryReview?.digest })
 }
-function change(action, fields = {}) {
-  act(async () => {
+async function change(action, fields = {}) {
+  await act(async () => {
     const t = task.value
+    sending.value = pilot.value && action === 'run'
     try {
       assign(
         await api('tasks/' + encodeURIComponent(props.id) + '/actions', {
@@ -176,9 +196,12 @@ function change(action, fields = {}) {
           uid: t.metadata.uid,
           revision: t.metadata.resourceVersion,
           ...fields,
-        })
+        }),
+        pilot.value && (action === 'reply' || action === 'plan')
       )
       if (action === 'reply') answer.value = ''
+      if (pilot.value && action === 'run' && props.session.codexRunEnabled === true)
+        emit('codex-dispatched')
       if (action === 'evaluate') {
         comment.value = ''
         await refresh()
@@ -186,26 +209,35 @@ function change(action, fields = {}) {
     } catch (e) {
       if (e.status === 409) await refresh()
       throw e
+    } finally {
+      sending.value = false
     }
   })
+  if (pilot.value) {
+    await nextTick()
+    const targets = { reply: 'task-brief', plan: 'codex-scope', run: 'codex-running', evaluate: 'owner-evaluation' }
+    if (alive) focusSection(error.value ? 'task-error' : targets[action])
+  }
 }
 </script>
 <template>
   <a class="back" href="#/studio"><ArrowLeft :size="15" />Task studio</a>
-  <p v-if="error" class="error" role="alert">{{ error }}</p>
+  <p v-if="error" id="task-error" tabindex="-1" class="error" role="alert">{{ error }}</p>
   <p v-if="!task">Opening task…</p>
   <template v-else
     ><header class="page-title detail-title">
       <Status :value="phase" />
       <h1>{{ taskTitle(task.spec.request) }}</h1>
       <p>
-        {{ when(task.metadata.creationTimestamp) }} · {{ mine ? 'Your task' : task.spec.requestedBy }} ·
+        {{ when(task.metadata.creationTimestamp) }} · {{ mine && !pilot ? 'Your task' : task.spec.requestedBy }} ·
         <span v-if="session.localCodexReview">Local batch · Read only</span>
+        <span v-else-if="pilot">Local Codex pilot</span>
         <a v-else :href="session.rancher + '/tasks?task=' + encodeURIComponent(id)" target="_blank" rel="noopener"
           >Open in Rancher <ArrowUpRight :size="12" /></a
         >
       </p>
       <p v-if="source" class="source-revision">
+        <span v-if="pilot && plan?.origin">{{ plan.origin.project }} · {{ plan.origin.kind }} {{ plan.origin.key }}</span>
         <a :href="'#/activity?item=' + encodeURIComponent(source)"
           aria-label="Imported activity" aria-describedby="current-import">
           Imported activity <span id="current-import">(Current import)</span>
@@ -214,9 +246,18 @@ function change(action, fields = {}) {
         <code v-if="validSourceRevision(sourceRevision)">{{ sourceRevision }}</code>
         <span v-else>Not recorded</span>
       </p>
+      <button v-if="pilot && canEvaluate" type="button" class="btn assess" @click="focusSection('owner-evaluation')">
+        Owner evaluation
+      </button>
     </header>
+    <CodexScope v-if="pilot && phase === 'Planned' && plan" :plan="plan" :enabled="session.codexRunEnabled !== false"
+      :allowed="canEdit" :busy="busy" :dirty="dirty" :sending="sending"
+      @run="change('run', { planDigest: $event })" />
+    <p v-if="pilot && phase === 'Running'" id="codex-running" role="status" tabindex="-1" class="notice">
+      The local operator is running the Codex plan.
+    </p>
     <DeliveryReview v-if="task.deliveryReview" :key="task.metadata.uid + ':' + status.executionId"
-      :task="task" :editable="Boolean(canEvaluate)" @refresh="reloadReview" @editing="addingEvidence = $event" />
+      :task="task" :editable="Boolean(canEvaluate && !pilot)" @refresh="reloadReview" @editing="addingEvidence = $event" />
     <div class="detail-grid">
       <div class="detail-main">
         <p v-if="status.message" class="notice" role="status">{{ status.message }}</p>
@@ -259,6 +300,7 @@ function change(action, fields = {}) {
           class="panel" tabindex="-1" id="owner-evaluation"
         >
           <h2>Owner evaluation</h2>
+          <p v-if="pilot">This local assessment records the operator’s decision. Project approval and repository changes are separate.</p>
           <div v-if="status.evaluation">
             <strong>{{ status.evaluation.verdict }}</strong>
             <p class="preserve">{{ status.evaluation.comment }}</p>
@@ -266,7 +308,7 @@ function change(action, fields = {}) {
           </div>
           <form v-else class="stack-form" @submit.prevent="evaluate">
             <p v-if="reviewNotice" role="status" class="notice">{{ reviewNotice }}</p>
-            <p>Assess the whole delivery against the confirmed criteria. Case approval is a separate decision.</p>
+            <p v-if="!pilot">Assess the whole delivery against the confirmed criteria. Case approval is a separate decision.</p>
             <label
               >Decision<select v-model="verdict" required>
                 <option value="" disabled>Choose a verdict</option>
@@ -290,21 +332,24 @@ function change(action, fields = {}) {
               class="message"
               :class="m.role"
             >
-              <span>{{ m.role === 'assistant' ? 'Task elicitor' : mine ? 'You' : 'Task owner' }}</span>
+              <span>{{ m.role === 'assistant' ? 'Task elicitor' : pilot ? task.spec.requestedBy : mine ? 'You' : 'Task owner' }}</span>
               <p>{{ m.text }}</p>
             </div>
           </div>
           <form
-            v-if="phase === 'Clarifying' && mine && !session.localCodexReview"
+            v-if="phase === 'Clarifying' && canEdit"
             @submit.prevent="change('reply', { answer })"
             class="reply"
           >
+            <p v-if="pilot && status.question?.text && status.question.text !== status.dialogue?.at(-1)?.text">
+              {{ status.question.text }}
+            </p>
             <label for="reply">Your reply</label
             ><textarea
               id="reply"
               v-model="answer"
               rows="3"
-              maxlength="5000"
+              :maxlength="pilot ? 1500 : 5000"
               required
               placeholder="Add the missing details…"
             ></textarea
@@ -312,7 +357,7 @@ function change(action, fields = {}) {
               Send reply <Send :size="15" />
             </button>
           </form>
-          <p v-if="phase === 'Processing' || phase === 'Running'" role="status" class="notice">
+          <p v-if="phase === 'Processing' || (phase === 'Running' && !pilot)" role="status" class="notice">
             {{
               phase === 'Running'
                 ? 'The agent is working in Substrate.'
@@ -320,14 +365,14 @@ function change(action, fields = {}) {
             }}
           </p>
         </section>
-        <section v-if="status.brief || task.spec.brief" class="panel">
+        <section v-if="status.brief || task.spec.brief" class="panel" id="task-brief" tabindex="-1">
           <h2>Task brief</h2>
           <p v-if="offer && status.caseDecision?.suggestionId === offer.id" class="notice">
             <a :href="catalogLink(offer.case.name)">{{ offer.case.name }}</a>
             · revision {{ offer.case.generation }} · {{ status.caseDecision.decision }}
             · {{ status.caseDecision.used ? 'Reuse credited' : 'No reuse credited' }}
           </p>
-          <form v-if="editable" class="stack-form" @submit.prevent="buildPlan">
+          <form v-if="editable" class="stack-form" :class="{ 'pilot-brief': pilot }" @submit.prevent="buildPlan">
             <section v-if="offer && phase === 'AwaitingConfirmation'" class="stack-form case-offer" aria-label="Optional Case check">
               <h3>Optional check from a reviewed Case</h3>
               <small>
@@ -349,16 +394,24 @@ function change(action, fields = {}) {
               </div>
               <small v-if="overLimit" role="alert">Keep the combined acceptance criteria within 3,000 characters.</small>
             </section>
-            <label v-for="(title, k) in fieldNames" :key="k"
-              >{{ title }}<small v-if="k === 'acceptance' && status.acceptanceProposal && !task.spec.brief">Suggested by the elicitor. Edit or keep this check when you confirm.</small><textarea v-model="brief[k]" rows="2" maxlength="3000" required></textarea>
+            <p v-if="pilot" id="brief-guidance" class="meta">Use one acceptance criterion on a single line. Each field allows up to 1,500 characters.</p>
+            <label v-for="(title, k) in fieldNames" :key="k">
+              {{ title }}<small v-if="k === 'acceptance' && status.acceptanceProposal && !task.spec.brief">Suggested by the elicitor. Edit or keep this check when you confirm.</small>
+              <textarea v-if="pilot && k === 'acceptance'" v-model="brief[k]" rows="3" maxlength="1500" @keydown.enter.prevent
+                :aria-describedby="overLimit ? 'criterion-error' : 'brief-guidance'" :aria-invalid="overLimit" required></textarea>
+              <textarea v-else v-model="brief[k]" rows="2" :maxlength="pilot ? 1500 : 3000" required></textarea>
             </label>
-            <label v-if="status.executorChoices">Delivery mode
+            <label v-if="!pilot && status.executorChoices">Delivery mode
               <select :value="requirements.source === 'brief' ? 'brief' : 'report'" @change="setMode($event.target.value)">
                 <option value="brief">Engineering deliverable from the brief and materials</option>
                 <option value="report">Extract the outcome of a CI report</option>
               </select>
             </label>
-            <template v-if="requirements.source === 'brief'">
+            <template v-if="pilot">
+              <p v-if="overLimit" id="criterion-error" class="error" role="alert">Keep each field within 1,500 characters and the criterion on one line.</p>
+              <p class="meta">The local operator selected the file, skills and executor profile.</p>
+            </template>
+            <template v-else-if="requirements.source === 'brief'">
               <label>Supporting material (optional)
                 <textarea v-model="requirements.materials" rows="4" maxlength="12000" placeholder="Paste source code, an API contract, a diff or project notes."></textarea>
               </label>
@@ -427,7 +480,7 @@ function change(action, fields = {}) {
               >{{ display(plan.agent) }} <ArrowUpRight :size="16"
             /></a>
             <p>{{ plan.summary }}</p>
-            <template v-if="plan.adaptation">
+            <template v-if="plan.adaptation && !pilot">
               <p v-if="plan.adaptation.case">Based on approved Case <a :href="catalogLink(plan.adaptation.case.name)">{{ plan.adaptation.case.name }}</a>,
                 version {{ plan.adaptation.case.version }}, generation {{ plan.adaptation.case.generation }}. Approved by {{ plan.adaptation.case.approvedBy }}.</p>
               <p v-else>Composed from the project catalog. No Case contributed to this proposal.</p>
@@ -456,15 +509,25 @@ function change(action, fields = {}) {
                 </dl>
               </details>
             </div>
-            <p v-if="phase === 'Planned' && dirty" class="notice">Rebuild the configuration to run with your edits.</p>
+            <p v-if="!pilot && phase === 'Planned' && dirty" class="notice">Rebuild the configuration to run with your edits.</p>
             <button
-              v-if="mine && !session.localCodexReview && phase === 'Planned' && plan.ready"
+              v-if="canEdit && !pilot && phase === 'Planned' && plan.ready"
               class="btn primary"
               :disabled="busy || dirty"
               @click="change('run')"
             >
               <Play :size="16" />Run in Substrate
             </button>
+          </template>
+          <template v-else-if="pilot">
+            <a v-if="requirements.preferredAgent" class="agent-title" :href="catalogLink(requirements.preferredAgent)">
+              {{ display(requirements.preferredAgent) }} <ArrowUpRight :size="16" />
+            </a>
+            <p>Confirm the brief to inspect the source file, test and component versions for this local profile.</p>
+            <dl class="brief-read">
+              <div v-if="requirements.requiredSkills?.length"><dt>Skills</dt><dd>{{ requirements.requiredSkills.map(display).join(', ') }}</dd></div>
+              <div v-if="requirements.materials"><dt>Supporting material</dt><dd>{{ requirements.materials }}</dd></div>
+            </dl>
           </template>
           <p v-else>
             After you confirm the brief, the project will select an executor and show which components it
@@ -476,6 +539,9 @@ function change(action, fields = {}) {
   </template>
 </template>
 <style scoped>
+.assess { min-height: 44px; margin-top: 10px; }
+.pilot-brief textarea { field-sizing: content; min-height: 4.5rem; max-height: 14rem; }
+#task-brief, #owner-evaluation { scroll-margin-top: 1rem; }
 .source-revision { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
 .source-revision a { min-height: 30px; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .source-revision code { font-size: .79rem; overflow-wrap: anywhere; }

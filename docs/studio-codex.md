@@ -1,0 +1,65 @@
+# Run one HybridTeam task from Studio
+
+This source-checkout pilot lets a local operator turn an imported public GitHub activity into a proposed change to one HybridTeam Python file. Review the plan, send one request to Codex and compare the resulting diff with an independent regression check. The regular Studio service keeps its Rancher identity and execution path.
+
+## What worked
+
+The [example scope](examples/studio-codex.json) follows a [public change to usage reporting](https://github.com/thbertoldi/HybridTeam/commit/50b2bceaed764e6dae42883e308397c7efc50139). During the trial the repository had no issues. Studio imported 50 commits. A browser acting as the local operator entered a follow-up request, answered one fixed question and confirmed the resulting brief. The operator supplies the context, constraints and criterion through the scope and can edit the brief before dispatch.
+
+The executor proposed [token counts by current delivery verdict](usage.md). The [regression](../workspace/tests/test_verdict_tokens.py) failed on the pinned original and passed on the proposed file. The integrated file matched the recorded candidate digest. The [API parity test](../workspace/tests/test_usage.py) also checks that the Prometheus samples agree with the project receipts. The CLI reported 11,285 input tokens, 1,425 output tokens and zero cached input tokens for this turn. The live task had no owner assessment at verification time.
+
+The issue path, competing submissions, interruption recovery, assessments and [Case draft](codex-lesson.md) were exercised with synthetic fixtures. The shared cluster, automatic integration and GitHub writes are outside this trial.
+
+## Start with planning only
+
+Use a trusted full checkout on Linux with Git, Helm, uv, Node 22 and npm. Run from the repository root. The local launcher needs PyYAML to read the two skill templates at the selected revision. It is separate from the packaged Studio server.
+
+```sh
+umask 077
+work=$(mktemp -d)
+uv sync --locked --directory workspace
+uv pip install --python workspace/.venv/bin/python --target "$work/extra" PyYAML==6.0.3
+npm ci --prefix workspace/ui
+export HT_STUDIO_DIST="$work/dist"
+npm --prefix workspace/ui run build -- --outDir "$HT_STUDIO_DIST"
+cp docs/examples/studio-codex.json "$work/scope.json"
+PYTHONPATH="$work/extra" workspace/.venv/bin/python -B workspace/lab/codex_pilot.py \
+  --state "$work/state" --scope "$work/scope.json" --lessons
+```
+
+Open the printed `127.0.0.6` URL on the same machine. The temporary credentials are in `$work/state/operator.json`. The directory must be private, external to the repository and separate from the web build. Keep the state private. It includes GitHub text, task history, code changes and local assessments. Stopping the service removes the login file. A restart with the same state invalidates prior sessions and generates a new login.
+
+1. Under **Connections → Add connection**, name the connection, choose **HybridTeam on GitHub** under **Local pilot sources**, save and select **Sync now**. This uses public GitHub reads.
+2. Select **Open activity → Draft task** on the configured item. For the example, enter “Extend HybridTeam usage metrics to show token consumption by delivery outcome.” Select **Start a task**.
+3. Answer the question with “Add a Prometheus gauge for model input and output associated with the current owner verdict, including unassessed work.” Review the proposed context, constraints and acceptance check. Use one line for the criterion. Select **Confirm brief & plan**.
+4. Inspect **Codex execution scope** and **Agent configuration**. The operator selects the source revision, file, check, profile, model and two skill revisions. The browser can change the request and brief. Editing the brief requires rebuilding the configuration.
+5. Follow **Imported activity** back to the source and **Local task** to return. A local task link records Studio provenance separately from run identifiers in GitHub text.
+
+The connector reads up to 50 recent commits on `main` and 50 recently updated issues or pull requests. Choose an imported commit that is an ancestor of `baseCommit` or an open issue by setting `kind` to `issue` and `key` to its decimal number as a string. Pull requests cannot trigger this pilot. If the example ages out of the import window, review and choose a new activity and an appropriate test. The GitHub activity explains the work. The separate `baseCommit` pins the actual code.
+
+## Authorize a single call
+
+Stop the planning server and review the scope file, the entire selected file at the pinned commit, both skills and the local test. Use only content the operator may send to the model provider. The tested setup uses Codex CLI 0.179.0 with a working host login, Bubblewrap with user namespaces, a merged `/usr` and `/usr/bin/python3`. The [local adapter](codex-work.md#dispatch-deliberately) requests the model recorded in the plan. Provider routing is unverified.
+
+```sh
+PYTHONPATH="$work/extra" workspace/.venv/bin/python -B workspace/lab/codex_pilot.py \
+  --state "$work/state" --scope "$work/scope.json" --lessons --allow-one-run
+```
+
+Sign in again and open the confirmed task. **Run with Codex** spends the operator's allowance. The CLI receives the brief, request, materials, base commit, selected file and skill instructions. The model returns exact replacements. The operator runs the independent test against the original and candidate in separate Bubblewrap processes. The web service never applies the patch to the checkout.
+
+| Boundary | Behavior |
+| --- | --- |
+| Before the call | Verify the task owner, revision and confirmed plan. Rebuild the prompt from pinned inputs. Check the CLI and require an assertion failure on the original. Read the exact GitHub object again. A changed or closed issue, ambiguous truncated record, paused source or changed connection revision stops dispatch. |
+| Local claim | Recheck the source, session and task in SQLite and claim one execution ID per scope digest in this state directory. Concurrent claims cannot both succeed. A new directory or changed scope can authorize a separate call. This is a local limit with no distributed budget enforcement. |
+| Interruption | A previously running task becomes failed on restart with its ID preserved. Inspect the receipt before considering another call. If a hard stop leaves `operator.json` behind, verify the service has stopped and move the stale login aside before relaunching. An in-flight provider call cannot be revoked by pausing the source. |
+| Review | **Delivery** shows the diff. **Run checks**, **Inputs** and **Sources** separate the regression evidence from the model's suggested check. **Usage metrics** links to the recorded run. An operator can submit one assessment on a successful delivery with matching evidence. With `--lessons`, an explicit acceptance and opt-in allow an unsigned, disabled Case draft. |
+
+## Verify without model traffic
+
+```sh
+(cd workspace && PYTHONPATH=tests .venv/bin/python -B -m unittest \
+  test_studio_dispatch test_github_dispatch test_pilot_lesson test_verdict_tokens test_usage)
+```
+
+The [browser checks](../workspace/lab/check-codex-pilot.cjs) use synthetic data, the built Studio and the Playwright dependency in `tests/rancher-ui`. Set `CHROMIUM_EXECUTABLE_PATH` to an installed browser and run `node --test workspace/lab/check-codex-pilot.cjs`. Neither suite requires a GitHub account, a live cluster or a Codex turn.

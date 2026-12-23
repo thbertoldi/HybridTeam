@@ -1,0 +1,19 @@
+{
+  "name": "usage-by-verdict",
+  "project": "thbertoldi/HybridTeam",
+  "kind": "commit",
+  "key": "50b2bceaed764e6dae42883e308397c7efc50139",
+  "baseCommit": "dbc3f6128caf76564dbad6305ea62d334af6618b",
+  "file": "workspace/hybridteam_workspace/metrics.py",
+  "test": "test_verdict_tokens",
+  "agent": "codex-patch-author",
+  "model": "gpt-6.3-astra",
+  "effort": "max",
+  "skills": [
+    "revise-code",
+    "generate-evidence"
+  ],
+  "context": "Studio reports token totals and separate counts of delivery evaluations. The project needs a way to see how much reported usage is associated with each current owner verdict.",
+  "constraints": "Extend receipt_metrics only. Use the existing run_readings verdict and token_samples. Preserve zero, omit missing samples, never count cache or totals twice. Emit HELP and TYPE gauge with low-cardinality labels verdict then direction. Never add task, actor, model or tool labels. Keep existing metrics and the JSON API compatible.",
+  "acceptance": "Expose hybridteam_delivery_tokens{verdict,direction} grouped by accepted, needs-work and unreported. Count only observed input and output tokens, including zero. A stale or missing assessment goes to unreported and an absent direction has no sample."
+}

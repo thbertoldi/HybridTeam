@@ -13,7 +13,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-import yaml
 from codex_check import regression
 from codex_exec import (
     cli_environment,
@@ -71,6 +70,8 @@ def blob(base, path):
 
 
 def skill_snapshots(base):
+    import yaml
+
     # Only materialize the two catalog templates, their values and the packaged instructions.
     with tempfile.TemporaryDirectory(prefix="ht-skills-") as folder:
         for path in (
@@ -245,10 +246,10 @@ def record(label, passed, expected, observed):
     return {"label": label, "passed": passed, "expected": expected, "observed": observed}
 
 
-def work(job, path):
+def work(job, path, *, execution_id=None):
     task = job.task
     status, spec = task["status"], task["spec"]
-    plan, execution = status["plan"], "ht-" + uuid4().hex
+    plan, execution = status["plan"], execution_id or "ht-" + uuid4().hex
     profile, harness = plan["components"][:2]
     target = plan["sourceFiles"][0]
     checks = []
@@ -396,6 +397,8 @@ def verify(jobs, batch, fingerprint):
 
 
 def main():
+    import yaml
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("batch", type=Path)
     parser.add_argument("--base", required=True)

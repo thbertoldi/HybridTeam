@@ -48,15 +48,21 @@ const current = (c, e) =>
   c.catalogRevision?.uid === e.catalogRevision.uid &&
   c.catalogRevision?.generation === e.catalogRevision.generation
 const needsReview = (c) => c.catalogRevision && !matches(c).some((e) => current(c, e))
-const filtered = computed(() =>
-  activity.value.filter(
+const scope = computed(() => props.session.codexPilot && props.session.codexScope)
+const inScope = item => item.project === scope.value.project &&
+  item.kind === scope.value.kind && item.source_key === scope.value.key
+const filtered = computed(() => {
+  const rows = activity.value.filter(
     (e) =>
       (!props.selected || props.selected === e.id) &&
       (filter.value === 'All' ||
         (filter.value === 'Linked to a run' ? e.refs.some((r) => r.task) : e.kind === filter.value)) &&
-      [e.title, e.connection_name].join(' ').toLowerCase().includes(query.value.toLowerCase())
+      [e.title, e.connection_name, ...(scope.value ? [e.source_key, e.project] : [])]
+        .join(' ').toLowerCase().includes(query.value.toLowerCase())
   )
-)
+  if (scope.value) rows.sort((a, b) => Number(inScope(b)) - Number(inScope(a)))
+  return rows
+})
 watch(site, () => {
   project.value = integration.value?.project || provider.value?.projects[0] || ''
   branch.value = integration.value?.ref || ''
@@ -136,7 +142,9 @@ function state(c) {
   <header class="page-title">
     <h1 v-if="page === 'connections'">Project <em>connections</em></h1>
     <h1 v-else>Activity <em>inbox</em></h1>
-    <p>
+    <p v-if="session.codexPilot && page === 'connections'">Sync the GitHub repository selected by the local operator.</p>
+    <p v-else-if="scope">Only the selected {{ scope.kind }} can start a task. You can inspect other imports here.</p>
+    <p v-else>
       {{
         page === 'connections'
           ? 'Connect repositories and issue trackers to this project.'
@@ -161,7 +169,7 @@ function state(c) {
       /></label>
       <label
         >Provider<select v-model="site" aria-label="Provider">
-          <optgroup v-if="integrations.length" label="Approved activity sources">
+          <optgroup v-if="integrations.length" :label="session.codexPilot ? 'Local pilot sources' : 'Approved activity sources'">
             <option
               v-for="e in integrations"
               :key="e.catalogRevision.name"
@@ -175,7 +183,8 @@ function state(c) {
           </optgroup>
         </select></label
       >
-      <p class="meta">
+      <p v-if="session.codexPilot" class="meta">The local operator sets the repository and branch for this pilot.</p>
+      <p v-else class="meta">
         Manage remote activity sources and their approved scope in the
         <a href="#/catalog">project catalog</a>.
       </p>
@@ -208,7 +217,7 @@ function state(c) {
           {{ revisionLabel(c.catalogRevision) }}
         </p>
         <p v-if="needsReview(c)" class="notice">
-          Sync requires a current approved revision for this destination.
+          {{ session.codexPilot ? 'Review the current local source before syncing.' : 'Sync requires a current approved revision for this destination.' }}
         </p>
         <div class="connection-stats">
           {{ c.activities }} activities · {{ c.synced ? 'Synced ' + when(c.synced) : 'Awaiting first sync' }}
@@ -229,11 +238,19 @@ function state(c) {
             {{ c.enabled ? 'Pause' : 'Resume' }}
           </button>
         </div>
+        <a v-if="session.codexPilot && c.synced" class="text-link" href="#/activity">Open activity <ArrowRight :size="15" /></a>
       </article>
     </div>
   </template>
   <template v-else>
-    <form v-if="session.author && !selected" class="panel stack-form" @submit.prevent="draftFromReference">
+    <section v-if="scope && !selected" class="panel scope">
+      <h2>Selected {{ scope.kind }}</h2>
+      <p>{{ scope.project }} · <code>{{ scope.key }}</code></p>
+      <p v-if="loaded && !activity.some(inScope)" class="notice">
+        Sync the selected item in <a href="#/connections">Connections</a> to draft a task.
+      </p>
+    </section>
+    <form v-else-if="session.author && !selected" class="panel stack-form" @submit.prevent="draftFromReference">
       <label for="activity-reference">Draft from a synced item</label>
       <div class="reference-row">
         <input id="activity-reference" v-model="reference" :disabled="busy" maxlength="1600"
@@ -282,9 +299,14 @@ function state(c) {
           :size="18"
       /></span>
       <div class="row-body">
-        <small>{{ e.connection_name }} · {{ e.kind }} · {{ when(e.recorded) }}</small>
+        <small><strong v-if="scope && inScope(e)">Selected for this pilot · </strong>{{ e.connection_name }} · {{ e.kind }} · {{ when(e.recorded) }}</small>
         <h2>{{ e.title }}</h2>
-        <div v-if="!e.refs.length" class="muted">No linked run</div>
+        <div v-if="!e.refs.length && !e.localTasks?.length" class="muted">No linked run</div>
+        <div v-for="(task, index) in e.localTasks" :key="task.name" class="run-link">
+          <a :href="taskLink(task.name)">Local task{{ e.localTasks.length > 1 ? ' ' + (index + 1) : '' }} · {{ task.phase }}
+            <ArrowRight :size="13" /></a>
+          <small v-if="!task.current">Earlier import revision</small>
+        </div>
         <div v-for="r in e.refs" :key="r.id" class="run-link">
           <template v-if="r.task"
             ><a :href="taskLink(r.task)">Recorded run <ArrowUpRight :size="13" /></a
@@ -295,13 +317,16 @@ function state(c) {
       </div>
       <div class="activity-actions">
         <a v-if="e.url" :href="e.url" target="_blank" rel="noopener">Source <ArrowUpRight :size="13" /></a
-        ><a v-if="session.author" class="btn" :href="'#/studio?source=' + e.id"
+        ><a v-if="session.author && (!scope || inScope(e))" class="btn" :class="{ primary: scope }" :href="'#/studio?source=' + e.id"
           >Draft task <ArrowRight :size="14"
         /></a>
       </div></article
   ></template>
 </template>
 <style scoped>
+.scope h2 { margin-bottom: 5px; }
+.scope code { overflow-wrap: anywhere; }
+.activity-row strong { color: var(--accent); }
 .reference-row { display: flex; flex-wrap: wrap; gap: .65rem; }
 .reference-row input { flex: 1 1 18rem; min-width: 0; }
 form [role='status'] a { overflow-wrap: anywhere; }
