@@ -19,11 +19,21 @@ For example, a change to an issue importer can have three criteria. Compare the 
 Studio uses the committed plan's capabilities and selected skills. English and Portuguese terms in the confirmed outcome and acceptance criteria add hints for interfaces, infrastructure, design, performance and regression tests. These rules can miss synonyms or match a negated phrase. They affect presentation only. The selected criterion suggests an attachment type, which the owner can change. Other work keeps the general review view.
 
 1. **Delivery** presents the whole executor response. The [Substrate adapter](../charts/hybridteam-catalog/files/run_substrate.py) suggests formats when compatible with the request. A proposed test or diagram remains a claim.
-2. **Supporting evidence** filters owner attachments by criterion. **Add evidence** accepts two screenshots, a flow, a before/after measurement with a unit, an expected/observed test report or a [local lab result](evidence-lab.md). Record the source, revisions and conditions. Remove sensitive content and embedded metadata before sharing. Every authorized task reader can inspect the attachments.
+2. **Supporting evidence** filters runner observations and owner attachments by criterion. **Add evidence** accepts two screenshots, a flow, a before/after measurement with a unit, an expected/observed test report, a GitHub PR link or a [local lab result](evidence-lab.md). Record the source, revisions and conditions. Remove sensitive content and embedded metadata before sharing. Every authorized task reader can inspect the attachments.
 3. **Inputs** connects the task to the current import and catalog entries. Expand snapshots to read the request, confirmed brief, materials and recorded skill instructions. Compare the recorded versions with the current records before drawing conclusions.
 4. **Run checks** lists observations from the runtime for the whole task. A successful dispatch or a returned artifact alone cannot establish that a criterion was met.
 5. **Sources** retains the original result and receipt, execution ID, plan fingerprint, source revision when present, attachment references and review digests. A missing comparison is visible. Studio never fills it with an inferred observation.
 6. **Owner evaluation** starts with no verdict. Choose **Accepted** or **Needs work** and write an assessment of the whole delivery. Studio records the decision against the evidence revision. Reuse of a [Case](case-draft.md) requires separate human approval of the specific Case revision.
+
+## Inspect a comparison
+
+The count above the criterion shows how many criteria have supporting material. A link or a capture counts as material even if the observation is unexpected. The count says nothing about acceptance. Open **Review guide** for task-specific advice.
+
+Open a screenshot and use **Before** or **After** to switch within a pair. **Previous image**, **Next image**, the arrow keys and a horizontal swipe in fit mode move through all pairs in the delivery. The viewer identifies the criterion and current position, including when crossing to another criterion. Home and End select the first and last image. Escape returns focus to the original capture.
+
+The [Evidence Runner](evidence-runner.md) can attach observations automatically after a successful managed engineering run. The runner label identifies the local collector. Owner-imported lab results carry a separate label. Neither changes a runtime check or submits an assessment.
+
+To connect an external change, choose **Add evidence → GitHub pull request**. Supply the canonical HTTPS PR URL, title and source note. Studio shows this as an unverified owner link. It makes no background request, extracts no links from model text and grants no access to GitHub. An authorized project reader can follow the link in a new tab. Use a PR that can be disclosed to those readers.
 
 ## What an input label proves
 
@@ -51,7 +61,7 @@ Stale draft | Same issue ID and changed body | HTTP 409, no new task
 Retry | Same key and same request | Existing task returned
 ```
 
-Use a `diff` fence for a requested patch. Documents support simple Markdown headings, bullet lists and fenced code. Studio interpolates text into its own templates. It never executes agent markup, visits embedded URLs or applies patches. The [evidence skill](evidence-lab.md) adds proposed checks for each criterion. The local lab can produce screenshots and API observations. An owner imports them. Independent runner authentication and export to a pull request remain future work.
+Use a `diff` fence for a requested patch. Documents support simple Markdown headings, bullet lists and fenced code. Studio interpolates text into its own templates. It never executes agent markup, visits embedded URLs or applies patches. The [evidence skill](evidence-lab.md) adds proposed checks for each criterion. The local lab can produce screenshots and API observations. An owner can import them, or the local [Evidence Runner](evidence-runner.md) can collect them in Kubernetes. Independent runner authentication and export to a pull request remain future work.
 
 ## Run an isolated example
 

@@ -51,7 +51,9 @@ async function setup(t) {
 
 test('inspect a delivery, attach two captures, change criterion and request rework', async (t) => {
   const { browser, page, errors, origin, button, text, review, capture, open } = await setup(t)
+  await review.getByText('Review guide').click()
   await text('Interface').waitFor()
+  await review.getByText('Review guide').click()
   assert.equal(await page.getByRole('combobox', { name: 'Decision' }).inputValue(), '')
   assert.ok(await button('Save evaluation').isDisabled())
   await button(/Supporting evidence/).click()
@@ -245,5 +247,75 @@ test('inspect inputs, run a local feature check and review the imported result',
   assert.equal(saved.items.length, 1)
   assert.equal(saved.items[0].content.after.sha256, result.afterSHA256)
   assert.equal(uploads.length, 1)
+  assert.deepEqual(errors, [])
+})
+
+test('browse every pair across criteria, return focus and follow only a recorded PR', async (t) => {
+  const { page, browser, origin, button, review, errors } = await setup(t)
+  const example = await browser.newPage({ viewport: { width: 960, height: 600 } })
+  const png = async word => {
+    await example.setContent('<h1>' + word + '</h1>')
+    return (await example.screenshot()).toString('base64')
+  }
+  const url = origin + '/api/tasks/draft'
+  for (const [title, criterion] of [['Draft changed', 'C1'], ['Source paused', 'C2']]) {
+    const task = await (await page.request.get(url)).json()
+    const response = await page.request.post(url + '/evidence', {
+      headers: { Origin: origin, 'X-HybridTeam-Workspace': '1' },
+      data: { title, criterion, uid: task.metadata.uid, revision: task.metadata.resourceVersion,
+        digest: task.deliveryReview.digest, note: 'Synthetic example.',
+        content: { kind: 'screenshots', before: await png(title + ' before'), after: await png(title + ' after') } },
+    })
+    assert.equal(response.status(), 200)
+  }
+  await example.close()
+  await page.reload()
+  const opener = button(/Enlarge before capture of Draft changed/)
+  await opener.click()
+  const dialog = page.getByRole('dialog')
+  const frame = async (count, title, side) => {
+    await dialog.getByText(new RegExp(count + ' of 4')).waitFor()
+    await dialog.getByRole('img', { name: title + ' · ' + side, exact: true }).waitFor()
+    await dialog.locator('img').evaluate(img => img.decode())
+    assert.equal(await dialog.getByRole('button', { name: side[0].toUpperCase() + side.slice(1), exact: true }).getAttribute('aria-pressed'), 'true')
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  }
+  await frame(1, 'Draft changed', 'before')
+  await dialog.getByRole('button', {name: 'After', exact: true}).click()
+  await frame(2, 'Draft changed', 'after')
+  await button('Next image').click()
+  await frame(3, 'Source paused', 'before')
+  await page.keyboard.press('ArrowRight')
+  await frame(4, 'Source paused', 'after')
+  await page.keyboard.press('ArrowRight')
+  await frame(1, 'Draft changed', 'before')
+  await page.keyboard.press('ArrowLeft')
+  await frame(4, 'Source paused', 'after')
+  await page.keyboard.press('Home')
+  await frame(1, 'Draft changed', 'before')
+  await page.setViewportSize({ width: 320, height: 700 })
+  await button('Actual size').click()
+  await button('Previous image').click()
+  await frame(4, 'Source paused', 'after')
+  await button('Fit image').click()
+  await dialog.locator('img').evaluate(el => {
+    for (const [type, x] of [['touchstart', 245], ['touchend', 100]]) {
+      const point = new Touch({identifier: 0, target: el, clientX: x, clientY: 200})
+      el.dispatchEvent(new TouchEvent(type, {bubbles: true, touches: type === 'touchend' ? [] : [point], changedTouches: [point]}))
+    }
+  })
+  await frame(1, 'Draft changed', 'before')
+  await page.keyboard.press('Escape')
+  assert.ok(await opener.evaluate(el => document.activeElement === el))
+  await button('Add evidence').click()
+  await page.getByLabel('Evidence type').selectOption('pull-request')
+  await page.getByLabel('Title', { exact: true }).fill('Review diff')
+  await page.getByLabel('Pull request URL').fill('https://github.com/example/project/pull/123')
+  await page.getByLabel('Source and conditions').fill('Synthetic PR, no external request.')
+  await button('Attach evidence').click()
+  const link = review.getByRole('link', { name: /example\/project\/pull\/123/ })
+  await link.waitFor()
+  assert.equal(await link.getAttribute('href'), 'https://github.com/example/project/pull/123')
+  assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
   assert.deepEqual(errors, [])
 })

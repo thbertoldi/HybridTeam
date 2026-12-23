@@ -1,8 +1,9 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { BookOpen, ClipboardCheck, FileCheck2, Layers3, Paperclip, Plus, Files } from 'lucide-vue-next'
+import { BookOpen, ClipboardCheck, FileCheck2, Layers3, Paperclip, Plus, Files, CircleAlert, ChevronDown } from 'lucide-vue-next'
 import { when } from './shared.js'
 import ReviewAttachment from './ReviewAttachment.vue'
+import ReviewGallery from './ReviewGallery.vue'
 import ReviewItem from './ReviewItem.vue'
 import ReviewInputs from './ReviewInputs.vue'
 import ReviewText from './ReviewText.vue'
@@ -37,6 +38,8 @@ const plannedChecks = computed(() => report.value.proposals
 const suggested = computed(() => plannedChecks.value[0]?.[1] || guidance[relevant.value[0]]?.[2] || 'test')
 const attachments = computed(() => report.value.items.filter(i => i.criterion === criterionId.value))
 const section = ref(attachments.value.length ? 'support' : 'result')
+const gallery = ref()
+const covered = computed(() => report.value.criteria.filter(c => report.value.items.some(item => item.criterion === c.id)).length)
 const adding = ref(false)
 const checks = computed(() => run.value?.checks || [])
 const destinations = computed(() => (run.value?.evidence || []).filter(e => e.httpStatus))
@@ -92,6 +95,12 @@ const facts = computed(() => {
     return []
   }
 })
+function origin(item) {
+  if (item.runner) return 'Evidence Runner'
+  if (item.content.kind === 'lab') return 'Owner-imported lab result'
+  if (item.content.kind === 'pull-request') return 'Owner link · unverified'
+  return 'Owner attachment'
+}
 function toAssessment() {
   document.getElementById('owner-evaluation')?.focus()
 }
@@ -119,26 +128,33 @@ watch(criterionId, () => {
         <ClipboardCheck :size="17" /> Owner evaluation
       </button>
     </div>
-    <div v-for="([label, advice]) in profiles" :key="label" class="ev-guidance">
-      <strong>{{ label }}</strong><span>{{ advice }}</span>
+    <div class="ev-summary" v-if="run && report.criteria.length">
+      <strong>{{ covered }} of {{ report.criteria.length }} criteria with evidence</strong>
+      <span v-for="c in report.criteria" :key="c.id" :class="{ present: report.items.some(i => i.criterion === c.id) }"></span>
     </div>
+    <details class="ev-help" :open="!run">
+      <summary>Review guide <ChevronDown :size="15" aria-hidden="true"/></summary>
+      <div v-for="([label, advice]) in profiles" :key="label" class="ev-guidance">
+        <strong>{{ label }}</strong><span>{{ advice }}</span>
+      </div>
+    </details>
     <p v-if="!run" class="ev-muted">The current executor can return a proposal or a report. External captures and measurements require a separate source.</p>
     <template v-else>
       <p v-if="report.unavailable" class="error" role="alert">Some evidence is unavailable for this execution. Check the project store and reload before reviewing.</p>
       <p v-else-if="report.reviewedDigest && report.reviewedDigest !== report.digest" class="error" role="alert">The saved assessment refers to a different evidence revision.</p>
       <p v-else-if="!report.digest" class="notice">This receipt has no matching execution ID. Attachments are unavailable.</p>
-      <div class="ev-question">
+      <div class="ev-question" :class="{ gap: missing }">
         <label v-if="report.criteria.length > 1">Acceptance criterion
           <select v-model="criterionId" :disabled="adding">
             <option v-for="(c, i) in report.criteria" :key="c.id" :value="c.id">{{ i + 1 }} of {{ report.criteria.length }} · {{ report.items.filter(item => item.criterion === c.id).length }} attached</option>
           </select>
         </label>
         <small v-else>Acceptance criterion</small>
-        <p>{{ criterion?.text || 'No confirmed acceptance criterion recorded.' }}</p>
+        <p class="ev-outcome">{{ criterion?.text || 'No confirmed acceptance criterion recorded.' }}</p>
         <p v-for="([, type, advice], i) in plannedChecks" :key="i">
           <strong>Agent suggestion · {{ type }}</strong> — {{ advice }}
         </p>
-        <p v-if="missing" class="ev-muted">{{ missing }}</p>
+        <p v-if="missing" class="ev-missing" role="status"><CircleAlert :size="17" aria-hidden="true"/>{{ missing }}</p>
       </div>
       <div class="ev-nav" role="group" aria-label="Review views">
         <button v-for="[id, label, icon, count] of tabs" :key="id" type="button" :aria-pressed="section === id"
@@ -147,6 +163,7 @@ watch(criterionId, () => {
         </button>
       </div>
 
+      <ReviewGallery ref="gallery" :key="report.digest" :task-name="task.metadata.name" :items="report.items" />
       <div v-if="section === 'result'">
         <p v-if="run.missingInput" class="notice">The executor requested more input. The delivery is incomplete.</p>
         <div v-if="facts.length" class="ev-facts">
@@ -182,12 +199,15 @@ watch(criterionId, () => {
           @cancel="adding = false" @refresh="emit('refresh')" @saved="saved" />
         <p v-if="!attachments.length && !adding" class="ev-muted">No supporting material attached to this criterion.</p>
         <article v-for="item in attachments" :key="item.id" class="ev-card">
-          <small>{{ item.content.kind === 'lab' ? 'Owner-imported lab result' : 'Owner attachment' }} · {{ item.by }} · {{ when(item.at) }}</small>
           <h3>{{ item.title }}</h3>
-          <ReviewItem :task-name="task.metadata.name" :item="item.id" :title="item.title" :content="item.content" />
+          <small class="ev-origin">
+            <strong>{{ origin(item) }}</strong><template v-if="!item.runner"> · {{ item.by }}</template> · {{ when(item.at) }}
+          </small>
+          <ReviewItem :task-name="task.metadata.name" :item="item.id" :title="item.title" :content="item.content"
+            :runner="item.runner" @expand="(id, side) => gallery.open(id, side)" />
           <p class="preserve">{{ item.note }}</p>
         </article>
-        <p v-if="attachments.length" class="ev-muted">Attachments are supplied by the owner. They do not change any run check.</p>
+        <p v-if="attachments.length" class="ev-muted">Supporting material is separate from runtime checks and the owner’s decision.</p>
       </div>
 
       <ReviewInputs v-else-if="section === 'inputs'" :task="task" />

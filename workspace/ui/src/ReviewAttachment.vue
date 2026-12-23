@@ -11,6 +11,7 @@ const kind = ref(props.suggested)
 const title = ref(''), note = ref(''), steps = ref(''), unit = ref('')
 const before = ref(''), after = ref(''), expected = ref(''), observed = ref('')
 const left = ref(null), right = ref(null)
+const pullRequest = ref('')
 const lab = ref(null), scenario = ref('source-changed')
 const { busy, error, act } = useAction()
 
@@ -45,6 +46,8 @@ function submit() {
     let content = { kind: kind.value }
     if (kind.value === 'lab') {
       content = await readLab()
+    } else if (kind.value === 'pull-request') {
+      content.url = pullRequest.value
     } else if (kind.value === 'screenshots') {
       const images = await Promise.all([png(left.value), png(right.value)])
       Object.assign(content, { before: images[0], after: images[1] })
@@ -76,6 +79,7 @@ function submit() {
       <label>Evidence type
         <select v-model="kind">
           <option value="screenshots">Before and after screenshots</option>
+          <option value="pull-request">GitHub pull request</option>
           <option value="flow">Flow diagram</option>
           <option value="measurement">Measurement</option>
           <option value="test">Test observation</option>
@@ -107,7 +111,11 @@ function submit() {
           <label>After image<input ref="right" type="file" accept="image/png" :required="kind === 'screenshots'" /></label>
         </div>
       </div>
-      <label v-if="kind === 'flow'">Steps in order (2–10, one per line)
+      <label v-if="kind === 'pull-request'">Pull request URL
+        <input v-model.trim="pullRequest" type="url" maxlength="300" placeholder="https://github.com/owner/repo/pull/42" required />
+        <small>Use the GitHub PR page without query parameters. Project readers can see the link. Studio does not verify it.</small>
+      </label>
+      <label v-else-if="kind === 'flow'">Steps in order (2–10, one per line)
         <textarea v-model="steps" rows="4" maxlength="1210" required placeholder="Client&#10;API&#10;Worker"></textarea>
       </label>
       <template v-else-if="kind === 'measurement'">

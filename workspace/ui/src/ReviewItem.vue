@@ -1,18 +1,14 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { Maximize2, X } from 'lucide-vue-next'
+import { Maximize2, ExternalLink, CheckCircle2, AlertCircle } from 'lucide-vue-next'
 import { when } from './shared.js'
 
-const props = defineProps({ content: Object, taskName: String, item: String, title: String })
-const viewer = ref(null), selected = ref(''), actual = ref(false), unavailable = ref({})
+const props = defineProps({ content: Object, taskName: String, item: String, title: String, runner: Object })
+const emit = defineEmits(['expand'])
+const unavailable = ref({})
 const sides = ['before', 'after']
 const url = (side) => '/api/tasks/' + encodeURIComponent(props.taskName) + '/evidence/' + props.item + '/' + side
 const peak = computed(() => Math.max(props.content.before, props.content.after) || 1)
-function enlarge(side) {
-  selected.value = side
-  actual.value = false
-  viewer.value.showModal()
-}
 </script>
 
 <template>
@@ -20,7 +16,7 @@ function enlarge(side) {
     <template v-if="content.kind === 'lab'">
       <div class="ev-check">
         <strong>{{ content.scenario === 'source-changed' ? 'Source changed' : 'Source paused' }} · ENG-7</strong>
-        <span>{{ content.scope === 'feature' ? 'Feature environment' : 'Persistent environment' }}</span>
+        <span>{{ runner ? 'Kubernetes Job' : content.scope === 'feature' ? 'Feature environment' : 'Persistent environment' }}</span>
       </div>
       <p class="ev-muted">{{ content.browser }} · {{ when(content.started) }} · Synthetic tracker · Same build, before and after the interaction</p>
       <div class="ev-facts">
@@ -29,7 +25,8 @@ function enlarge(side) {
           ['Draft preserved', content.draftPreserved ? 'Yes' : 'No', content.draftPreserved],
           ['Expected zero new tasks', content.submissions, content.submissions === 0],
         ]" :key="label" class="lab-fact" :class="{ discrepancy: !ok }">
-          <small>{{ label }}</small><strong>{{ value }}</strong><small v-if="!ok">Unexpected result</small>
+          <small>{{ label }}</small><strong><component :is="ok ? CheckCircle2 : AlertCircle" :size="19" aria-hidden="true"/>{{ value }}</strong>
+          <small v-if="!ok">Unexpected result</small>
         </div>
       </div>
     </template>
@@ -38,33 +35,33 @@ function enlarge(side) {
         <figcaption><strong>{{ side === 'before' ? 'Before' : 'After' }}</strong>
           <small>{{ content[side].width }} × {{ content[side].height }}</small></figcaption>
         <p v-if="unavailable[side]" role="alert">Capture unavailable. Reload the task and verify access.</p>
-        <button v-else type="button" :aria-label="'Enlarge ' + side + ' capture of ' + title" @click="enlarge(side)">
+        <button v-else type="button" :aria-label="'Enlarge ' + side + ' capture of ' + title" @click="emit('expand', item, side)">
           <img :src="url(side)" :alt="title + ' · ' + side" @error="unavailable[side] = true" />
           <Maximize2 :size="17" aria-hidden="true" />
         </button>
       </figure>
     </div>
-    <dialog ref="viewer" :aria-label="title + ' · ' + selected" class="ev-viewer" @close="selected = ''">
-      <div class="actions">
-        <strong>{{ title }} · {{ selected }}</strong>
-        <button class="btn" type="button" @click="actual = !actual">{{ actual ? 'Fit image' : 'Actual size' }}</button>
-        <button class="btn" type="button" @click="viewer.close()"><X :size="15" /> Close</button>
-      </div>
-      <div v-if="selected" class="ev-canvas" tabindex="0" role="region" aria-label="Enlarged capture">
-        <img :src="url(selected)" :alt="title + ' · ' + selected" :class="{ actual }" />
-      </div>
-    </dialog>
     <details v-if="content.kind === 'lab'">
       <summary>Lab environment and inputs</summary>
       <dl class="ev-source">
         <template v-for="[label, value] in [
+          ...(runner ? [
+            ['Agent execution', runner.executionId], ['Job', runner.namespace + '/' + runner.job],
+            ['Job UID', runner.jobUID], ['Pod UID', runner.podUID],
+            ['Pinned image', runner.image], ['Observed image ID', runner.imageID],
+            ['Namespace after cleanup', runner.cleanup],
+          ] : []),
           ['Environment', content.environment], ['Trial', content.trial], ['Build SHA-256', content.build],
           ['Input before', content.sourceBefore], ['Input after', content.sourceAfter], ['Finished', when(content.finished)]
         ]" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></template>
       </dl>
-      <p class="ev-muted">The owner supplied this report. Capture hashes are checked on import. Studio cannot authenticate the lab or attest to the tested build.</p>
+      <p v-if="runner" class="ev-muted">Captured by the local Evidence Runner in a temporary Kubernetes namespace. Checks exercise the named Studio build with synthetic data.</p>
+      <p v-else class="ev-muted">The owner supplied this report. Capture hashes are checked on import. Studio cannot authenticate the lab or attest to the tested build.</p>
     </details>
   </template>
+  <a v-else-if="content.kind === 'pull-request'" :href="content.url" class="ev-pr" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
+    {{ content.url.slice('https://github.com/'.length) }} <ExternalLink :size="16" aria-hidden="true" /> <span>(opens in a new tab)</span>
+  </a>
   <ol v-else-if="content.kind === 'flow'" class="ev-flow" :class="{ vertical: content.steps.length > 4 }" aria-label="Flow diagram">
     <li v-for="(step, i) in content.steps" :key="i"><small>Step {{ i + 1 }}</small>{{ step }}</li>
   </ol>

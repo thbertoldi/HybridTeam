@@ -243,6 +243,14 @@ class TestReport(StrictInput):
     observed: str = Field(min_length=1, max_length=1000)
 
 
+class PullRequest(StrictInput):
+    kind: Literal["pull-request"]
+    url: str = Field(
+        max_length=300,
+        pattern=r"^https://github\.com/[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}/pull/[1-9][0-9]{0,12}$",
+    )
+
+
 class Attachment(StrictInput):
     uid: Short
     revision: Short
@@ -250,7 +258,7 @@ class Attachment(StrictInput):
     criterion: str = Field(pattern=r"^C[1-9][0-9]{0,3}$")
     title: Short
     note: str = Field(min_length=1, max_length=1000)
-    content: Comparison | Flow | Measurement | TestReport | LabResult = Field(discriminator="kind")
+    content: Comparison | Flow | Measurement | TestReport | LabResult | PullRequest = Field(discriminator="kind")
 
 
 async def attachment_input(request: Request):
@@ -336,6 +344,75 @@ def checked_review(task, store, expected, *, verify_images=False):
     return report
 
 
+def stage_evidence(task, store, actor, body, *, runner=None):
+    """Store a candidate row. Only a successful project patch publishes its ID.
+
+    Runner provenance comes exclusively from the operator process. The browser
+    request schema rejects this field, including on manual lab imports.
+    """
+    meta, spec = task["metadata"], task["spec"]
+    key = binding(task)
+    if (
+        not key
+        or meta["uid"] != body.uid
+        or meta["resourceVersion"] != body.revision
+        or spec.get("evaluation")
+        or task["status"].get("evaluation")
+    ):
+        raise HTTPException(409, "Review the current delivery before attaching evidence.")
+    report = checked_review(task, store, body.digest)
+    if body.criterion not in {c["id"] for c in report["criteria"]}:
+        raise HTTPException(422, "Choose a confirmed acceptance criterion.")
+    ids = references(task)
+    record = body.model_dump(include={"title", "note", "criterion", "content"})
+    images = {}
+    if isinstance(body.content, LabResult):
+        lab = body.content
+        if lab.target != report["labTarget"] or lab.criterion != body.criterion:
+            raise HTTPException(409, "This lab result belongs to another delivery or criterion.")
+        if lab.finished < lab.started or (lab.sourceBefore == lab.sourceAfter) != (
+            lab.scenario == "source-paused"
+        ):
+            raise HTTPException(422, "Inconsistent lab timing or input revisions.")
+    if isinstance(body.content, (Comparison, LabResult)):
+        for side in ("before", "after"):
+            images[side], record["content"][side] = png(record["content"][side])
+            if isinstance(body.content, LabResult) and (
+                record["content"][side]["sha256"] != record["content"][side + "SHA256"]
+            ):
+                raise HTTPException(422, "This capture does not match the lab manifest.")
+    if runner is not None:
+        record["runner"] = runner
+    uid = fingerprint([key, actor, record])
+    if uid in ids or len(ids) >= MAX_ITEMS:
+        raise HTTPException(
+            409,
+            "This item is already attached or the review has reached its item limit.",
+        )
+
+    # Only IDs published by the conditional downstream patch are visible. A stale patch
+    # can leave a local, unreachable row. Limit these as well as the visible items.
+    with store.db(write=True) as db:
+        if (
+            db.execute("SELECT count(*) FROM evidence WHERE binding=?", (key,)).fetchone()[0]
+            >= MAX_ITEMS * 2
+        ):
+            raise HTTPException(409, "The local evidence limit for this execution has been reached.")
+        db.execute(
+            "INSERT OR IGNORE INTO evidence VALUES(?,?,?,?,?,?,?)",
+            (
+                uid,
+                key,
+                actor,
+                now(),
+                json.dumps(record),
+                images.get("before"),
+                images.get("after"),
+            ),
+        )
+    return uid
+
+
 def register_evidence(app, rancher, store, session):
     @app.post("/api/tasks/{name}/evidence")
     def attach(
@@ -345,68 +422,13 @@ def register_evidence(app, rancher, store, session):
     ):
         token = user["token"]
         task = rancher.task(token, name)
-        meta, spec = task["metadata"], task["spec"]
+        spec = task["spec"]
         if user["owner"] != spec["requestedBy"] or not rancher.permitted(
             token, "patch", "engineeringtasks", name
         ):
             raise HTTPException(403, "Only the task owner with edit permission can add evidence.")
-        key = binding(task)
-        if (
-            not key
-            or meta["uid"] != body.uid
-            or meta["resourceVersion"] != body.revision
-            or spec.get("evaluation")
-            or task["status"].get("evaluation")
-        ):
-            raise HTTPException(409, "Review the current delivery before attaching evidence.")
-        report = checked_review(task, store, body.digest)
-        if body.criterion not in {c["id"] for c in report["criteria"]}:
-            raise HTTPException(422, "Choose a confirmed acceptance criterion.")
+        uid = stage_evidence(task, store, user["owner"], body)
         ids = references(task)
-        record = body.model_dump(include={"title", "note", "criterion", "content"})
-        images = {}
-        if isinstance(body.content, LabResult):
-            lab = body.content
-            if lab.target != report["labTarget"] or lab.criterion != body.criterion:
-                raise HTTPException(409, "This lab result belongs to another delivery or criterion.")
-            if lab.finished < lab.started or (lab.sourceBefore == lab.sourceAfter) != (
-                lab.scenario == "source-paused"
-            ):
-                raise HTTPException(422, "Inconsistent lab timing or input revisions.")
-        if isinstance(body.content, (Comparison, LabResult)):
-            for side in ("before", "after"):
-                images[side], record["content"][side] = png(record["content"][side])
-                if isinstance(body.content, LabResult) and (
-                    record["content"][side]["sha256"] != record["content"][side + "SHA256"]
-                ):
-                    raise HTTPException(422, "This capture does not match the lab manifest.")
-        uid = fingerprint([key, user["owner"], record])
-        if uid in ids or len(ids) >= MAX_ITEMS:
-            raise HTTPException(
-                409,
-                "This item is already attached or the review has reached its item limit.",
-            )
-
-        # Only IDs published by the conditional downstream patch are visible. A stale patch
-        # can leave a local, unreachable row. Limit these as well as the visible items.
-        with store.db(write=True) as db:
-            if (
-                db.execute("SELECT count(*) FROM evidence WHERE binding=?", (key,)).fetchone()[0]
-                >= MAX_ITEMS * 2
-            ):
-                raise HTTPException(409, "The local evidence limit for this execution has been reached.")
-            db.execute(
-                "INSERT OR IGNORE INTO evidence VALUES(?,?,?,?,?,?,?)",
-                (
-                    uid,
-                    key,
-                    user["owner"],
-                    now(),
-                    json.dumps(record),
-                    images.get("before"),
-                    images.get("after"),
-                ),
-            )
         return rancher.patch(token, task, {}, annotations={ATTACHMENTS: ",".join([*ids, uid])})
 
     @app.get("/api/tasks/{name}/evidence/{item}/{side}")

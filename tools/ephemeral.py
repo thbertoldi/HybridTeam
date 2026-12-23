@@ -149,7 +149,7 @@ def failure(exc):
     return {"state": "failed", "reason": reason}
 
 
-def execute(api, trial, cancelled):
+def execute(api, trial, cancelled, *, workload=smoke):
     def checkpoint():
         if cancelled():
             raise Cancelled()
@@ -163,7 +163,7 @@ def execute(api, trial, cancelled):
     phase = "setup"
     try:
         checkpoint()
-        receipt["setup"]["target"] = api.connect(smoke.IMAGE)
+        receipt["setup"]["target"] = api.connect(workload.IMAGE)
         if read_namespace(api, trial):
             raise TrialError("Refusing to adopt an existing namespace.")
         checkpoint()
@@ -179,20 +179,20 @@ def execute(api, trial, cancelled):
         children(api, trial, None)
         require_namespace(api, trial, uid)
         checkpoint()
-        job = api.request(jobs_path(trial), "create", smoke.job(trial.name, trial.labels, trial.annotations))
+        job = api.request(jobs_path(trial), "create", workload.job(trial.name, trial.labels, trial.annotations))
         created = job["metadata"]["uid"]
         trial.verify(job, "Job", created)
         job_uid = created
-        receipt["setup"].update(state="created", jobUID=job_uid, image=smoke.IMAGE, completedAt=now().isoformat())
+        receipt["setup"].update(state="created", jobUID=job_uid, image=workload.IMAGE, completedAt=now().isoformat())
         phase = "test"
-        end = time.monotonic() + smoke.DEADLINE + 20
+        end = time.monotonic() + workload.DEADLINE + 20
         while time.monotonic() < end:
             checkpoint()
             require_namespace(api, trial, uid)
             jobs, pods = children(api, trial, job_uid)
             if len(jobs) != 1:
                 raise TrialError("The trial Job is missing.")
-            result = smoke.outcome(jobs[0], pods)
+            result = workload.outcome(jobs[0], pods)
             checkpoint()
             if result:
                 receipt["test"] = {"state": "passed", **result}

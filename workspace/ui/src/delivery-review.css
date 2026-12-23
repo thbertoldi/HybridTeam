@@ -28,7 +28,8 @@
 }
 .ev-guidance span { flex: 1 1 300px }
 .ev-question {
-  margin-top: 19px;
+  margin-top: 10px;
+  border-left: 4px solid var(--accent);
   background: var(--accent-soft);
   border-radius: 12px;
   padding: 15px 18px;
@@ -52,19 +53,20 @@
   margin: 5px 0;
 }
 .ev-question small, .ev-question label { font-weight: 700; color: var(--accent); margin-top: 0 }
-.ev-nav { gap: 6px 23px; border-bottom: 1px solid var(--line); margin: 12px 0 19px }
+.ev-nav { gap: 5px; padding: 5px; background: var(--subtle); border-radius: 11px; margin: 12px 0 19px }
 .ev-nav button {
   background: none;
   border: 0;
-  border-bottom: 3px solid transparent;
+  border-radius: 8px;
+  justify-content: center;
+  flex: auto;
   color: var(--muted);
-  padding: 10px 0;
+  padding: 6px 11px;
   min-height: 47px;
   font-size: .9rem;
   font-weight: 650;
 }
 .ev-nav span { background: var(--subtle); border-radius: 7px; padding: 1px 6px; font-size: .76rem }
-.ev-nav button[aria-pressed="true"], .ev-nav button:hover { border-color: var(--primary); color: var(--accent) }
 .ev-pair, .ev-facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 17px }
 .ev-pair > * { min-width: 0 }
 .ev-facts { grid-template-columns: repeat(auto-fit,minmax(min(160px,100%),1fr)) }
@@ -113,13 +115,6 @@
 .ev-shot button:focus-visible { outline-offset: -4px }
 .ev-shot svg { position: absolute; bottom: 10px; right: 10px; background: var(--surface); border-radius: 8px; padding: 7px; box-sizing: content-box }
 .ev-shot img { display: block; width: 100%; height: auto }
-.ev-viewer { color: var(--ink); background: var(--surface); border-radius: 13px; max-width: 95vw; padding: 0; border: none }
-.ev-viewer::backdrop { background: #111124ab }
-.ev-viewer .actions { padding: 12px }
-.ev-viewer strong { margin-right: auto; max-width: 100% }
-.ev-canvas { overflow: auto; max-height: 75dvh }
-.ev-canvas img { display: block; max-width: 100%; margin: auto }
-.ev-canvas .actual { max-width: none }
 .ev-bars > div { display: grid; grid-template-columns: 56px minmax(40px,1fr) minmax(70px,25%); gap: 9px; align-items: center; margin: 8px 0 }
 .ev-bars i { display: block; height: 14px; background: var(--primary); border-radius: 5px }
 .ev-bars > div:first-child i { background: var(--border) }
@@ -133,9 +128,54 @@
   .ev-flow { flex-direction: column }
   .ev-flow li { flex: none }
   .ev-flow li + li::before { content: '↓'; top: -26px; left: 50% }
-  .ev-nav { display: grid; grid-template-columns: auto auto; gap: 0 12px }
-  .ev-nav button { font-size: .84rem; gap: 4px; text-align: left }
+  .ev-nav { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px }
+  .ev-nav button { font-size: .84rem; gap: 4px; padding: 5px }
   .ev-nav svg { display: none }
   .ev-question, .ev-card, .attachment-form { padding: 12px }
   .ev-question select { width: 100% }
+}
+
+/* Keep the criterion, observations and exceptions visible when a review has many inputs. */
+.delivery { --muted: #484e68 }
+@media (prefers-color-scheme: dark) { .delivery { --muted: #c6cbe1 } }
+.ev-summary { display: flex; align-items: center; gap: 5px; font-size: .88rem; flex-wrap: wrap }
+.ev-summary strong { margin-right: 6px }
+.ev-summary span { width: 23px; height: 7px; border-radius: 4px; border: 1px solid var(--border) }
+.ev-summary .present { background: var(--accent); border-color: var(--accent) }
+.ev-help { margin-top: 10px; color: var(--muted); font-size: .9rem }
+.ev-help summary { display: inline-flex; gap: 5px; align-items: center; min-height: 30px; color: var(--accent) }
+.ev-help[open] svg { transform: rotate(180deg) }
+.ev-question.gap { border-color: var(--warning); background: var(--warning-soft) }
+.ev-question label { color: var(--ink); font-size: .85rem }
+.ev-question select { min-width: 0; max-width: min(100%,420px) }
+.ev-outcome { font-size: 1.16rem; line-height: 1.4; font-weight: 740 }
+.ev-question .ev-missing { display: flex; align-items: center; gap: 7px; font-weight: 700; color: var(--warning) }
+.ev-nav button[aria-pressed="true"] { background: var(--accent); color: var(--surface) }
+.ev-nav button[aria-pressed="true"] span { color: var(--ink); background: var(--surface) }
+.ev-nav button:hover:not([aria-pressed="true"]) { background: var(--surface) }
+.ev-card { border-color: var(--border) }
+.ev-card h3 { font-size: 1.14rem; margin-bottom: 3px }
+.ev-origin { padding-bottom: 11px; border-bottom: 1px solid var(--line) }
+.ev-origin strong { color: var(--accent) }
+.ev-facts .lab-fact { padding: 10px 14px; border: 1px solid var(--line) }
+.lab-fact strong { color: var(--success); font-size: 1.2rem; display: flex; align-items: center; gap: 7px }
+.lab-fact.discrepancy strong { color: var(--danger) }
+.ev-shot { border-color: var(--border) }
+.ev-shot figcaption { background: var(--subtle); border-bottom: 1px solid var(--border) }
+.ev-shot:nth-child(2) figcaption { background: var(--accent-soft); color: var(--accent) }
+.ev-shot button:hover svg { background: var(--accent); color: var(--surface) }
+.ev-pr { display: inline-block; margin: 7px 0; text-decoration: underline; font-weight: 680 }
+.ev-pr span { font-weight: 450; color: var(--muted) }
+@container (max-width: 650px) {
+ .ev-facts { gap: 5px; margin-bottom: 10px; grid-template-columns: repeat(3,minmax(0,1fr)) }
+ .ev-facts .lab-fact { margin: 0; padding: 7px }
+ .lab-fact strong { font-size: 1rem; flex-wrap: wrap }
+ .lab-fact strong svg { display: none }
+ .ev-question select { max-width: 100%; min-height: 44px }
+ .ev-help summary { min-height: 44px }
+}
+@container (max-width: 415px) {
+ .ev-facts { grid-template-columns: minmax(0,1fr) }
+ .ev-facts .lab-fact { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap }
+ .lab-fact strong svg { display: block }
 }

@@ -2,7 +2,7 @@
 
 Start with a behavior a reviewer can recognize. For a draft based on a synchronized issue, change the issue while the author is editing. Check that the API refuses the stale submission, the text survives and no new task appears. The screenshot lets a person judge whether the warning is usable.
 
-The executor **proposes** checks. The local lab **runs** a fixed scenario. The task owner **inspects and imports** the report, then assesses the delivery. Each step has its own record.
+For automatic collection after a managed task, see the [Evidence Runner](evidence-runner.md). For a manual import, the executor **proposes** checks. The local lab **runs** a fixed scenario. The task owner **inspects and imports** the report, then assesses the delivery. Each step has its own record.
 
 ## Configure the skill
 
@@ -64,4 +64,4 @@ Inspect the report and both captures before sharing. Choose **Lab result JSON**,
 
 Studio identifies this as an **owner import**. The hashes help detect a changed file. The report does not authenticate the lab, prove that the tested code came from the requested Git commit or elevate the observations to runtime checks. Use **Inputs** to inspect the task's recorded inputs and **Lab environment and inputs** to inspect the separate build and tracker revisions. The human assessment binds the saved evidence revision. [Storage and retention](delivery-evidence.md#storage-and-access) apply after import. The operator controls the original file under the local temporary directory.
 
-The [Kubernetes pilot](temporary-environments.md) separately exercises the lifecycle of a restricted Job. Neither pilot creates a persistent Kubernetes tenant, runs arbitrary feature code in a managed sandbox or dispatches tests from a model reply. The next integration needs a destination grant for a named runner, verified checkout and environment lifetime, and independently attributable results.
+The [Evidence Runner](evidence-runner.md) can collect the same two scenarios automatically in Kubernetes after a managed agent delivers. The operator authorizes the exact task, plan, scenarios, build and image. A persistent Kubernetes tenant, arbitrary checkouts and model-triggered provisioning remain outside this pilot.

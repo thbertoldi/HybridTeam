@@ -44,6 +44,7 @@ async function collect(lab, browser, job, output) {
     const content = { kind: 'lab', ...job, ...lab, trial, started, finished: seconds(), ...observed,
       beforeSHA256: hash(before), afterSHA256: hash(after),
       before: before.toString('base64'), after: after.toString('base64') }
+    if (!output) return content
     const file = path.join(output, job.criterion + '-' + trial + '.json')
     fs.writeFileSync(file, JSON.stringify(content) + '\n', { flag: 'wx', mode: 0o600 })
     console.log(JSON.stringify({ file, environment: lab.environment, trial, ...observed }))
@@ -81,4 +82,4 @@ if (require.main === module) main().catch(error => {
   console.error(error.message)
   process.exitCode = 1
 })
-module.exports = { buildDigest, request }
+module.exports = { buildDigest, request, collect }

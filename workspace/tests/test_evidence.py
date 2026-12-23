@@ -242,6 +242,27 @@ class EvidenceApi(unittest.TestCase):
             run["evidence"] = [{**read, **change}]
             self.assertEqual(reads(), [])
 
+    def test_owner_links_are_only_canonical_pr_pages_and_cannot_claim_a_runner(self):
+        def link(url):
+            return self.attachment({"kind": "pull-request", "url": url})
+
+        for url in (
+            "javascript:alert(1)",
+            "http://github.com/example/demo/pull/25",
+            "https://github.com@other.invalid/example/demo/pull/25",
+            "https://github.com/example/../pull/25",
+            "https://github.com/example/demo/pull/25?token=demo",
+            "https://github.com/example/demo/issues/25",
+        ):
+            self.assertEqual(self.upload(link(url)).status_code, 422)
+        valid = link("https://github.com/example/demo/pull/25")
+        self.assertEqual(self.upload({**valid, "runner": {"job": "fake"}}).status_code, 422)
+        self.assertEqual(self.upload(valid).status_code, 200)
+        item, = self.report()["items"]
+        self.assertEqual(item["content"], valid["content"])
+        self.assertEqual(item["by"], "owner")
+        self.assertNotIn("runner", item)
+
     def test_lab_upload_has_exact_scope_and_integrity_but_cannot_set_a_run_check(self):
         sha = hashlib.sha256(base64.b64decode(PNG)).hexdigest()
         lab = {

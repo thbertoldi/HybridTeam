@@ -109,7 +109,7 @@ Run `python3 -B tests/test_controller_pool.py` for an [offline burst and restart
 
 ## P3. Run an integration test in a temporary environment
 
-**Studio evidence lab.** [Run the fixed source-change and pause checks](evidence-lab.md) in a dedicated browser or a reusable browser session with fresh project state. A task owner can attach the resulting captures and API observations to one criterion. Next, bind the build to a verified checkout, authorize a separate runner identity at the destination and give each environment a lifetime and resource budget.
+**Studio evidence lab.** The [Evidence Runner](evidence-runner.md) watches a specific managed task and collects screenshots and API observations for two fixed Studio scenarios in temporary Kubernetes Jobs. A task owner can also import results from a [local browser session](evidence-lab.md) or link a GitHub PR. Next, bind the image to a verified checkout and delegate collection to a project-scoped runner identity. Record external changes from authenticated connector receipts.
 
 **Local pilot.** [Preview a restricted Job](temporary-environments.md) without a cluster, or opt in on the dedicated kind lab. The pilot checks a non-root identity, a read-only filesystem root and the absence of a mounted service account token. It records the task, namespace identity and cleanup result. Project test suites, network isolation and cleanup after process loss remain open.
 
