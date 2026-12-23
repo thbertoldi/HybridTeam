@@ -20,6 +20,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from .automation import INTERVALS, Scheduler, approved_request, contract
 from .catalog import catalog_router
 from .draft_case import InvalidDraft, draft_case
+from .evidence import (
+    ATTACHMENTS,
+    HEX,
+    REVIEWED,
+    checked_review,
+    register_evidence,
+    review,
+)
 from .metrics import receipt_metrics, usage_receipts
 from .permissions import register_access
 from .rancher import Rancher, phase, same_submission, task_summary
@@ -98,6 +106,7 @@ class TaskAction(Input):
     requirements: ReportRequirements | EngineeringRequirements | None = None
     verdict: str = Field(default="", pattern="^(|accepted|needs-work)$")
     comment: str = Field(default="", max_length=3000)
+    evidenceDigest: str | None = Field(default=None, pattern=HEX)
 
 
 class ActivityRevision(Input):
@@ -331,7 +340,12 @@ def create_app():
 
     @app.get("/api/tasks/{name}")
     def get_task(name: str, user=Depends(session)):
-        return rancher.task(user["token"], name)
+        task = rancher.task(user["token"], name)
+        if phase(task) == "Planned" or (phase(task) in ("Succeeded", "Failed") and task["status"].get("run")):
+            return {**task, "deliveryReview": review(task, store)}
+        return task
+
+    register_evidence(app, rancher, store, session)
 
     @app.post("/api/tasks/{name}/case-draft")
     def preview_case(name: str, body: CasePreview, user=Depends(reader)):
@@ -454,10 +468,16 @@ def create_app():
             body.action == "evaluate"
             and p in ("Succeeded", "Failed")
             and status.get("run")
+            and not spec.get("evaluation") and not status.get("evaluation")
             and body.verdict
             and body.comment
         ):
             fields = {"evaluation": {"verdict": body.verdict, "comment": body.comment}}
+            if body.evidenceDigest or (meta.get("annotations") or {}).get(ATTACHMENTS):
+                report = checked_review(t, store, body.evidenceDigest, verify_images=True)
+                return rancher.patch(user["token"], t, fields, annotations={REVIEWED: report["digest"]})
+            if review(t, store)["unavailable"]:
+                raise HTTPException(409, "The execution and its receipt do not match.")
         else:
             raise HTTPException(409, "This action is unavailable on the current task revision.")
         return rancher.patch(user["token"], t, fields)

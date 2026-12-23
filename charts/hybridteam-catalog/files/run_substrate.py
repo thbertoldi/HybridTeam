@@ -188,6 +188,24 @@ def prompt_for(task, configuration, execution_id):
     if configuration["source"] == "brief":
         payload = {"brief": task["brief"], "materials": requirements.get("materials", ""),
                    "skills": [s["instructions"] for s in skills]}
+        capabilities = set(configuration.get("requiredCapabilities", []))
+        for component_spec in configuration["components"]:
+            if component_spec["category"] == "Skill":
+                capabilities.update(component_spec.get("capabilities", []))
+        guidance = []
+        if "design.compare" in capabilities:
+            guidance.append("If a sequence helps explain the proposed design, show it in a Markdown "
+                            "code fence named flow with one line like Client -> API -> Store.")
+        if "tests.design" in capabilities:
+            guidance.append("Show proposed tests in a Markdown code fence named test-cases, one per line "
+                            "as Case name | Input | Expected result, without a header. Never report these as executed.")
+        if "docs.write" in capabilities:
+            guidance.append("Use short Markdown headings and bullet lists when helpful. A process can use "
+                            "a flow fence with one line like Client -> API -> Store.")
+        if "code.revise" in capabilities:
+            guidance.append("When a patch is requested, show the unified diff in a diff code fence.")
+        if guidance:
+            payload["reviewGuidance"] = ["Use only when compatible with the requested format.", *guidance]
         native = component(configuration, "Model")["settings"]["provider"] == "Ollama"
         prompt = ("Write the complete requested deliverable from the following brief and project skills."
                   if native else 'Return JSON with "artifact" containing the complete deliverable and "missingInput" empty when sufficient.')

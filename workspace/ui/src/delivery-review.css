@@ -1,0 +1,138 @@
+.delivery {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.delivery h2 { font-size: 1.4rem }
+.delivery h3 { margin: 0 0 12px; font-size: 1.04rem }
+.delivery .ev-label {
+  color: var(--accent);
+  font-weight: 750;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  font-size: .74rem;
+  margin-bottom: 5px;
+}
+.ev-guidance, .ev-check, .ev-shot figcaption, .ev-nav, .ev-nav button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.ev-guidance { color: var(--muted); font-size: .91rem; margin: 8px 0 }
+.ev-guidance strong, .ev-check span {
+  font-size: .8rem;
+  border-radius: 6px;
+  padding: 4px 9px;
+  background: var(--subtle);
+  color: var(--ink);
+}
+.ev-guidance span { flex: 1 1 300px }
+.ev-question {
+  margin-top: 19px;
+  background: var(--accent-soft);
+  border-radius: 12px;
+  padding: 15px 18px;
+}
+.ev-question label { display: flex; flex-wrap: wrap; align-items: center; gap: 12px }
+.ev-question select {
+  min-height: 42px;
+  max-width: 100%;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 12px;
+  font-weight: 500;
+}
+.ev-question p { margin: 6px 0 0; white-space: pre-wrap }
+.delivery small, .ev-muted, .attachment-form p {
+  display: block;
+  color: var(--muted);
+  font-size: .86rem;
+  margin: 5px 0;
+}
+.ev-question small, .ev-question label { font-weight: 700; color: var(--accent); margin-top: 0 }
+.ev-nav { gap: 6px 23px; border-bottom: 1px solid var(--line); margin: 12px 0 19px }
+.ev-nav button {
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  color: var(--muted);
+  padding: 10px 0;
+  min-height: 47px;
+  font-size: .9rem;
+  font-weight: 650;
+}
+.ev-nav span { background: var(--subtle); border-radius: 7px; padding: 1px 6px; font-size: .76rem }
+.ev-nav button[aria-pressed="true"], .ev-nav button:hover { border-color: var(--primary); color: var(--accent) }
+.ev-pair, .ev-facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 17px }
+.ev-pair > * { min-width: 0 }
+.ev-facts { grid-template-columns: repeat(auto-fit,minmax(min(160px,100%),1fr)) }
+.ev-facts div, .ev-card, .ev-operation, .attachment-form {
+  padding: 15px 17px;
+  margin-bottom: 16px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.attachment-form { max-width: 780px }
+.attachment-form fieldset { padding: 0; min-width: 0; border: none; margin: 0 }
+.attachment-form input { min-width: 0; width: 100% }
+.ev-flow {
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  gap: 27px;
+}
+.ev-flow li {
+  position: relative;
+  padding: 13px 16px;
+  flex: 1 1 112px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-weight: 600;
+}
+.ev-flow li + li::before { content: '→'; position: absolute; left: -22px; top: 40%; color: var(--accent) }
+.ev-flow.vertical { flex-direction: column }
+.ev-flow.vertical li { flex: none }
+.ev-flow.vertical li + li::before { content: '↓'; top: -26px; left: 50% }
+.ev-flow small { color: var(--accent); font-size: .76rem; margin-top: 0 }
+.ev-check, .ev-shot figcaption { justify-content: space-between }
+.ev-check .ok { background: var(--success-soft); color: var(--success) }
+.ev-check .bad { background: var(--danger-soft); color: var(--danger) }
+.ev-rows > div { border-top: 1px solid var(--line); padding: 14px 0 }
+.ev-shot { background: var(--surface); border-radius: 10px; margin: 0; overflow: hidden; border: 1px solid var(--line) }
+.ev-shot figcaption { padding: 8px 13px }
+.ev-shot button { display: block; position: relative; cursor: zoom-in; padding: 0; border: none; width: 100%; background: none }
+.ev-shot button:focus-visible { outline-offset: -4px }
+.ev-shot svg { position: absolute; bottom: 10px; right: 10px; background: var(--surface); border-radius: 8px; padding: 7px; box-sizing: content-box }
+.ev-shot img { display: block; width: 100%; height: auto }
+.ev-viewer { color: var(--ink); background: var(--surface); border-radius: 13px; max-width: 95vw; padding: 0; border: none }
+.ev-viewer::backdrop { background: #111124ab }
+.ev-viewer .actions { padding: 12px }
+.ev-viewer strong { margin-right: auto; max-width: 100% }
+.ev-canvas { overflow: auto; max-height: 75dvh }
+.ev-canvas img { display: block; max-width: 100%; margin: auto }
+.ev-canvas .actual { max-width: none }
+.ev-bars > div { display: grid; grid-template-columns: 56px minmax(40px,1fr) minmax(70px,25%); gap: 9px; align-items: center; margin: 8px 0 }
+.ev-bars i { display: block; height: 14px; background: var(--primary); border-radius: 5px }
+.ev-bars > div:first-child i { background: var(--border) }
+.delivery pre, .ev-output { white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; max-height: 60vh; margin: 6px 0 16px }
+.delivery pre { padding: 14px; border-radius: 10px; background: var(--paper); color: var(--ink); font-size: .88rem }
+.ev-source { display: grid; grid-template-columns: minmax(125px,24%) minmax(0,1fr); gap: 9px; font-size: .9rem }
+.ev-source dt { color: var(--muted) }
+.ev-source dd { margin: 0 }
+@container (max-width: 650px) {
+  .ev-pair, .ev-source { grid-template-columns: minmax(0,1fr); gap: 9px }
+  .ev-flow { flex-direction: column }
+  .ev-flow li { flex: none }
+  .ev-flow li + li::before { content: '↓'; top: -26px; left: 50% }
+  .ev-nav { display: grid; grid-template-columns: auto auto; gap: 0 12px }
+  .ev-nav button { font-size: .84rem; gap: 4px; text-align: left }
+  .ev-nav svg { display: none }
+  .ev-question, .ev-card, .attachment-form { padding: 12px }
+  .ev-question select { width: 100% }
+}

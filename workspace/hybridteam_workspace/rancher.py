@@ -150,12 +150,14 @@ class Rancher:
                 raise HTTPException(409, "This task key was already used with different text or origin.") from exc
             return previous
 
-    def patch(self, token, task, fields):
+    def patch(self, token, task, fields, *, annotations=None):
         meta = task["metadata"]
         body = {
             "metadata": {"uid": meta["uid"], "resourceVersion": meta["resourceVersion"]},
             "spec": fields,
         }
+        if annotations:
+            body["metadata"]["annotations"] = annotations
         return self.call(
             "PATCH", self.project + "/engineeringtasks/" + quote(meta["name"], safe=""), token, body, True
         )

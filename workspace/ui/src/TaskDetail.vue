@@ -15,13 +15,14 @@ import {
 import { api, useAction, fieldNames, taskPhase, taskTitle, catalogLink, when, validSourceRevision } from './shared.js'
 import Status from './Status.vue'
 import CaseDraft from './CaseDraft.vue'
+import DeliveryReview from './DeliveryReview.vue'
 const props = defineProps({ id: String, session: Object })
 const task = ref(null),
   names = ref({}),
   answer = ref(''),
   brief = ref({}),
   requirements = ref({}),
-  verdict = ref('accepted'),
+  verdict = ref(''),
   comment = ref('')
 const { busy, error, act } = useAction()
 const source = computed(() => task.value?.metadata.annotations?.['hybridteam.local/source'])
@@ -31,6 +32,10 @@ const status = computed(() => task.value?.status || {}),
 const mine = computed(() => task.value?.spec.requestedBy === props.session.owner),
   plan = computed(() => status.value.plan),
   run = computed(() => status.value.run)
+const canEvaluate = computed(() => mine.value && props.session.editTasks === true && run.value &&
+  ['Succeeded', 'Failed'].includes(phase.value) && !status.value.evaluation && !task.value.spec.evaluation)
+const reviewNotice = ref('')
+const addingEvidence = ref(false)
 const editable = computed(
   () => mine.value && ['AwaitingConfirmation', 'Blocked', 'Planned'].includes(phase.value)
 )
@@ -99,6 +104,15 @@ function display(name) {
   return names.value[name] || name
 }
 function assign(t, force = false) {
+  const previous = task.value
+  if (!t.deliveryReview) addingEvidence.value = false
+  if (previous && (previous.metadata.uid !== t.metadata.uid || previous.status?.executionId !== t.status?.executionId)) {
+    verdict.value = comment.value = reviewNotice.value = ''
+  } else if (previous?.deliveryReview?.digest && !t.spec.evaluation &&
+      previous.deliveryReview.digest !== t.deliveryReview?.digest && (verdict.value || comment.value)) {
+    verdict.value = ''
+    reviewNotice.value = 'The evidence changed. Check the updated delivery before choosing a verdict.'
+  }
   task.value = t
   const key =
     t.metadata.uid +
@@ -145,6 +159,13 @@ onUnmounted(() => {
   alive = false
   clearTimeout(timer)
 })
+function reloadReview() {
+  act(refresh)
+}
+function evaluate() {
+  if (!canEvaluate.value || addingEvidence.value || !verdict.value || !comment.value.trim() || task.value.deliveryReview?.unavailable) return
+  change('evaluate', { verdict: verdict.value, comment: comment.value, evidenceDigest: task.value.deliveryReview?.digest })
+}
 function change(action, fields = {}) {
   act(async () => {
     const t = task.value
@@ -158,7 +179,10 @@ function change(action, fields = {}) {
         })
       )
       if (action === 'reply') answer.value = ''
-      if (action === 'evaluate') comment.value = ''
+      if (action === 'evaluate') {
+        comment.value = ''
+        await refresh()
+      }
     } catch (e) {
       if (e.status === 409) await refresh()
       throw e
@@ -190,10 +214,12 @@ function change(action, fields = {}) {
         <span v-else>Not recorded</span>
       </p>
     </header>
+    <DeliveryReview v-if="task.deliveryReview" :key="task.metadata.uid + ':' + status.executionId"
+      :task="task" :editable="Boolean(canEvaluate)" @refresh="reloadReview" @editing="addingEvidence = $event" />
     <div class="detail-grid">
       <div class="detail-main">
         <p v-if="status.message" class="notice" role="status">{{ status.message }}</p>
-        <section v-if="run" class="panel result-panel">
+        <section v-if="run && !task.deliveryReview" class="panel result-panel">
           <div class="section-header">
             <h2>Execution result</h2>
             <ShieldCheck :size="21" />
@@ -226,6 +252,30 @@ function change(action, fields = {}) {
               <pre>{{ JSON.stringify(run, null, 2) }}</pre>
             </details>
           </details>
+        </section>
+        <section
+          v-if="status.evaluation || canEvaluate"
+          class="panel" tabindex="-1" id="owner-evaluation"
+        >
+          <h2>Owner evaluation</h2>
+          <div v-if="status.evaluation">
+            <strong>{{ status.evaluation.verdict }}</strong>
+            <p class="preserve">{{ status.evaluation.comment }}</p>
+            <small>{{ status.evaluation.by }} · {{ when(status.evaluation.at) }}</small>
+          </div>
+          <form v-else class="stack-form" @submit.prevent="evaluate">
+            <p v-if="reviewNotice" role="status" class="notice">{{ reviewNotice }}</p>
+            <p>Assess the whole delivery against the confirmed criteria. Case approval is a separate decision.</p>
+            <label
+              >Decision<select v-model="verdict" required>
+                <option value="" disabled>Choose a verdict</option>
+                <option value="accepted">Accepted</option>
+                <option value="needs-work">Needs work</option>
+              </select></label
+            ><label
+              >Assessment<textarea v-model="comment" required rows="3" maxlength="3000"></textarea></label
+            ><button class="btn primary" :disabled="busy || addingEvidence || !verdict || !comment.trim() || task.deliveryReview?.unavailable">Save evaluation</button>
+          </form>
         </section>
         <section class="panel">
           <div class="section-header">
@@ -362,27 +412,6 @@ function change(action, fields = {}) {
               <dd>{{ (task.spec.brief || status.brief)[k] }}</dd>
             </div>
           </dl>
-        </section>
-        <section
-          v-if="status.evaluation || (run && mine && ['Succeeded', 'Failed'].includes(phase))"
-          class="panel"
-        >
-          <h2>Owner evaluation</h2>
-          <div v-if="status.evaluation">
-            <strong>{{ status.evaluation.verdict }}</strong>
-            <p class="preserve">{{ status.evaluation.comment }}</p>
-            <small>{{ status.evaluation.by }} · {{ when(status.evaluation.at) }}</small>
-          </div>
-          <form v-else class="stack-form" @submit.prevent="change('evaluate', { verdict, comment })">
-            <label
-              >Decision<select v-model="verdict">
-                <option value="accepted">Accepted</option>
-                <option value="needs-work">Needs work</option>
-              </select></label
-            ><label
-              >Assessment<textarea v-model="comment" required rows="3" maxlength="3000"></textarea></label
-            ><button class="btn" :disabled="busy">Save evaluation</button>
-          </form>
         </section>
         <CaseDraft v-if="canDraft" :key="task.metadata.uid + ':' + task.metadata.resourceVersion" :task="task" />
       </div>

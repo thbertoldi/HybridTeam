@@ -119,10 +119,12 @@ def tracker(issue):
     return httpx.MockTransport(read)
 
 
-def main():
+def main(rancher_class=FixtureRancher):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--issue", required=True, type=Path)
+    parser.add_argument("--issue", required=rancher_class is FixtureRancher, type=Path, default=Path(os.devnull))
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--isolated-origin", action="store_true",
+                        help="Use 127.0.0.2 on Linux to keep Studio cookies on 127.0.0.1 separate.")
     args = parser.parse_args()
     dist = Path(os.getenv("HT_STUDIO_DIST") or os.getenv("HT_STATIC") or WORKSPACE / "ui/dist")
     if not (dist / "index.html").is_file():
@@ -131,8 +133,9 @@ def main():
         parser.error("Choose a port from 0 through 65535.")
 
     with tempfile.TemporaryDirectory(prefix="studio-source-") as folder, socket.socket() as listener:
-        listener.bind(("127.0.0.1", args.port))
-        origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        host = "127.0.0.2" if args.isolated_origin else "127.0.0.1"
+        listener.bind((host, args.port))
+        origin = f"http://{host}:{listener.getsockname()[1]}"
         sites = [{"id": "tracker", "name": "Tracker", "kind": "jira",
                   "base": "https://tracker.invalid", "projects": {"ENG": {}}}]
         config = Path(folder, "sources.json")
@@ -145,7 +148,7 @@ def main():
         }
         with (
             patch.dict(os.environ, env, clear=True),
-            patch.object(studio, "Rancher", FixtureRancher),
+            patch.object(studio, "Rancher", rancher_class),
             patch.object(studio, "Sources", return_value=Sources(sites, tracker(args.issue))),
             patch.object(studio.Scheduler, "serve", return_value=None),
             patch("socket.socket.connect", side_effect=AssertionError("Outbound connections are disabled.")),

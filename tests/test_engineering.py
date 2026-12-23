@@ -156,6 +156,24 @@ class EngineeringTest(unittest.TestCase):
         self.assertIn("review-change", [i["name"] for i in fallback["components"]])
         self.assertNotEqual(fallback["fingerprint"], adapted["fingerprint"])
 
+    def test_review_guidance_follows_planned_capabilities_and_selected_skills(self):
+        def payload():
+            prompt, _ = prompt_for(self.task, self.plan(), "demo")
+            return json.loads(prompt.split("\n", 1)[1])
+
+        self.assertNotIn("reviewGuidance", payload())
+        self.fit["capabilities"] = ["design.compare"]
+        self.task["requirements"]["requiredSkills"] = ["design-tests"]
+        data = payload()
+        self.assertEqual(data["materials"], self.task["requirements"]["materials"])
+        self.assertIn("flow", data["reviewGuidance"][1])
+        self.assertIn("test-cases", data["reviewGuidance"][2])
+        self.assertIn("Never report these as executed", data["reviewGuidance"][2])
+        self.task["requirements"]["requiredSkills"] = []
+        for capability, hint in (("docs.write", "Markdown headings"), ("code.revise", "unified diff")):
+            self.fit["capabilities"] = [capability]
+            self.assertIn(hint, payload()["reviewGuidance"][1])
+
     def test_native_adapter_forwards_the_provider_artifact_and_offers_zero_tools(self):
         task = {"model": "project-model", "messages": [{"role": "user", "content": "Draft a design note."}],
                 "tools": [{"function": {"name": "ask_user"}}], "stream": True}

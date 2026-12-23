@@ -1,0 +1,218 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { BookOpen, ClipboardCheck, FileCheck2, Layers3, Paperclip, Plus } from 'lucide-vue-next'
+import { when } from './shared.js'
+import ReviewAttachment from './ReviewAttachment.vue'
+import ReviewItem from './ReviewItem.vue'
+import ReviewText from './ReviewText.vue'
+import './delivery-review.css'
+
+const props = defineProps({ task: Object, editable: Boolean })
+const emit = defineEmits(['refresh', 'editing'])
+const report = computed(() => props.task.deliveryReview)
+const run = computed(() => props.task.status.run)
+const has = key => report.value.profiles.includes(key)
+const guidance = {
+  ui: ['Interface', 'Compare the same interaction at the same viewport. Check focus, feedback and what the user can do next.', 'screenshots'],
+  performance: ['Performance', 'Compare the same workload, environment and unit. Check the baseline and the sample size.', 'measurement'],
+  infrastructure: ['Infrastructure', 'Trace the deployed components, identities and permission boundaries. Check the destination response.', 'flow'],
+  review: ['Code review', 'Match findings to the supplied change. Check each consequence and proposed correction.', 'test'],
+  change: ['Code change', 'Compare the supplied materials with the proposed change. Look for a regression check.', 'test'],
+  design: ['Design', 'Trace the proposed flow. Check trade-offs, boundaries and failure modes.', 'flow'],
+  docs: ['Documentation', 'Read from the intended audience’s perspective. Compare examples to the supplied interface.', 'test'],
+  tests: ['Testing', 'Compare the expected and actual behavior. A proposed test is not an execution record.', 'test'],
+  ci: ['CI report', 'Check the extracted values against the report. Inspect any recorded destination calls.', 'test'],
+  general: ['Engineering', 'Compare the returned work to the confirmed criteria. Identify what still needs checking.', 'test'],
+}
+const profiles = computed(() => report.value.profiles.map(k => guidance[k] || guidance.general))
+const criterionId = ref(report.value.criteria[0]?.id || '')
+const criterion = computed(() => report.value.criteria.find(c => c.id === criterionId.value))
+const relevant = computed(() => {
+  if (criterion.value?.topics.length) return criterion.value.topics
+  return report.value.profiles
+})
+const suggested = computed(() => guidance[relevant.value[0]]?.[2] || 'test')
+const attachments = computed(() => report.value.items.filter(i => i.criterion === criterionId.value))
+const section = ref(attachments.value.length ? 'support' : 'result')
+const adding = ref(false)
+const checks = computed(() => run.value?.checks || [])
+const destinations = computed(() => (run.value?.evidence || []).filter(e => e.httpStatus))
+const tabs = computed(() => [
+  ['result', 'Delivery', BookOpen],
+  ['support', 'Supporting evidence', Paperclip, attachments.value.length],
+  ['checks', 'Run checks', FileCheck2, checks.value.length],
+  ['source', 'Sources', Layers3],
+])
+const missing = computed(() => {
+  const includes = key => relevant.value.includes(key)
+  const kinds = new Set(attachments.value.map(i => i.content.kind))
+  const gaps = []
+  if (includes('ui') && !kinds.has('screenshots')) gaps.push('No before and after captures attached.')
+  if (includes('performance') && !kinds.has('measurement')) gaps.push('No measured comparison attached.')
+  if ((includes('tests') || includes('change')) && !kinds.has('test')) gaps.push('No test observation attached.')
+  if ((includes('infrastructure') || includes('design')) && !kinds.has('flow') && !report.value.proposals.some(p => p.kind === 'flow'))
+    gaps.push('No flow diagram recorded.')
+  return gaps.join(' ')
+})
+const materials = computed(() => props.task.spec.requirements?.materials)
+const paired = computed(() => materials.value && ['change', 'review', 'docs'].some(has))
+const canAdd = computed(() => props.editable && report.value.digest && criterion.value && report.value.items.length < report.value.limit)
+const rawOutput = computed(() => run.value?.result || run.value?.state || 'No output recorded.')
+// Replace only recognized, complete fences in place. Preserve all other text and code literally.
+const parts = computed(() => {
+  if (!report.value.proposals.length) return [{ text: rawOutput.value }]
+  const chunks = rawOutput.value.split('```')
+  const parts = []
+  let start = 0
+  for (const proposal of report.value.proposals) {
+    const index = proposal.block * 2 + 1
+    const text = chunks.slice(start, index).join('```')
+    if (text.trim()) parts.push({ text })
+    parts.push(proposal)
+    start = index + 1
+  }
+  const end = chunks.slice(start).join('```')
+  if (end.trim()) parts.push({ text: end })
+  return parts
+})
+const facts = computed(() => {
+  if (!has('ci')) return []
+  try {
+    const parsed = JSON.parse(rawOutput.value.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''))
+    return ['check', 'outcome', 'marker'].filter(k => typeof parsed?.[k] === 'string' && parsed[k]).map(k => [k,parsed[k]])
+  } catch {
+    return []
+  }
+})
+function toAssessment() {
+  document.getElementById('owner-evaluation')?.focus()
+}
+function saved() {
+  adding.value = false
+  section.value = 'support'
+  emit('refresh')
+}
+watch(() => report.value.digest, () => { adding.value = false })
+watch(adding, value => emit('editing', value))
+watch(criterionId, () => {
+  adding.value = false
+  section.value = attachments.value.length ? 'support' : 'result'
+})
+</script>
+
+<template>
+  <section class="panel delivery" aria-labelledby="delivery-title">
+    <div class="section-header">
+      <div>
+        <p class="ev-label">{{ run ? 'Delivery review' : 'Review plan' }}</p>
+        <h2 id="delivery-title">{{ run ? 'Execution result' : 'Evidence to look for' }}</h2>
+      </div>
+      <button v-if="editable" type="button" class="btn" :disabled="adding" @click="toAssessment">
+        <ClipboardCheck :size="17" /> Owner evaluation
+      </button>
+    </div>
+    <div v-for="([label, advice]) in profiles" :key="label" class="ev-guidance">
+      <strong>{{ label }}</strong><span>{{ advice }}</span>
+    </div>
+    <p v-if="!run" class="ev-muted">The current executor can return a proposal or a report. External captures and measurements require a separate source.</p>
+    <template v-else>
+      <p v-if="report.unavailable" class="error" role="alert">Some evidence is unavailable for this execution. Check the project store and reload before reviewing.</p>
+      <p v-else-if="report.reviewedDigest && report.reviewedDigest !== report.digest" class="error" role="alert">The saved assessment refers to a different evidence revision.</p>
+      <p v-else-if="!report.digest" class="notice">This receipt has no matching execution ID. Attachments are unavailable.</p>
+      <div class="ev-question">
+        <label v-if="report.criteria.length > 1">Acceptance criterion
+          <select v-model="criterionId" :disabled="adding">
+            <option v-for="(c, i) in report.criteria" :key="c.id" :value="c.id">{{ i + 1 }} of {{ report.criteria.length }} · {{ report.items.filter(item => item.criterion === c.id).length }} attached</option>
+          </select>
+        </label>
+        <small v-else>Acceptance criterion</small>
+        <p>{{ criterion?.text || 'No confirmed acceptance criterion recorded.' }}</p>
+        <p v-if="missing" class="ev-muted">{{ missing }}</p>
+      </div>
+      <div class="ev-nav" role="group" aria-label="Review views">
+        <button v-for="[id, label, icon, count] of tabs" :key="id" type="button" :aria-pressed="section === id"
+          :disabled="adding && section !== id" @click="section = id">
+          <component :is="icon" :size="16" aria-hidden="true" />{{ label }} <span v-if="count !== undefined">{{ count }}</span>
+        </button>
+      </div>
+
+      <div v-if="section === 'result'">
+        <p v-if="run.missingInput" class="notice">The executor requested more input. The delivery is incomplete.</p>
+        <div v-if="facts.length" class="ev-facts">
+          <div v-for="[key, value] of facts" :key="key"><small>{{ key }}</small><strong>{{ value }}</strong></div>
+        </div>
+        <template v-else>
+          <div :class="{ 'ev-pair': paired }">
+            <div v-if="paired"><small>Supplied materials</small><pre>{{ materials }}</pre></div>
+            <div>
+              <small>{{ run.missingInput ? 'Requested input' : has('docs') ? 'Proposed document' : 'Executor output' }}</small>
+              <template v-for="(part, i) of parts" :key="i">
+                <article v-if="part.kind" class="ev-card">
+                  <h3>{{ part.kind === 'flow' ? 'Proposed flow' : 'Proposed tests · not run' }}</h3>
+                  <ReviewItem :content="part" />
+                </article>
+              <ReviewText v-else-if="has('change') || has('docs')" :text="part.text" :document="has('docs')" />
+                <div v-else class="preserve ev-output">{{ part.text }}</div>
+              </template>
+            </div>
+          </div>
+        </template>
+        <p class="ev-muted">The delivery covers the entire task. Run checks describe execution. The owner assesses whether the work meets the brief.</p>
+      </div>
+
+      <div v-else-if="section === 'support'">
+        <div class="section-header">
+          <h3>Evidence for {{ criterion?.id || 'this delivery' }}</h3>
+          <button v-if="canAdd && !adding" class="btn primary" type="button" @click="adding = true">
+            <Plus :size="16" /> Add evidence
+          </button>
+        </div>
+        <ReviewAttachment v-if="canAdd && adding" :task="task" :criterion="criterionId" :suggested="suggested"
+          @cancel="adding = false" @refresh="emit('refresh')" @saved="saved" />
+        <p v-if="!attachments.length && !adding" class="ev-muted">No supporting material attached to this criterion.</p>
+        <article v-for="item in attachments" :key="item.id" class="ev-card">
+          <small>Owner attachment · {{ item.by }} · {{ when(item.at) }}</small>
+          <h3>{{ item.title }}</h3>
+          <ReviewItem :task-name="task.metadata.name" :item="item.id" :title="item.title" :content="item.content" />
+          <p class="preserve">{{ item.note }}</p>
+        </article>
+        <p v-if="attachments.length" class="ev-muted">Attachments are supplied by the owner. They do not change any run check.</p>
+      </div>
+
+      <div v-else-if="section === 'checks'">
+        <h3>Recorded by the runtime · whole task</h3>
+        <p v-if="!checks.length">No checks recorded.</p>
+        <div class="ev-rows">
+          <div v-for="(check,i) in checks" :key="i">
+            <div class="ev-check"><strong>{{ check.label }}</strong>
+              <span :class="{ ok: check.passed === true, bad: check.passed === false }">{{ check.passed === true ? 'Passed' : check.passed === false ? 'Failed' : 'Unknown' }}</span>
+            </div>
+            <div class="ev-pair">
+              <div><small>Expected</small>{{ check.expected ?? 'Not recorded' }}</div>
+              <div><small>Observed</small>{{ check.observed ?? 'Not recorded' }}</div>
+            </div>
+          </div>
+        </div>
+        <h3 v-if="destinations.length">Destination responses</h3>
+        <div v-for="(e, i) in destinations" :key="i" class="ev-operation">
+          <strong>{{ e.operation }} · HTTP {{ e.httpStatus }} · {{ e.outcome }}</strong>
+          <small>{{ e.namespace }} / {{ e.resource }} · {{ e.toolCallId }}</small>
+        </div>
+      </div>
+
+      <div v-else>
+        <h3>Execution evidence</h3>
+        <dl class="ev-source">
+          <template v-for="[label,value] in [
+            ['Runtime agent', run.agent], ['Worker pool', run.workerPool], ['Observed tool calls', run.toolCalls?.length],
+            ['Source revision', task.metadata.annotations?.['hybridteam.local/source-revision']],
+            ['Execution ID', task.status.executionId], ['Plan fingerprint', task.status.plan?.fingerprint],
+            ['Evidence digest', report.digest], ['Reviewed digest', report.reviewedDigest]
+          ]" :key="label"><dt>{{ label }}</dt><dd>{{ value ?? 'Not recorded' }}</dd></template>
+        </dl>
+        <details v-if="report.items.length"><summary>Attachment references</summary><pre>{{ JSON.stringify(report.items, null, 2) }}</pre></details>
+        <details><summary>Original result and receipt</summary><pre>{{ JSON.stringify(run, null, 2) }}</pre></details>
+      </div>
+    </template>
+  </section>
+</template>

@@ -50,6 +50,10 @@ class Store:
                   due INTEGER NOT NULL, trigger TEXT NOT NULL, state TEXT NOT NULL, task TEXT, message TEXT NOT NULL DEFAULT '',
                   finished INTEGER, UNIQUE(automation,trigger,due));
                 CREATE INDEX IF NOT EXISTS ticks_by_rule ON occurrences(automation,due DESC);
+                CREATE TABLE IF NOT EXISTS evidence(
+                  id TEXT PRIMARY KEY, binding TEXT NOT NULL, actor TEXT NOT NULL, created INTEGER NOT NULL,
+                  summary TEXT NOT NULL, before_png BLOB, after_png BLOB);
+                CREATE INDEX IF NOT EXISTS evidence_by_run ON evidence(binding);
             """)
             saved = db.execute("SELECT scope FROM project").fetchone()
             if saved is None:
