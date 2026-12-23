@@ -37,6 +37,18 @@ Open the printed `127.0.0.6` URL on the same machine. The temporary credentials 
 
 The connector reads up to 50 recent commits on `main` and 50 recently updated issues or pull requests. Choose an imported commit that is an ancestor of `baseCommit` or an open issue by setting `kind` to `issue` and `key` to its decimal number as a string. Pull requests cannot trigger this pilot. If the example ages out of the import window, review and choose a new activity and an appropriate test. The GitHub activity explains the work. The separate `baseCommit` pins the actual code.
 
+## Curate skills and knowledge locally
+
+With `--lessons`, open **Curation**. The two examples come from the usage implementation and regression tests at revision `09dcec7`. The editor reads the local profile catalog. It has no access to personal memory files, previous conversations or the model provider. The [executor](../tools/codex_exec.py) also disables Codex memory. Only the skill revisions selected in the confirmed plan enter the request.
+
+| What you want to preserve | Where to start | Handoff |
+| --- | --- | --- |
+| A repeatable method | **Skill** or **Adapt a copy** on a profile skill | Describe the trigger, instructions, limits and source. Preview and download `SKILL.md` or an unsigned, disabled `CatalogEntry` for [project review](catalog.md#read-a-skill-and-trace-its-use). |
+| A project fact and its limits | **Knowledge** | Record the audience, verified fact, counterexample and source revision. Download the Markdown note. The project must still select an authorized source, publish the reviewed content and configure its access. |
+| A specific task and outcome | **Review deliveries** | Assess the exact evidence on the task. With acceptance and opt-in, [prepare a Case draft](codex-lesson.md). Reuse requires approval of the stored revision. |
+
+Drafts live in the current browser tab. They survive navigation within Studio and disappear on reload, sign-out or closing the tab. Download them before leaving. A download never updates the original skill, changes an executor, publishes knowledge or authorizes reuse. Keep personal preferences and private conversation details out of the drafts.
+
 ## Authorize a single call
 
 Stop the planning server and review the scope file, the entire selected file at the pinned commit, both skills and the local test. Use only content the operator may send to the model provider. The tested setup uses Codex CLI 0.179.0 with a working host login, Bubblewrap with user namespaces, a merged `/usr` and `/usr/bin/python3`. The [local adapter](codex-work.md#dispatch-deliberately) requests the model recorded in the plan. Provider routing is unverified.

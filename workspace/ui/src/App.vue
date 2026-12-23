@@ -4,6 +4,7 @@ import {
   PanelsTopLeft,
   Shapes,
   Activity,
+  BookOpen,
   ChartNoAxesColumn,
   Cable,
   Workflow,
@@ -22,6 +23,7 @@ import Studio from './Studio.vue'
 import Usage from './Usage.vue'
 import TaskDetail from './TaskDetail.vue'
 import Catalog from './Catalog.vue'
+import Curation from './Curation.vue'
 import Integrations from './Integrations.vue'
 import Permissions from './Permissions.vue'
 import Automations from './Automations.vue'
@@ -38,9 +40,12 @@ const { busy, error, act } = useAction()
 const localCodexReview = Boolean(document.querySelector('meta[name="hybridteam-codex-review"][content="local"]'))
 const pilotLogin = Boolean(document.querySelector('meta[name="hybridteam-codex-pilot"][content="local"]'))
 const codexPilot = computed(() => session.value?.codexPilot === true)
+const localCuration = computed(() => codexPilot.value && session.value.proposeCases === true &&
+  session.value.readTasks === true && !localCodexReview)
 const nav = [
   { id: 'studio', title: 'Task studio', icon: PanelsTopLeft, group: 'Workspace' },
   { id: 'catalog', title: 'Agent catalog', icon: Shapes, group: 'Workspace' },
+  { id: 'curation', title: 'Curation', icon: BookOpen, group: 'Workspace' },
   { id: 'activity', title: 'Activity', icon: Activity, group: 'Workspace' },
   { id: 'usage', title: 'Usage metrics', icon: ChartNoAxesColumn, group: 'Project' },
   { id: 'connections', title: 'Connections', icon: Cable, group: 'Project' },
@@ -49,8 +54,10 @@ const nav = [
 ]
 const navigation = computed(() => {
   if (localCodexReview) return nav.filter((item) => ['studio', 'catalog', 'usage'].includes(item.id))
-  if (codexPilot.value) return nav.filter((item) => ['studio', 'catalog', 'activity', 'usage', 'connections'].includes(item.id))
-  return session.value?.readTasks === false ? nav.filter((item) => ['catalog', 'permissions'].includes(item.id)) : nav
+  if (codexPilot.value) return nav.filter((item) => ['studio', 'catalog', 'activity', 'usage', 'connections'].includes(item.id)
+    || (item.id === 'curation' && localCuration.value))
+  return nav.filter((item) => item.id !== 'curation' &&
+    (session.value?.readTasks !== false || ['catalog', 'permissions'].includes(item.id)))
 })
 const home = computed(() => '#/' + navigation.value[0].id)
 watch([session, route], ([value, next]) => {
@@ -183,6 +190,9 @@ watch(route, focusContent, { flush: 'post' })
     </aside>
     <main ref="content" class="content" id="workspace-content" :aria-label="section" tabindex="-1">
       <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <KeepAlive v-if="localCuration">
+        <Curation v-if="route.page === 'curation'" />
+      </KeepAlive>
       <Studio
         v-if="route.page === 'studio'"
         :key="route.query.toString()"
@@ -206,7 +216,7 @@ watch(route, focusContent, { flush: 'post' })
       />
       <Permissions v-else-if="!codexPilot && route.page === 'permissions'" />
       <Automations v-else-if="!codexPilot && route.page === 'automations'" :session="session" />
-      <div v-else class="panel">
+      <div v-else-if="route.page !== 'curation' || !localCuration" class="panel">
         <h1>Page unavailable</h1>
         <a :href="home">Return to {{ navigation[0].title }}</a>
       </div>
