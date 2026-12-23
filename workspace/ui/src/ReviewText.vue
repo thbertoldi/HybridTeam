@@ -35,7 +35,8 @@ const blocks = computed(() => {
     <template v-for="(block, i) in blocks" :key="i">
       <h3 v-if="block.kind === 'heading'">{{ block.value }}</h3>
       <ul v-else-if="block.kind === 'list'"><li v-for="(line, j) in block.lines" :key="j">{{ line }}</li></ul>
-      <pre v-else-if="block.kind === 'diff'" class="ev-diff"><span v-for="(line, j) in block.lines" :key="j"
+      <pre v-else-if="block.kind === 'diff'" class="ev-diff" tabindex="0" role="region"
+        aria-label="Proposed code changes"><span v-for="(line, j) in block.lines" :key="j"
         :class="{ added: line.startsWith('+'), removed: line.startsWith('-') }">{{ line }}{{ '\n' }}</span></pre>
       <pre v-else-if="block.kind === 'code'">{{ block.value }}</pre>
       <p v-else class="preserve">{{ block.value }}</p>
@@ -47,6 +48,7 @@ const blocks = computed(() => {
 .ev-document { margin-top: 8px }
 .ev-document li { margin: 5px 0 }
 .ev-diff span { display: block; padding: 0 6px }
+.ev-diff:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
 .ev-diff .added { color: var(--success); background: var(--success-soft) }
 .ev-diff .removed { color: var(--danger); background: var(--danger-soft) }
 </style>
