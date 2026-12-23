@@ -93,7 +93,7 @@ function profileIcon(spec) {
 async function refresh() {
   const [items, entries] = await Promise.all([api('tasks'), api('catalog')])
   tasks.value = items
-  profiles.value = entries.filter((e) => e.spec.category === 'Agent' && e.spec.enabled)
+  profiles.value = entries.filter((e) => e.spec.category === 'Agent' && (props.session.localCodexReview || e.spec.enabled))
   loaded.value = true
   if (missingSource.value) await readSource()
 }
@@ -154,7 +154,12 @@ function start() {
   </header>
   <div class="studio-grid">
     <div>
-      <form class="composer" @submit.prevent="start">
+      <section v-if="session.localCodexReview" class="composer batch-overview">
+        <h2>Local Codex batch</h2>
+        <p>Open a task to compare the proposed patch with the original file, inspect its inputs and check the regression result.</p>
+        <small>Read only · A passing check leaves the decision with the task owner.</small>
+      </section>
+      <form v-else class="composer" @submit.prevent="start">
         <label class="composer-title" for="task-request">
           <SquarePen :size="20" />What needs doing?
         </label>
@@ -255,7 +260,7 @@ function start() {
     </div>
     <aside class="profile-panel" aria-labelledby="agents-heading">
       <div class="section-header">
-        <h2 id="agents-heading">Project agents</h2>
+        <h2 id="agents-heading">{{ session.localCodexReview ? 'Batch agents' : 'Project agents' }}</h2>
         <span v-if="loaded" class="count">{{ profiles.length }}</span>
       </div>
       <p v-if="!loaded" role="status">{{ busy ? 'Loading agents…' : 'Agents unavailable.' }}</p>
@@ -278,6 +283,8 @@ function start() {
 
 <style scoped src="./studio-queue.css"></style>
 <style scoped>
+.batch-overview h2 { margin: 0; font-size: 1.2rem }
+.batch-overview p { margin: 8px 0 12px; max-width: 68ch }
 .draft-label { display: block; margin-top: 16px; font-weight: 650; font-size: .88rem; }
 .draft-label + textarea { margin-top: 6px; }
 .draft-label ~ .composer-bottom > .btn { margin-left: auto; }

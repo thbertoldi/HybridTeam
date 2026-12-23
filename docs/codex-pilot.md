@@ -1,6 +1,6 @@
 # Design a Studio regression with a candidate Codex harness
 
-**Current evidence.** One local Python test reproduces the stale-draft defect and passes on the corrected snapshot. The CLI was inspected through version and help only. No Codex task, model call, account check, execution receipt or human evaluation took place.
+**Scope of this exercise.** One local Python test reproduces the stale-draft defect and passes on the corrected snapshot. This historical rehearsal only inspected CLI help. For the subsequent live CLI runs on two different changes to Studio, see [parallel patch proposals](codex-work.md).
 
 The [exercise](examples/codex-pilot/task.md) uses a real [Studio source revision problem](task-inputs-check.md) with synthetic tracker and project data. The [candidate skill](examples/codex-pilot/design-tests/SKILL.md) develops the existing `design-tests` practice for `tests.design`. It lives outside the active catalog. A Studio test maintainer would own the candidate if selected. No maintainer or review is assigned here.
 

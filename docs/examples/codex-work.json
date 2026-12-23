@@ -1,0 +1,35 @@
+{
+  "agent": "codex-patch-author",
+  "model": "gpt-6.3-astra",
+  "effort": "max",
+  "skills": [
+    "revise-code",
+    "generate-evidence"
+  ],
+  "tasks": [
+    {
+      "name": "cached-inputs",
+      "file": "workspace/hybridteam_workspace/metrics.py",
+      "test": "test_cached_inputs",
+      "request": "Show cached input tokens in project usage without counting them twice.",
+      "brief": {
+        "outcome": "Expose optional cachedInputTokens in usage_receipts and a separate Prometheus gauge hybridteam_recorded_cached_input_tokens by provider and model.",
+        "context": "The CLI reports cached tokens included in inputTokens. A missing value differs from a reported zero. Retain byte-identical Prometheus output and identical JSON for legacy receipts.",
+        "constraints": "Accept only integer values from zero through valid inputTokens inclusive. Reject booleans. Omit invalid counts. Include HELP and TYPE only when there is at least one valid count. Reuse existing escaping. Keep token_samples, coverage and totals unchanged. Python standard library only.",
+        "acceptance": "For one model with three 10-token inputs including 2, 0 and 10 cached tokens, report 12 cached, 30 inputs and three complete runs. Preserve valid zero and omit unknown or invalid cache readings."
+      }
+    },
+    {
+      "name": "file-provenance",
+      "file": "workspace/hybridteam_workspace/delivery_inputs.py",
+      "test": "test_file_provenance",
+      "request": "Show the exact source revision and file digests sent to the coding executor.",
+      "brief": {
+        "outcome": "Extend delivery_inputs to report each valid plan.sourceFiles entry with label=path, detail='Git commit ' followed by plan.baseCommit, sha256=the planned file digest and role.",
+        "context": "plan.sourceFiles is a list of {path,sha256}. run.inputDigests.files maps path to actual SHA-256. run.codeChange.baseCommit records the actual Git base. Existing projects lack these fields.",
+        "constraints": "Ignore malformed entries, empty paths and paths with unsafe segments. Only accept full lowercase hex commit (40) and SHA-256 (64). No filesystem access. Avoid changing any existing input rows. Standard library only.",
+        "acceptance": "Show sent only for a matched receipt with matching commit and file digest, mismatch for a different reported commit or digest, and planned if unmatched or a required receipt value is missing. Keep legacy behavior unchanged."
+      }
+    }
+  ]
+}

@@ -37,7 +37,7 @@ const canEvaluate = computed(() => mine.value && props.session.editTasks === tru
 const reviewNotice = ref('')
 const addingEvidence = ref(false)
 const editable = computed(
-  () => mine.value && ['AwaitingConfirmation', 'Blocked', 'Planned'].includes(phase.value)
+  () => mine.value && !props.session.localCodexReview && ['AwaitingConfirmation', 'Blocked', 'Planned'].includes(phase.value)
 )
 const canDraft = computed(() =>
   props.session.proposeCases === true && phase.value === 'Succeeded' &&
@@ -200,7 +200,8 @@ function change(action, fields = {}) {
       <h1>{{ taskTitle(task.spec.request) }}</h1>
       <p>
         {{ when(task.metadata.creationTimestamp) }} · {{ mine ? 'Your task' : task.spec.requestedBy }} ·
-        <a :href="session.rancher + '/tasks?task=' + encodeURIComponent(id)" target="_blank" rel="noopener"
+        <span v-if="session.localCodexReview">Local batch · Read only</span>
+        <a v-else :href="session.rancher + '/tasks?task=' + encodeURIComponent(id)" target="_blank" rel="noopener"
           >Open in Rancher <ArrowUpRight :size="12" /></a
         >
       </p>
@@ -294,7 +295,7 @@ function change(action, fields = {}) {
             </div>
           </div>
           <form
-            v-if="phase === 'Clarifying' && mine"
+            v-if="phase === 'Clarifying' && mine && !session.localCodexReview"
             @submit.prevent="change('reply', { answer })"
             class="reply"
           >
@@ -444,7 +445,7 @@ function change(action, fields = {}) {
               <details>
                 <summary>Planned revision</summary>
                 <dl class="brief-read">
-                  <div>
+                  <div v-if="c.reference">
                     <dt>Reference</dt>
                     <dd>{{ c.reference }}</dd>
                   </div>
@@ -457,7 +458,7 @@ function change(action, fields = {}) {
             </div>
             <p v-if="phase === 'Planned' && dirty" class="notice">Rebuild the configuration to run with your edits.</p>
             <button
-              v-if="mine && phase === 'Planned' && plan.ready"
+              v-if="mine && !session.localCodexReview && phase === 'Planned' && plan.ready"
               class="btn primary"
               :disabled="busy || dirty"
               @click="change('run')"

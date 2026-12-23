@@ -4,6 +4,16 @@
 }
 .delivery h2 { font-size: 1.4rem }
 .delivery h3 { margin: 0 0 12px; font-size: 1.04rem }
+.ev-patch {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0 16px;
+}
+.ev-patch small { display: block; margin-top: 5px; color: var(--muted) }
 .delivery .ev-label {
   color: var(--accent);
   font-weight: 750;

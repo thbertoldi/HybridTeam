@@ -14,6 +14,8 @@ Explore the Studio with synthetic project data. [Sign in](docs/images/login-desk
 
 ## Try it
 
+**To work on HybridTeam itself**, [plan a local Codex batch](docs/codex-work.md). Inspect the exact file, skills and regression test for each task before dispatch. Up to two tasks can run in parallel. Task Studio can display the returned patches, independent checks and usage in a read-only workspace. The operator controls integration.
+
 **To try Studio without a cluster**, [build a local preview](docs/studio-package.md) with `./tools/package-preview.sh --with-studio ../hybridteam-preview`. In the extracted Studio directory, run `./studio smoke` to check the API, web assets and anonymous access restrictions. Run `./studio preview` and open the printed URL to see the sign-in page. Working with project data requires a configured Rancher connection.
 
 **With a configured project**, sign in to **Task Studio** with your Rancher local account. Open **Agent catalog**, set **Category** to **Skill** and select **Revise supplied code** to read its instructions. Under **Task studio**, paste a short function and its contract, then ask for a change with a checkable example. Confirm the brief, inspect **Agent configuration**, and select **Run in Substrate**. The result and execution evidence stay in the task. The Studio and HybridTeam extension both work on the Community edition used in the lab. The official **Ask Liz** panel requires Rancher Prime. [Studio setup and walkthrough](workspace/README.md) · [Liz integration](deploy/rancher-ai/README.md)

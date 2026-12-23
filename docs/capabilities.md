@@ -4,6 +4,8 @@ Start with an engineering task using material you can supply in the brief, such 
 
 ## Where to do the work
 
+For development of this repository there is also a [local Codex workflow](codex-work.md). It takes explicit task briefs from a file, dispatches them from the command line and shows the receipts in a separate read-only Studio. This path uses the operator's CLI session. The following table describes the installed project.
+
 | What you want to do | Task Studio | Rancher |
 | --- | --- | --- |
 | Elicit a task, confirm its acceptance criteria, request a compatible executor or skills, run it and evaluate the artifact | **Task studio** | **Cluster Explorer → HybridTeam → Tasks**. Select exactly the project namespace. The two links on the task pages lead to the same Kubernetes record. |

@@ -2,7 +2,7 @@
 
 **A developer describes the outcome once. The team can reuse what it learned, and the project controls who may act on that knowledge.** The long-term goal is a human-confirmed brief followed by autonomous planning, execution, verification and curation wherever the project allows it. An operator can inspect, stop or revoke that delegation.
 
-The next pilot uses HybridTeam to develop HybridTeam. GitHub is the first source to exercise and Codex is the first candidate for a real coding executor. In parallel, evaluate a deployment that can operate without Rancher. The first participating team can come from any organization. [Current capabilities](capabilities.md) and [architecture](architecture.md) describe what runs today.
+HybridTeam can now coordinate two local Codex proposals for its own code. The next pilot connects an authorized GitHub work item to a tested change and an owner decision. In parallel, evaluate a deployment that can operate without Rancher. The first participating team can come from any organization. [Current capabilities](capabilities.md) and [architecture](architecture.md) describe what runs today.
 
 | Order | Outcome | Evidence that unlocks the next step |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ The next pilot uses HybridTeam to develop HybridTeam. GitHub is the first source
 3. Ask for a regression test that fails on the original revision and passes after the patch. Run it independently. Let the owner assess the result and record any rework. A successful process exit alone cannot establish acceptance.
 4. Relate a proposed Case to the task, source revision, responsible person, configured agent, actual executor and delivery evidence. Record the reviewer of the exact revision separately. After authorized human review, try the lesson on a second task and compare against a run without the lesson.
 
-**Rehearse before running a coding agent.** The [regression exercise](codex-pilot.md) pairs a [candidate skill](examples/codex-pilot/design-tests/SKILL.md) with a real defect from this project. The same reference test detects the stale draft on the older API and passes after the fix. This establishes a check for a future executor trial. A Codex run and a comparison of skill effectiveness remain open.
+**Local implementation.** The [Codex batch](codex-work.md) delivered code for cache accounting and file provenance. An operator supplied both briefs and independent checks. The first [stale draft rehearsal](codex-pilot.md) remains a separate test for a future comparison of skill effectiveness. Next, bind a confirmed Studio task to the same file scope and test, refresh source and project permissions at dispatch, and collect an authenticated owner assessment.
 
 **Build skills from practice.** Start with the existing `design-tests`, `review-change` and `write-documentation` entries. Turn a recurring development practice into a candidate revision with a maintainer, applicability, counterexample, required permissions and executable checks. For example, ask the executor to reproduce a defect before changing code and verify both the failing example and an unaffected path. Use sanitized examples selected for the project. Keep private conversation history, personal memory stores and credentials outside the catalog. Test withdrawal and require human review before sharing a revision.
 
@@ -109,7 +109,7 @@ Run `python3 -B tests/test_controller_pool.py` for an [offline burst and restart
 
 ## P3. Run an integration test in a temporary environment
 
-**Studio evidence lab.** The [Evidence Runner](evidence-runner.md) watches a specific managed task and collects screenshots and API observations for two fixed Studio scenarios in temporary Kubernetes Jobs. A task owner can also import results from a [local browser session](evidence-lab.md) or link a GitHub PR. Next, bind the image to a verified checkout and delegate collection to a project-scoped runner identity. Record external changes from authenticated connector receipts.
+**Studio evidence lab.** The [Evidence Runner](evidence-runner.md) binds a Studio commit, rebuilt files and the Job image to two fixed scenarios. The revised protocol still needs a full cluster trial. Owners can import results from a [bounded local browser session](evidence-lab.md) or link GitHub and GitLab activity. Next, delegate collection to a project-scoped identity and record external changes from authenticated connector receipts.
 
 **Local pilot.** [Preview a restricted Job](temporary-environments.md) without a cluster, or opt in on the dedicated kind lab. The pilot checks a non-root identity, a read-only filesystem root and the absence of a mounted service account token. It records the task, namespace identity and cleanup result. Project test suites, network isolation and cleanup after process loss remain open.
 

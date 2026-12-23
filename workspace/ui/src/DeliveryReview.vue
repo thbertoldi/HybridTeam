@@ -43,6 +43,9 @@ const gallery = ref()
 const covered = computed(() => report.value.criteria.filter(c => report.value.items.some(item => item.criterion === c.id)).length)
 const adding = ref(false)
 const checks = computed(() => run.value?.checks || [])
+const patch = computed(() => run.value?.codeChange)
+const regression = computed(() => report.value.digest && patch.value && report.value.criteria.length === 1 &&
+  checks.value.find(check => check.label === 'Candidate · ' + props.task.status.plan?.check?.module))
 const destinations = computed(() => (run.value?.evidence || []).filter(e => e.httpStatus))
 const tabs = computed(() => [
   ['result', 'Delivery', BookOpen],
@@ -61,13 +64,14 @@ const missing = computed(() => {
   const gaps = []
   if (includes('ui') && !kinds.has('screenshots')) gaps.push('No before and after captures attached.')
   if (includes('performance') && !kinds.has('measurement')) gaps.push('No measured comparison attached.')
-  if ((includes('tests') || includes('change')) && !kinds.has('test')) gaps.push('No test observation attached.')
+  if ((includes('tests') || includes('change')) && !kinds.has('test') && !regression.value)
+    gaps.push('No test observation attached.')
   if ((includes('infrastructure') || includes('design')) && !kinds.has('flow') && !report.value.proposals.some(p => p.kind === 'flow'))
     gaps.push('No flow diagram recorded.')
   return gaps.join(' ')
 })
 const materials = computed(() => props.task.spec.requirements?.materials)
-const paired = computed(() => materials.value && ['change', 'review', 'docs'].some(has))
+const paired = computed(() => !patch.value && materials.value && ['change', 'review', 'docs'].some(has))
 const canAdd = computed(() => props.editable && report.value.digest && criterion.value && report.value.items.length < report.value.limit)
 const rawOutput = computed(() => run.value?.result || run.value?.state || 'No output recorded.')
 // Replace only recognized, complete fences in place. Preserve all other text and code literally.
@@ -80,7 +84,8 @@ const parts = computed(() => {
     const index = proposal.block * 2 + 1
     const text = chunks.slice(start, index).join('```')
     if (text.trim()) parts.push({ text })
-    parts.push(proposal)
+    // The one check on a coding patch is already beside its acceptance criterion.
+    if (!patch.value || proposal.kind !== 'plan' || report.value.criteria.length !== 1) parts.push(proposal)
     start = index + 1
   }
   const end = chunks.slice(start).join('```')
@@ -129,7 +134,17 @@ watch(criterionId, () => {
         <ClipboardCheck :size="17" /> Owner evaluation
       </button>
     </div>
-    <div class="ev-summary" v-if="run && report.criteria.length">
+    <div v-if="patch" class="ev-patch">
+      <div>
+        <strong>{{ patch.changedFiles?.join(', ') }}</strong>
+        <small>Base {{ patch.baseCommit?.slice(0,12) }} · {{ run.harness }} · Requested {{ run.model }}</small>
+      </div>
+      <button class="btn" type="button" :disabled="adding" @click="section = 'checks'">
+        <FileCheck2 :size="16" aria-hidden="true" />
+        {{ regression ? (regression.passed === true ? 'Regression passed' : 'Regression failed') : 'Inspect checks' }}
+      </button>
+    </div>
+    <div class="ev-summary" v-else-if="run && report.criteria.length">
       <strong>{{ covered }} of {{ report.criteria.length }} criteria with evidence</strong>
       <span v-for="c in report.criteria" :key="c.id" :class="{ present: report.items.some(i => i.criterion === c.id) }"></span>
     </div>
@@ -180,7 +195,7 @@ watch(criterionId, () => {
                   <h3>{{ part.kind === 'plan' ? 'Proposed verification plan' : part.kind === 'flow' ? 'Proposed flow' : 'Proposed tests · not run' }}</h3>
                   <ReviewItem :content="part" />
                 </article>
-                <ReviewText v-else-if="has('change') || has('docs')" :text="part.text" :document="has('docs')" />
+                <ReviewText v-else-if="has('change') || has('docs')" :text="part.text" :document="Boolean(patch) || has('docs')" />
                 <div v-else class="preserve ev-output">{{ part.text }}</div>
               </template>
             </div>
@@ -238,7 +253,12 @@ watch(criterionId, () => {
         <dl class="ev-source">
           <template v-for="[label,value] in [
             ['Runtime agent', run.agent], ['Worker pool', run.workerPool], ['Observed tool calls', run.toolCalls?.length],
-            ['Source revision', task.metadata.annotations?.['hybridteam.local/source-revision']],
+            ...(patch ? [
+              ['Git base commit', patch.baseCommit], ['Patch SHA-256', patch.patchSha256],
+              ['Candidate file SHA-256', patch.candidateSha256], ['Model requested', run.model],
+              ['Harness', run.harness], ['Batch SHA-256', task.status.plan?.batchSha256],
+              ['Test module', task.status.plan?.check?.module], ['Test SHA-256', task.status.plan?.check?.sha256],
+            ] : [['Source revision', task.metadata.annotations?.['hybridteam.local/source-revision']]]),
             ['Execution ID', task.status.executionId], ['Plan fingerprint', task.status.plan?.fingerprint],
             ['Evidence digest', report.digest], ['Reviewed digest', report.reviewedDigest]
           ]" :key="label"><dt>{{ label }}</dt><dd>{{ value ?? 'Not recorded' }}</dd></template>

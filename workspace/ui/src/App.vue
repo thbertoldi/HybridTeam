@@ -35,6 +35,7 @@ const route = useRoute(),
   username = ref(''),
   password = ref('')
 const { busy, error, act } = useAction()
+const localCodexReview = Boolean(document.querySelector('meta[name="hybridteam-codex-review"][content="local"]'))
 const nav = [
   { id: 'studio', title: 'Task studio', icon: PanelsTopLeft, group: 'Workspace' },
   { id: 'catalog', title: 'Agent catalog', icon: Shapes, group: 'Workspace' },
@@ -44,9 +45,10 @@ const nav = [
   { id: 'automations', title: 'Automations', icon: Workflow, group: 'Project' },
   { id: 'permissions', title: 'Project access', icon: UsersRound, group: 'Project' },
 ]
-const navigation = computed(() => session.value?.readTasks === false
-  ? nav.filter((item) => ['catalog', 'permissions'].includes(item.id))
-  : nav)
+const navigation = computed(() => {
+  if (localCodexReview) return nav.filter((item) => ['studio', 'catalog', 'usage'].includes(item.id))
+  return session.value?.readTasks === false ? nav.filter((item) => ['catalog', 'permissions'].includes(item.id)) : nav
+})
 const home = computed(() => '#/' + navigation.value[0].id)
 watch([session, route], ([value, next]) => {
   if (value?.readTasks === false && !['catalog', 'permissions'].includes(next.page)) location.hash = home.value
@@ -58,10 +60,13 @@ function expired() {
   menu.value = false
   error.value = 'Your session ended. Sign in again to continue.'
 }
+async function readSession() {
+  session.value = { ...(await api('session')), localCodexReview }
+}
 async function load() {
   loading.value = true
   try {
-    session.value = await api('session')
+    await readSession()
   } catch (e) {
     if (e.status !== 401) error.value = e.message
   } finally {
@@ -72,7 +77,7 @@ function login() {
   act(async () => {
     await api('login', { username: username.value, password: password.value })
     password.value = ''
-    session.value = await api('session')
+    await readSession()
   })
 }
 function logout() {
@@ -110,7 +115,8 @@ watch(route, focusContent, { flush: 'post' })
       <div v-if="loading" role="status">Opening workspace…</div>
       <form v-else class="login-form" @submit.prevent="login">
         <h1>Sign in to Task studio</h1>
-        <p>Use your local Rancher account.</p>
+        <p v-if="localCodexReview">Use the temporary operator account to inspect this read-only Codex batch.</p>
+        <p v-else>Use your local Rancher account.</p>
         <label>Username<input v-model="username" autocomplete="username" required autofocus /></label>
         <label>Password<input v-model="password" type="password" autocomplete="current-password" required /></label>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -156,7 +162,7 @@ watch(route, focusContent, { flush: 'post' })
         </template>
       </nav>
       <div class="sidebar-foot">
-        <a :href="session.rancher + '/tasks'" target="_blank" rel="noopener">
+        <a v-if="!localCodexReview" :href="session.rancher + '/tasks'" target="_blank" rel="noopener">
           <Monitor :size="17" />Rancher console<ArrowUpRight :size="15" />
         </a>
         <div class="identity">
@@ -177,11 +183,15 @@ watch(route, focusContent, { flush: 'post' })
         v-if="route.page === 'studio'"
         :key="route.query.toString()"
         :session="session"
-        :source="route.query.get('source')"
+        :source="localCodexReview ? null : route.query.get('source')"
       />
       <Usage v-else-if="route.page === 'usage' && session.readTasks !== false" />
       <TaskDetail v-else-if="route.page === 'task'" :key="route.id" :id="route.id" :session="session" />
-      <Catalog v-else-if="route.page === 'catalog'" :id="route.id" />
+      <Catalog v-else-if="route.page === 'catalog'" :id="route.id" :local-review="localCodexReview" />
+      <div v-else-if="localCodexReview" class="panel">
+        <h1>Outside this batch</h1>
+        <a href="#/studio">Return to Task studio</a>
+      </div>
       <Integrations
         v-else-if="['activity', 'connections'].includes(route.page)"
         :key="route.page"
