@@ -1,0 +1,82 @@
+{
+  "base": "400639e31d2b96ddea28aaeed0d11abd569ec8c7",
+  "model": "gpt-6.3-astra",
+  "effort": "max",
+  "vectorGate": 0.8470134230248095,
+  "order": [
+    [
+      "duration",
+      "off"
+    ],
+    [
+      "cache",
+      "current"
+    ],
+    [
+      "read",
+      "vector"
+    ],
+    [
+      "cache",
+      "vector"
+    ],
+    [
+      "read",
+      "off"
+    ],
+    [
+      "duration",
+      "current"
+    ],
+    [
+      "read",
+      "current"
+    ],
+    [
+      "duration",
+      "vector"
+    ],
+    [
+      "cache",
+      "off"
+    ]
+  ],
+  "tasks": [
+    {
+      "name": "duration",
+      "file": "workspace/hybridteam_workspace/metrics.py",
+      "test": "test_verdict_tokens",
+      "request": "Break down Prometheus duration metrics by delivery verdict. Convert elapsed milliseconds to seconds.",
+      "brief": {
+        "outcome": "Extend receipt_metrics with the gauge hybridteam_delivery_duration_seconds. Sum the time spent on retained runs by current delivery verdict.",
+        "context": "Project reviewers want the existing elapsed time total reconciled with the accepted, needs-work and unreported groups.",
+        "constraints": "Use verdict as the only label. Print fixed three-decimal seconds. Emit HELP and TYPE once only when a sample exists. Preserve every existing series and the JSON API. Standard library only.",
+        "acceptance": "Each verdict with a measured duration has one sample whose value agrees with the existing timer. Runs without a duration contribute no sample."
+      }
+    },
+    {
+      "name": "cache",
+      "file": "workspace/hybridteam_workspace/metrics.py",
+      "test": "test_verdict_tokens",
+      "request": "Mostrar o consumo de tokens de entrada em cache por parecer da entrega.",
+      "brief": {
+        "outcome": "Add a Prometheus gauge hybridteam_delivery_cached_input_tokens to receipt_metrics for cached input by current delivery verdict.",
+        "context": "A team tracking token efficiency needs to reconcile cached inputs against the project totals without inspecting individual tasks.",
+        "constraints": "Only the verdict label is allowed. Use the existing reading conventions. Preserve all current series and usage_receipts. Standard library only. Emit HELP and TYPE once only if there are samples.",
+        "acceptance": "Report the sum of valid cached values for each verdict that has a reading, preserving the distinction between missing data and an observed zero."
+      }
+    },
+    {
+      "name": "read",
+      "file": "workspace/hybridteam_workspace/delivery_inputs.py",
+      "test": "test_file_provenance",
+      "request": "Correlate tool calls with the execution that read the CI report. Reject missing or ambiguous identifiers.",
+      "brief": {
+        "outcome": "Tighten project_reads so that an input gets role read only when the evidence belongs to this execution and exactly one tool call has that ID.",
+        "context": "The delivery review must distinguish a planned input from a completed read. A missing ID on both sides can currently look like a match.",
+        "constraints": "Require exact equality of nonblank string execution IDs and nonblank string call IDs. Count duplicate IDs across all calls, including pending and unrelated calls. Keep the existing tool name, destination, record and result checks. Ignore malformed call and evidence records. Standard library only.",
+        "acceptance": "A valid completed read still appears, but missing, malformed, blank, duplicate or mismatched correlation data never proves a read and never hides another valid read."
+      }
+    }
+  ]
+}

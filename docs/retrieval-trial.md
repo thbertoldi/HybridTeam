@@ -94,4 +94,6 @@ Omit `--scale 5000` to skip the optional load probe. Inspect `results` for each 
 
 ## Next decision
 
+The [follow-up delivery trial](delivery-trial.md) tested the first returned reference with the local coding executor. It recorded nine real proposals across three new tasks, including technical checks and a separate integration exercise.
+
 Collect new, independently labeled tasks in both languages. Compare the existing search with a fallback on empty results. Include explicit refusals, changed permissions, multiple valid references and requests that mention a file. Preserve the owner's right to decline. Measure acceptance without rework, harmful suggestions, time and tokens per accepted delivery, alongside retrieval quality. Any disclosure after a withdrawal or across projects should stop that trial. Test a shared transactional store separately with competing writers and a restore exercise.

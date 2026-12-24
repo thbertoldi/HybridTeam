@@ -231,7 +231,13 @@ def scale(trial, n):
     }
 
 
-def run(socket, model_dir, scale_count):
+def run(socket, model_dir, scale_count, *, delivery=False, execute=None, out=None):
+    if bool(execute is not None) != bool(out is not None) or (
+        (execute is not None and not delivery) or (delivery and scale_count)
+    ):
+        raise ValueError(
+            "Use --delivery alone to plan or add both --execute DIGEST and --out NEW_DIR"
+        )
     corpus, questions = fixtures()
     model = Encoder(model_dir)
     data = {
@@ -271,6 +277,10 @@ def run(socket, model_dir, scale_count):
         with store.db() as db:
             db.execute("BEGIN")
             trial = Trial(project, db, pg, model, records)
+            if delivery:
+                from .delivery import compare
+
+                return compare(trial, data, execute, out)
             data.update(evaluate(trial, questions, 3))
             data["plans"] = plan_trial(trial, data["results"])
             if scale_count:
@@ -283,10 +293,27 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model_dir", type=Path)
     parser.add_argument("--scale", type=int, default=0)
+    parser.add_argument(
+        "--delivery", action="store_true", help="Plan the nine single-file comparisons"
+    )
+    parser.add_argument(
+        "--execute",
+        help="Dispatch this exact delivery digest to Codex (uses the operator allowance)",
+    )
+    parser.add_argument(
+        "--out", type=Path, help="New absolute private output directory for --execute"
+    )
     args = parser.parse_args()
     print(
         json.dumps(
-            run(Path(os.environ["HT_TRIAL_SOCKET"]), args.model_dir, args.scale),
+            run(
+                Path(os.environ["HT_TRIAL_SOCKET"]),
+                args.model_dir,
+                args.scale,
+                delivery=args.delivery,
+                execute=args.execute,
+                out=args.out,
+            ),
             indent=2,
             ensure_ascii=False,
         )
