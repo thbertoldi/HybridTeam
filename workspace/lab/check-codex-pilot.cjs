@@ -548,3 +548,72 @@ test('memory explains suggestions in the conversation and outcome without writin
   assert.equal(await offers.count(), 0)
   assert.equal(posts.length, 1)
 })
+
+const skillTemplates = [
+  ['suse-dashboard-design', 'observability.dashboard.design'],
+  ['otel-collector-review', 'otel.pipeline.review'],
+  ['obs-build-plan', 'obs.build.prepare'],
+  ['ibs-build-plan', 'ibs.build.prepare'],
+]
+const templateText = id => fs.readFileSync(path.join(__dirname, '../ui/src/skills', id, 'SKILL.md'), 'utf8').replaceAll('\r\n', '\n')
+
+test('engineering templates export intact disabled drafts and preserve local edits', async t => {
+  const { page, state, button, posts } = await studio(t, detail('Succeeded', 5))
+  state.session.proposeCases = true
+  await page.goto(origin + '/#/curation')
+  await page.reload()
+  for (const [i, [id, capability]] of skillTemplates.entries()) {
+    await page.getByLabel('Engineering templates').selectOption({ index: i })
+    await button('Create skill draft').click()
+    assert.equal(await page.getByLabel('Draft ID').inputValue(), id)
+    await button('Preview draft').click()
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('link', { name: 'Catalog draft', exact: true }).click(),
+    ])
+    const entry = JSON.parse(fs.readFileSync(await download.path(), 'utf8'))
+    assert.equal(entry.metadata.name, id)
+    assert.equal(entry.spec.settings.instructions, templateText(id))
+    assert.deepEqual(entry.spec.capabilities, [capability])
+    assert.equal(entry.spec.enabled, false)
+    assert.equal(entry.spec.reviewRequired, true)
+    assert.equal(entry.status, undefined)
+  }
+  await button('Create skill draft').click()
+  assert.equal(await page.getByLabel('Draft ID').inputValue(), 'ibs-build-plan-copy-2')
+  await page.getByLabel('Title', { exact: true }).fill('Edited draft')
+  await button('Create skill draft').click()
+  await page.getByRole('button', { name: /Edited draft/ }).click()
+  assert.equal(await page.getByLabel('Title', { exact: true }).inputValue(), 'Edited draft')
+  await page.getByText('Inspect instructions and limits').click()
+  await layout(page, 320, 'skill-template')
+  assert.deepEqual(posts, [])
+})
+
+test('project templates only fill blank skill registrations, with no grant or automatic save', async t => {
+  const { page, state, button, posts } = await studio(t, detail('Succeeded', 5))
+  state.session.codexPilot = false
+  const types = { skill: { label: 'Skill', fields: [
+    { key: 'instructions', label: 'Instructions supplied to the executor', required: true, control: 'textarea', options: [] },
+  ] } }
+  await page.route('**/api/catalog/registration', r => r.fulfill({ json: { types, guard: true, canCreate: true } }))
+  await page.route('**/api/connection-sites', r => r.fulfill({ json: { sites: [] } }))
+  await page.goto(origin + '/#/catalog')
+  await page.reload()
+  for (const [i, [id, capability]] of skillTemplates.entries()) {
+    await button('Register component').click()
+    await page.getByText('Start from an engineering template').click()
+    await page.getByLabel('Engineering templates').selectOption({ index: i })
+    await button('Fill from template').click()
+    assert.equal(await page.getByLabel('Catalog identifier', { exact: true }).inputValue(), id)
+    assert.equal(await page.getByLabel('Instructions supplied to the executor').inputValue(), templateText(id))
+    assert.equal(await page.getByLabel('Capabilities').inputValue(), capability)
+    assert.equal(await page.getByLabel('Offer this revision').isChecked(), false)
+    assert.equal(await button('Fill from template').count(), 0)
+    await button('Cancel').click()
+  }
+  await button('Register component').click()
+  await page.getByLabel('Display name').fill('Work in progress')
+  assert.equal(await page.getByText('Start from an engineering template').count(), 0)
+  assert.deepEqual(posts, [])
+})

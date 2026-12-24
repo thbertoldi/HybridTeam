@@ -2,6 +2,8 @@
 
 ## Read a skill and trace its use
 
+For a new skill, start with an [engineering template](engineering-skills.md) for SUSE Observability, OpenTelemetry, OBS or IBS. Read its limits, edit the draft and choose when to submit it for review.
+
 In **Task Studio → Agent catalog**, select **Skill** and open an entry. **Skill instructions** shows the text the executor receives when that revision is selected. The project stores the active record as a namespaced Kubernetes `CatalogEntry` with category `Skill`. Its `spec.settings.instructions` contains the instructions, `spec.capabilities` describes what they support, and `spec.version` identifies the catalog version. The Blueprint installs initial entries from Helm. Registrations made in the Studio are persisted through the project API. [Catalog schema](../charts/hybridteam-catalog/crds/catalogentries.yaml) · [Shipped entries](../charts/hybridteam-catalog/templates/project-components.yaml)
 
 **Register component** is available to a project curator. A reviewer opens the record and chooses **Approve generation** or **Reject revision**. Each spec change requires a new review. The planner accepts the exact definitions shipped by the installed Blueprint and enabled registrations with current human approval. An executor profile pins named component versions. The plan also records the resolved Kubernetes UID and generation, the skill instructions and the physical runtime revision. The run receipt records the instruction digest and actual tool calls. [Component review](../charts/hybridteam-catalog/files/component_review.py) · [Project access](product.md#what-the-project-controls)

@@ -84,6 +84,8 @@ Add [`--with-studio`](studio-package.md) before the output directory to include 
 
 ## M2. Make experience portable across agents and projects
 
+The first [engineering templates](engineering-skills.md) cover dashboard design, Collector reviews and separate OBS and IBS plans. The next portability trial uses the full openSUSE packaging distribution. Compare pinned manifests, show the scripts and consumers affected by a change, and verify the reviewed bytes again in an isolated executor. Mount the reviewed materials read-only. Authorize each executable operation separately and record what actually ran.
+
 - **Catalog.** Show a skill's instructions, maintainer, revision diff, test examples, capabilities, approvals, consumers and retirement status. Apply the same lifecycle to agent profiles. Require review before sharing. A revoked revision must disappear from new plans, with a reason visible to existing consumers.
 - **Knowledge.** Connect one approved project source with audience, freshness and retention rules. Check source permissions at retrieval and before use. Keep references to the passages actually supplied. Test withdrawal, deletion and two projects with different access.
 - **Execution.** Compare two authorized model and harness pairs on the same task and checks. Start with supplied code, then a scoped repository change in an isolated workspace. Verify the artifact, actual operations, missing input and denied writes. Evaluate alternative harnesses or OpenShell against the [same contract](product.md#product-direction).
@@ -92,6 +94,8 @@ Add [`--with-studio`](studio-package.md) before the output directory to include 
 Transfer a reviewed procedure to a second project under an explicit sharing policy. Bind it to local resources or explain the missing capability. Include a task outside code review, such as a migration guide, in the acceptance set.
 
 ## G1. Govern models, tools and spend
+
+Start with one read-only [MCP tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) for a public build result. Bind the project, destination, tool name, reviewed schema and permitted arguments in the plan. Recheck them at dispatch and show that a changed schema or revoked grant stops the call. Keep read, build and submit as distinct grants. For an HTTP integration, test [resource-bound authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) with a dedicated audience and short-lived credentials. Keep the Studio session out of downstream requests. Preserve a receipt with the operation and target revision, and exclude credential material and raw logs.
 
 **Available today.** [Usage metrics](usage.md) connects reported executor tokens, elapsed time, owner evaluation and observed tool calls to individual project tasks. The Prometheus export covers the same retained runs.
 

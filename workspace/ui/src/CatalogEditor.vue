@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, label, useAction } from './shared.js'
+import SkillStarters from './SkillStarters.vue'
 
 const props = defineProps({ types: Object, entries: Array, entry: Object })
 const emit = defineEmits(['saved', 'cancel'])
@@ -16,6 +17,19 @@ const agentParts = computed(() => groups.map(category => ({
   category, entries: props.entries.filter(e => e.spec.category === category && (e.spec.enabled || e.name in form.value.componentVersions))
 })).filter(group => group.entries.length))
 const byName = computed(() => new Map(props.entries.map(e => [e.name, e])))
+const displayName = ref(null)
+const blankSkill = computed(() => !props.entry && kind.value === 'skill' && !caps.value &&
+  !form.value.name && !form.value.displayName && !form.value.description && !form.value.reference &&
+  form.value.version === '1.0.0' && !form.value.settings.instructions)
+function fillSkill({ document, instructions }) {
+  if (!blankSkill.value) return
+  Object.assign(form.value, {
+    name: document.name, displayName: document.title, version: document.version,
+    description: document.applies, settings: { instructions }, enabled: false,
+  })
+  caps.value = document.capability
+  displayName.value.focus()
+}
 watch(kind, () => {
   const entry = props.entry
   const spec = entry?.spec || {}
@@ -69,8 +83,12 @@ function save() {
       <label>Type<select v-model="kind" :disabled="Boolean(entry)">
         <option v-for="(t, key) in types" :key="key" :value="key">{{ t.label }}</option>
       </select></label>
+      <details v-if="blankSkill" class="templates">
+        <summary>Start from an engineering template</summary>
+        <SkillStarters catalog :busy="busy" @copy="fillSkill" />
+      </details>
       <div class="editor-pair">
-        <label>Display name<input v-model.trim="form.displayName" required maxlength="160" /></label>
+        <label>Display name<input ref="displayName" v-model.trim="form.displayName" required maxlength="160" /></label>
         <label>Catalog identifier<input v-model.trim="form.name" :disabled="Boolean(entry)" required maxlength="253"
           pattern="[a-z0-9]([a-z0-9.\-]*[a-z0-9])?" placeholder="project-component" /></label>
       </div>
@@ -119,6 +137,9 @@ function save() {
 </template>
 <style scoped>
 .catalog-form { max-width: 780px; margin-bottom: 1.5rem }
+.templates { padding: .9rem; background: var(--paper); border-radius: 10px }
+.templates > summary { cursor: pointer; font-weight: 600 }
+.templates[open] > summary { margin-bottom: .75rem }
 .editor-pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,210px),1fr)); gap: 1rem }
 .pin-group { margin: .65rem 0 }
 .pin-group strong { display:block; margin-bottom:.25rem }

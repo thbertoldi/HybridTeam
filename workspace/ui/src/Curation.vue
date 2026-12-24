@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onActivated, ref } from 'vue'
+import { computed, nextTick, onActivated, ref } from 'vue'
 import { ArrowUpRight, BookOpen, Download, FileCode2, LockKeyhole, Plus } from 'lucide-vue-next'
 import { api, catalogLink, label, taskLink, useAction, when } from './shared.js'
 import MemorySuggestions from './MemorySuggestions.vue'
+import SkillStarters from './SkillStarters.vue'
 
 const props = defineProps({ persistent: Boolean, task: String, canSuggest: Boolean })
 const skills = ref([])
@@ -117,6 +118,17 @@ function add(kind) {
     applies: '', body: '', exception: '', source: '' })
   select(drafts.value.length - 1)
 }
+async function copyStarter({ document }) {
+  const taken = name => skills.value.some(entry => entry.name === name) ||
+    drafts.value.some(item => item.name === name && item.version === document.version)
+  let name = document.name
+  for (let i = 2; taken(name); i++) name = document.name + '-copy-' + i
+  drafts.value.push({ ...document, name })
+  select(drafts.value.length - 1)
+  await nextTick()
+  editorTitle.value.focus()
+}
+const editorTitle = ref(null)
 function adapt(entry) {
   const { spec } = entry
   let body = spec.settings.instructions
@@ -177,6 +189,9 @@ const catalog = computed(() => {
     <p v-if="persistent">Review suggestions from completed work. Select an approved revision when planning a new task.</p>
     <p v-else>Decide which practices and facts are worth sharing. Start from a project example or write your own.</p>
   </header>
+  <section class="panel" aria-label="Engineering skill templates">
+    <SkillStarters :busy="busy" @copy="copyStarter" />
+  </section>
   <div class="curation">
     <div class="library">
       <section class="panel">
@@ -236,7 +251,7 @@ const catalog = computed(() => {
     </div>
     <section class="panel editor">
       <div class="section-header">
-        <h2>{{ isSkill ? 'Skill' : 'Knowledge' }} {{ saved && !changed(draft) && saved.state !== 'draft' ? 'revision' : 'draft' }}</h2>
+        <h2 ref="editorTitle" tabindex="-1">{{ isSkill ? 'Skill' : 'Knowledge' }} {{ saved && !changed(draft) && saved.state !== 'draft' ? 'revision' : 'draft' }}</h2>
         <span class="badge"><LockKeyhole :size="13" /> Local only</span>
       </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -357,8 +372,7 @@ const catalog = computed(() => {
 @media (max-width: 950px) {
   .curation { grid-template-columns: minmax(0,1fr); gap: 16px }
   .library { display: contents }
-  .library section:nth-child(n+2) { grid-row: 3 }
-  .library section:last-child { grid-row: 4 }
+  .editor { grid-row: 2 }
   .profile-link, .profile .text-btn { min-height: 44px }
 }
 @media (max-width: 490px) {

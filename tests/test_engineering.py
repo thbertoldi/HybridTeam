@@ -13,8 +13,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "charts/hybridteam-catalog/files"))
-from adaptation import GUARD, engineering_plan, guard_current
+from adaptation import GUARD, choices, engineering_plan, guard_current
 from component_review import component_catalog
+from elicitation import classify_engineering
 from engineering_api import inference
 from planner import evaluate
 from run_substrate import engineering_delivery, prompt_for, resolve, run_task
@@ -174,6 +175,47 @@ class EngineeringTest(unittest.TestCase):
         for capability, hint in (("docs.write", "Markdown headings"), ("code.revise", "unified diff")):
             self.fit["capabilities"] = [capability]
             self.assertIn(hint, payload()["reviewGuidance"][1])
+
+    def test_collector_template_reaches_only_a_reviewed_artifact_plan(self):
+        name, cap = "otel-collector-review", "otel.pipeline.review"
+        raw = (ROOT / "workspace/ui/src/skills" / name / "SKILL.md").read_text()
+        header = yaml.safe_load(raw.split("---\n")[1])
+        baseline = {n: entry["spec"] for n, entry in self.catalog.items()}
+        skill = deepcopy(self.entries["review-change"])
+        skill["metadata"].update(name=name, uid="fixture-skill")
+        skill["spec"].update(reviewRequired=True, capabilities=[cap], version=header["metadata"]["version"],
+                             displayName="Collector review", description=header["description"],
+                             reference="fixture://collector", settings={"instructions": raw})
+        self.entries[name] = skill
+        agent = self.entries["engineering-executor"]
+        agent["spec"]["reviewRequired"] = True
+        agent["spec"]["components"].append(name)
+        agent["spec"]["componentVersions"][name] = skill["spec"]["version"]
+        agent["spec"]["capabilities"].append(cap)
+        self.task["brief"].update(outcome="Review the supplied pipeline.", context="OTLP traces.",
+                                  acceptance="Identify undefined exporters.")
+        self.task["requirements"]["materials"] = "service.pipelines.traces.exporters = [missing]"
+        self.fit["capabilities"] = [cap]
+
+        def eligible():
+            return component_catalog(self.entries, "hybridteam-demo", baseline, True)
+
+        for entry in (skill, agent):
+            self.assertFalse(engineering_plan(self.task, self.fit, eligible(), None, "disabled")["ready"])
+            entry["status"] = {"approvedBy": "fixture-reviewer", "decision": "Approved", "observedGeneration": 1}
+        reply = {"delivery": "return_artifact", "capabilities": [cap], "missingInputs": [], "destinationActions": []}
+        with patch("elicitation.model_turn", return_value=(reply, {})) as turn:
+            fit = classify_engineering("fixture", "stub", self.task["brief"], self.task["requirements"]["materials"],
+                                       choices(eligible())["skills"])
+        self.assertIn(header["description"], turn.call_args.args[3]["availableCapabilities"][cap])
+        plan = engineering_plan(self.task, fit, eligible(), None, "disabled")
+        self.assertTrue(plan["ready"], plan["gaps"])
+        self.assertFalse({"Tool", "Permission"} & {item["category"] for item in plan["components"]})
+        message, skills = prompt_for(self.task, plan, "fixture")
+        self.assertEqual([item["name"] for item in skills], [name])
+        self.assertEqual(json.loads(message.split("\n", 1)[1])["skills"], [raw.strip()])
+        skill["metadata"]["generation"] += 1
+        self.assertFalse(engineering_plan(self.task, fit, eligible(), None, "disabled")["ready"])
 
     def test_evidence_skill_and_profile_need_separate_current_reviews(self):
         rendered = subprocess.check_output([
