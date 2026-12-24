@@ -51,6 +51,8 @@ Start with [the token-count reader](usage.md#what-hybridteam-helped-build). Its 
 
 **Measure benefit.** Track accepted deliveries without rework, harmful suggestions, missed relevant Cases, clarification turns, time and cost per accepted delivery. Count a reused lesson only when it changes a check, configuration or action. Keep a held-out set and a reviewer assessment independent of retrieval. Record the model and test revisions for each comparison.
 
+**Reference retrieval.** The [local comparison](retrieval-trial.md) found a multilingual gain on synthetic Portuguese requests and little improvement on English paraphrases. Test optional vector fallback on new bilingual requests. Check whether the owner chooses a useful reference and whether the resulting delivery improves. Keep Case and permission checks independent of search.
+
 ## P1. Give a second team an installable release
 
 **Explore an optional Rancher integration.** The [offline comparison](standalone-options.md) exercises both project access paths with pre-issued test credentials. Independent sign-in, scheduled credentials and human review still need qualification. The current Studio has a separate web interface and uses Rancher for sign-in, delegated schedules and access to project resources. Preserve the existing [Factory Blueprint](../deploy/ai-factory/README.md) as a working reference. Evaluate a second route from the same project API to Kubernetes with independent authentication. Keep the runtime fixed initially so the test isolates the access path.

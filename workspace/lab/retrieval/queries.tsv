@@ -1,0 +1,93 @@
+split	group	expected	request
+calibration	literal	migration	Write a migration guide for a renamed command.
+calibration	paraphrase	migration	Document how to call the replacement CLI subcommand.
+calibration	pt	migration	Atualizar o guia de migração depois de renomear um comando.
+calibration	literal	cache	Invalidate stale UI assets in the browser.
+calibration	pt	cache	O navegador ainda carrega o pacote antigo depois da publicação da interface.
+calibration	literal	retries	Validate Python retry counts in the configuration.
+calibration	paraphrase	retries	Should True count as an integer when configuring how often an operation may be attempted again?
+calibration	pt	retries	Validar o número de tentativas do programa em Python.
+calibration	literal	contrast	Improve color contrast of text on dark backgrounds.
+calibration	pt	contrast	Avaliar o contraste das letras nas duas cores de fundo.
+calibration	literal	helm	Rehearse a Helm upgrade rollback after a failed deployment.
+calibration	paraphrase	helm	Go back to a known good chart version after rollout failure.
+calibration	literal	patch	Show regression proof for a patch using the same test.
+calibration	paraphrase	patch	Show that the proposed fix turns a failing assertion green.
+calibration	pt	patch	Provar que o teste falha na versão original e passa com a correção.
+calibration	unrelated	-	Create an onboarding plan for new hires.
+calibration	unrelated	-	Preparar um resumo da reunião de planejamento.
+calibration	unrelated	-	Add a currency picker to a shopping cart.
+calibration	unrelated	-	Summarize last month's customer feedback.
+calibration	boundary	-	Change a command line flag in the migration guide.
+calibration	boundary	-	Allow a fractional timeout for Python retries.
+calibration	boundary	-	Do not touch the color contrast rules.
+calibration	boundary	-	Run a patch regression for sandbox startup errors.
+calibration	boundary	-	Calculate the price of our monthly AI subscription.
+evaluation	literal	source	Preserve draft edits when a tracker ticket changes before submission.
+evaluation	paraphrase	source	I typed a request, but the upstream issue was modified. Keep my version while I inspect the difference.
+evaluation	pt	source	A tarefa importada mudou enquanto eu escrevia. Quero comparar as versões sem perder meu rascunho.
+evaluation	literal	queue	Prevent duplicate dispatch for interrupted background jobs.
+evaluation	paraphrase	queue	After a worker crash, make sure the same work is not started twice.
+evaluation	pt	queue	Retomar uma fila interrompida sem executar duas vezes o mesmo trabalho.
+evaluation	literal	isolation	Verify temporary test namespace cleanup in Kubernetes.
+evaluation	paraphrase	isolation	The cluster reused a name. Confirm the original sandbox identity before removing it.
+evaluation	pt	isolation	Apagar o ambiente temporário de testes somente se ainda for o mesmo namespace.
+evaluation	literal	cursor	Implement pagination with opaque cursors for a REST collection.
+evaluation	paraphrase	cursor	The endpoint returns only the first batch. Use the continuation token until the list is complete.
+evaluation	pt	cursor	Buscar todas as páginas da API seguindo o identificador de continuação.
+evaluation	literal	idempotency	Make webhooks idempotent when the same event arrives twice.
+evaluation	paraphrase	idempotency	Create just one notification when GitHub retries delivery of an event.
+evaluation	pt	idempotency	Impedir que a repetição de um webhook gere duas notificações.
+evaluation	literal	units	Convert elapsed milliseconds to seconds for a Prometheus duration metric.
+evaluation	paraphrase	units	The exporter reports a latency value a thousand times too large.
+evaluation	pt	units	Exibir a duração em segundos no Prometheus quando a entrada vem em milissegundos.
+evaluation	literal	keyboard	Restore keyboard focus when closing a modal dialog.
+evaluation	paraphrase	keyboard	Tab escapes the popup and Escape leaves me at the top of the page.
+evaluation	pt	keyboard	Devolver o foco ao botão que abriu a janela quando o usuário aperta Esc.
+evaluation	literal	grant	Recheck a tool permission revoked after planning.
+evaluation	paraphrase	grant	Can the worker still call a connector if its access was removed after the brief was confirmed?
+evaluation	pt	grant	Bloquear a chamada de uma ferramenta cuja permissão foi retirada depois do planejamento.
+evaluation	literal	artifacts	Capture before and after screenshots of the interface change.
+evaluation	paraphrase	artifacts	Show visual proof of the design revision using two images at the same size.
+evaluation	pt	artifacts	Comparar capturas de tela da interface antes e depois da alteração.
+evaluation	literal	unicode	Test a UTF-8 CSV export round trip with accented characters.
+evaluation	paraphrase	unicode	Names such as João are garbled after a spreadsheet download.
+evaluation	pt	unicode	Preservar os acentos do português na exportação do arquivo CSV.
+evaluation	literal	rate	Respect Retry-After for HTTP 429 responses from the remote API.
+evaluation	paraphrase	rate	Our client keeps hammering the service after being throttled. Wait as long as the server says.
+evaluation	pt	rate	Respeitar o intervalo indicado pelo servidor ao receber o erro 429.
+evaluation	literal	backup	Rehearse a PostgreSQL database restore from a backup.
+evaluation	paraphrase	backup	Can we recover all rows from last night's dump into an empty instance?
+evaluation	pt	backup	Restaurar uma cópia de segurança do banco e conferir os registros.
+evaluation	literal	traces	Link agent operations and tool calls with a trace identifier.
+evaluation	paraphrase	traces	Join the telemetry spans of the executor and its tools under one run.
+evaluation	pt	traces	Correlacionar a telemetria das ferramentas com a execução do agente.
+evaluation	literal	header	Fix headers.py.
+evaluation	literal	timezone	Test recurring tasks across daylight saving transitions.
+evaluation	pt	scope	Impedir que a busca de um projeto exiba dados de outra organização.
+evaluation	pt	license	Verificar se a licença da nova biblioteca é compatível com a distribuição.
+evaluation	multi	artifacts,keyboard	Document the modal dialog focus fix with before and after screenshots and verify keyboard behavior.
+evaluation	multi	source,grant	Keep draft edits after a tracker update and verify revoked tool permissions before execution.
+evaluation	multi	units,traces	Export duration in seconds to Prometheus and correlate tool calls with a trace identifier.
+evaluation	multi	queue,idempotency	Avoid a second dispatch after a worker restart and deduplicate incoming webhook events.
+evaluation	unrelated	-	Draw a product logo with a blue symbol.
+evaluation	unrelated	-	Replace our sprint retrospective template.
+evaluation	unrelated	-	Write a regular expression to split phone numbers.
+evaluation	unrelated	-	Escolher um local para o encontro da equipe.
+evaluation	unrelated	-	Trocar a tipografia da página inicial.
+evaluation	unrelated	-	Adicionar um filtro de produtos por tamanho.
+evaluation	unrelated	-	Port the chess move validator to Rust.
+evaluation	unrelated	-	Create a monthly cloud budget forecast.
+evaluation	boundary	-	Support pagination using numeric offsets instead of cursors.
+evaluation	boundary	-	The scheduled batch job needs a time estimate from last week's events.
+evaluation	boundary	-	Add a new tool permission to the catalog.
+evaluation	boundary	-	Keep the shared test namespace available permanently.
+evaluation	boundary	-	Do not include screenshot evidence in this request.
+evaluation	boundary	-	Only review the compression of the download response.
+evaluation	boundary	-	Pagar a renovação da assinatura de software.
+evaluation	boundary	-	Não alterar os atalhos de teclado do diálogo.
+regression	literal	usage	Report token usage by verdict.
+regression	paraphrase	usage	Break down model consumption by the owner's acceptance decision.
+regression	pt	usage	Mostrar consumo de tokens por parecer da entrega.
+regression	boundary	-	Compare the pricing of token usage by verdict.
+regression	boundary	-	Compare the prices of token usage by verdict.
