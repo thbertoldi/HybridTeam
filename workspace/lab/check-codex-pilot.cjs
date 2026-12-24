@@ -388,3 +388,81 @@ test('local curation keeps drafts separate from the catalog, task and other sess
   await page.getByText('Page unavailable').waitFor()
   assert.equal(await page.locator('a[href="#/curation"]').count(), 0)
 })
+
+test('only an explicitly chosen reviewed revision travels from memory to the next plan', async t => {
+  const task = detail('Succeeded', 5)
+  task.status.plan.adaptation = { memory: 'enabled' }
+  const { page, state, posts, button } = await studio(t, task)
+  Object.assign(state.session, { proposeCases: true, localMemory: true })
+  const writes = []
+  const row = {
+    item: 'example', revision: 1, digest: '1'.repeat(64), state: 'draft',
+    author: 'Receipt check', created: '2026-12-23T12:00:00Z',
+    origin: { task: 'usage', agent: 'patch-author', test: 'test_usage', evidence: digest },
+    document: { kind: 'Knowledge', name: 'fixture', version: '1.0.0', title: 'Count zeros', capability: '',
+      applies: 'Measuring tokens.', body: 'A reported zero is present.', exception: 'Missing data.', source: 'Synthetic' },
+    blocked: 'Awaiting owner evaluation', history: [], reviews: [],
+  }
+  await page.route(origin + '/api/memory**', async route => {
+    const req = route.request(), key = new URL(req.url()).pathname
+    if (req.method() === 'GET') {
+      if (key === '/api/memory') return route.fulfill({ json: [row] })
+      assert.equal(key, '/api/memory/references')
+      return route.fulfill({ json: row.state === 'approve' ?
+        [{ ...row.document, digest: row.digest, revision: row.revision, reviewedBy: 'operator' }] : [] })
+    }
+    const body = req.postDataJSON()
+    writes.push(body)
+    if (key === '/api/memory/save') {
+      assert.equal(body.previous, row.digest)
+      assert.equal(body.previousState, 'draft')
+      row.history = [structuredClone(row)]
+      Object.assign(row, { document: body.document, revision: 3, digest: '3'.repeat(64) })
+    } else {
+      assert.equal(key, '/api/memory/decision')
+      assert.deepEqual(body, { digest: row.digest, action: 'approve' })
+      row.state = body.action
+    }
+    return route.fulfill({ json: row })
+  })
+  await page.reload()
+  await page.getByRole('link', { name: 'Review memory suggestions' }).click()
+  const approve = button('Approve for local use')
+  await approve.waitFor()
+  assert.ok(await approve.isDisabled())
+  assert.match(await page.locator('.receipt').innerText(), /Awaiting owner evaluation/)
+  await page.getByText('Provenance & review history').click()
+  await page.getByText(digest, { exact: true }).waitFor()
+  for (const width of [1366, 390, 320]) await layout(page, width, 'pending-review')
+  row.blocked = ''
+  await button('Refresh').click()
+  await approve.click()
+  await button('Confirm approval').waitFor()
+  Object.assign(row, { revision: 2, digest: '2'.repeat(64) })
+  await button('Refresh').click()
+  await approve.waitFor()
+  assert.equal(await button('Confirm approval').count(), 0)
+  assert.equal(writes.length, 0)
+  await button('Edit draft').click()
+  await page.getByLabel('What should the team know?').fill('A known zero is present.')
+  await button('Preview draft').click()
+  await button('Save new revision').click()
+  await page.getByText('Revision saved locally.', { exact: false }).waitFor()
+  await approve.click()
+  await button('Confirm approval').click()
+  await button('Withdraw revision').waitFor()
+  assert.equal(writes.length, 2)
+  assert.equal(posts.length, 0)
+  state.task = detail('AwaitingConfirmation', 2)
+  await page.goto(origin + '/#/task/usage')
+  const picker = page.getByLabel('Reviewed reference (optional)')
+  await picker.locator('option').last().waitFor({ state: 'attached' })
+  assert.equal(await picker.inputValue(), '')
+  await picker.selectOption(row.digest)
+  await page.getByText('A known zero is present.').waitFor()
+  for (const width of [320, 390, 1366]) await layout(page, width, 'selected-reference')
+  await button('Confirm brief & plan').click()
+  await button('Rebuild configuration').waitFor()
+  assert.equal(posts.at(-1).body.referenceDigest, row.digest)
+  assert.equal(posts.length, 1)
+})

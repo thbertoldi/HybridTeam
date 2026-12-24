@@ -191,7 +191,7 @@ watch(route, focusContent, { flush: 'post' })
     <main ref="content" class="content" id="workspace-content" :aria-label="section" tabindex="-1">
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <KeepAlive v-if="localCuration">
-        <Curation v-if="route.page === 'curation'" />
+        <Curation v-if="route.page === 'curation'" :persistent="session.localMemory === true" :task="route.query.get('task')" />
       </KeepAlive>
       <Studio
         v-if="route.page === 'studio'"

@@ -21,6 +21,8 @@ from hybridteam_workspace.sources import Sources, activity_revision
 from hybridteam_workspace.store import now
 from lab.codex_review import ACCOUNT, NAMESPACE, CodexProject, catalog, verify_change
 
+from lab import pilot_memory
+
 REPO = "thbertoldi/HybridTeam"
 SITE = {
     "id": "github",
@@ -166,7 +168,12 @@ class PilotProject(CodexProject):
                         message="Interrupted run. Check the execution ID before any further call.",
                     )
                     self.write(db, task)
+            if self.memory:
+                pilot_memory.initialize(self, db)
         return self.sources
+
+    def register_memory(self, app, reader):
+        pilot_memory.register(app, self, reader)
 
     def close(self):
         self.pool.shutdown(wait=True)
@@ -194,6 +201,7 @@ class PilotProject(CodexProject):
         )
         return {
             "codexPilot": True,
+            "localMemory": self.memory,
             "codexRunEnabled": available,
             "codexScope": {key: self.scope[key] for key in ("project", "kind", "key")},
         }
@@ -224,7 +232,7 @@ class PilotProject(CodexProject):
         config["tasks"] = [{**row, "request": request, "brief": brief}]
         return worker.prepare(config, self.scope["baseCommit"], worker.CLI_VERSION)[row["name"]]
 
-    def source(self, db, task):
+    def source(self, db, task, *, historical=False):
         ann = task["metadata"]["annotations"]
         event = db.execute("SELECT * FROM activity WHERE id=?", (ann.get(PREFIX + "source"),)).fetchone()
         require(
@@ -234,7 +242,7 @@ class PilotProject(CodexProject):
             "This import changed. Start a task from the current activity.",
         )
         require(
-            event["kind"] == self.scope["kind"] and event["source_key"] == self.scope["key"],
+            historical or (event["kind"] == self.scope["kind"] and event["source_key"] == self.scope["key"]),
             "Only the GitHub activity in the local operator scope can start a task.",
             403,
         )
@@ -347,7 +355,7 @@ class PilotProject(CodexProject):
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             raise HTTPException(409, "The saved patch and execution receipt cannot be verified.") from exc
 
-    def compose(self, task, origin):
+    def compose(self, task, origin, db):
         spec, status = task["spec"], task["status"]
         require(
             spec["requirements"] == self.requirements,
@@ -361,6 +369,11 @@ class PilotProject(CodexProject):
                 409, "Check the scoped file, test and the single-line acceptance criterion."
             ) from exc
         plan = job.task["status"]["plan"]
+        ref = pilot_memory.reference(self, db, spec.get("referenceDigest"))
+        if ref:
+            plan["memoryReference"] = ref
+            job.prompt = worker.request(job.task, job.source)
+            plan["promptSha256"] = worker.sha(job.prompt)
         require(
             job.task["spec"]["requirements"]["materials"] == self.requirements["materials"],
             "Source file changed during planning.",
@@ -398,7 +411,7 @@ class PilotProject(CodexProject):
         elif fields.get("action") == "plan" and p in ("AwaitingConfirmation", "Planned"):
             spec.update(fields)
             with self.store.db() as db:
-                self.compose(task, self.origin(db, task))
+                self.compose(task, self.origin(db, task), db)
             status["confirmedAt"] = worker.now()
         elif "evaluation" in fields and p == "Succeeded" and not spec.get("evaluation"):
             self.verify_delivery(task)
@@ -412,8 +425,15 @@ class PilotProject(CodexProject):
         bump(task)
         with self.store.db(write=True) as db:
             self.read(db, name, data["metadata"])
+            if fields.get("action") == "plan":
+                self.check_reference(db, task)
             self.write(db, task)
         return task
+
+    def check_reference(self, db, task):
+        expected = task["status"]["plan"].get("memoryReference")
+        current = pilot_memory.reference(self, db, task["spec"].get("referenceDigest"))
+        require(expected == current, "The reference changed. Review the plan again.")
 
     def draft(self, task, **fields):
         from lab.pilot_lesson import draft
@@ -440,7 +460,8 @@ class PilotProject(CodexProject):
                 "This local scope has used its one run.",
             )
         old = deepcopy(status["plan"])
-        job = self.compose(task, self.origin_for(cfg, event))
+        with self.store.db() as db:
+            job = self.compose(task, self.origin_for(cfg, event), db)
         require(status["plan"] == old, "The plan inputs changed. Rebuild the plan before dispatch.")
         try:
             version = subprocess.check_output(
@@ -457,6 +478,7 @@ class PilotProject(CodexProject):
         execution = "ht-" + uuid4().hex
         with self.store.db(write=True) as db:
             fresh = self.read(db, name, meta)
+            self.check_reference(db, fresh)
             require(
                 phase(fresh) == "Planned"
                 and fresh["status"]["plan"] == old
@@ -493,6 +515,7 @@ class PilotProject(CodexProject):
             path.mkdir(mode=0o700)
             with self.store.db() as db:
                 current = self.read(db, name, task["metadata"])
+                self.check_reference(db, current)
                 require(
                     phase(current) == "Running"
                     and current["status"]["executionId"] == execution
@@ -514,3 +537,6 @@ class PilotProject(CodexProject):
             current = self.read(db, name)
             if phase(current) == "Running" and current["status"]["executionId"] == execution:
                 self.write(db, task)
+        if self.memory and phase(task) == "Succeeded":
+            with self.store.db(write=True) as db:
+                pilot_memory.capture(self, db, self.read(db, name))

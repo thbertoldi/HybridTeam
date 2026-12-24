@@ -121,7 +121,8 @@ def _check_patch(spec, plan, run):
     )
 
 
-def _verify(task):
+def verify_candidate(task):
+    """Verify the technical receipt without inferring an owner's decision."""
     require(task["apiVersion"] == API and task["kind"] == "EngineeringTask", "Expected an EngineeringTask.")
     meta, spec, status = task["metadata"], task["spec"], task["status"]
     plan, run = status["plan"], status["run"]
@@ -143,6 +144,13 @@ def _verify(task):
         "A current, successful local pilot task with memory enabled is required.",
     )
     annotations = meta["annotations"]
+    ref = plan.get("memoryReference") or {}
+    require(
+        ref.get("digest") == spec.get("referenceDigest") == run.get("referenceDigest")
+        and (not ref or re.fullmatch(HEX, ref["digest"]))
+        and run.get("referenceSha256") == (digest(ref) if ref else None),
+        "The receipt does not match the planned reference.",
+    )
     origin = plan["origin"]["revision"]
     require(
         re.fullmatch(HEX, origin)
@@ -156,6 +164,16 @@ def _verify(task):
         and status["executionId"] == run["executionId"],
         "The source, confirmed plan or execution does not match.",
     )
+    require(spec["requestedBy"] == "operator", "Expected the local operator's delivery.")
+    require(annotations.get(ATTACHMENTS, "") == "", "Pilot drafts cannot include attachment references.")
+    report = review(task, None)
+    require(not report["unavailable"] and report["digest"], "Missing delivery evidence.")
+    _check_patch(spec, plan, run)
+    return _pins(plan, run), report["digest"]
+
+
+def verify_acceptance(task, evidence):
+    spec, status = task["spec"], task["status"]
     assessment, recorded = spec["evaluation"], status["evaluation"]
     require(
         spec["requestedBy"] == recorded["by"] == "operator"
@@ -165,21 +183,17 @@ def _verify(task):
         and assessment["comment"] == recorded["comment"],
         "A matching local operator acceptance is required.",
     )
-    # The pilot has no attachment store. Reject references before recomputing the Studio review.
-    require(annotations.get(ATTACHMENTS, "") == "", "Pilot drafts cannot include attachment references.")
-    report = review(task, None)
     require(
-        not report["unavailable"] and report["digest"] and annotations.get(REVIEWED) == report["digest"],
+        task["metadata"]["annotations"].get(REVIEWED) == evidence,
         "The acceptance must cover the exact current evidence.",
     )
-    _check_patch(spec, plan, run)
-    return _pins(plan, run)
 
 
 def draft(task, *, opt_in, name, version, lesson, applicability, counterexample):
     require(opt_in is True, "Case capture requires explicit opt-in.")
     try:
-        pins = _verify(task)
+        pins, evidence = verify_candidate(task)
+        verify_acceptance(task, evidence)
     except InvalidDraft:
         raise
     except (KeyError, TypeError, AttributeError, ValueError, IndexError, RecursionError):

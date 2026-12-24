@@ -108,6 +108,7 @@ class TaskAction(Input):
     comment: str = Field(default="", max_length=3000)
     evidenceDigest: str | None = Field(default=None, pattern=HEX)
     planDigest: str | None = Field(default=None, pattern=HEX)
+    referenceDigest: str | None = Field(default=None, pattern=HEX)
 
 
 class ActivityRevision(Input):
@@ -246,6 +247,9 @@ def create_app(*, pilot=None):
     def reader(user=Depends(session)):
         rancher.require(user["token"], "list", "engineeringtasks")
         return user
+
+    if pilot is not None and pilot.memory:
+        pilot.register_memory(app, reader)
 
     def curator(user=Depends(reader)):
         rancher.require_source_manager(user["token"])
@@ -453,6 +457,8 @@ def create_app(*, pilot=None):
         p = phase(t)
         if body.planDigest and (pilot is None or body.action != "run"):
             raise HTTPException(422, "A local plan digest is only valid for a local Codex run.")
+        if body.referenceDigest and (pilot is None or not pilot.memory or body.action != "plan"):
+            raise HTTPException(422, "Only a local memory-enabled plan can include this reference.")
         if body.action == "reply" and p == "Clarifying" and body.answer:
             fields = {
                 "action": "elicit",
@@ -477,6 +483,8 @@ def create_app(*, pilot=None):
                 "requirements": req,
                 "planRevision": spec.get("planRevision", 0) + 1,
             }
+            if pilot is not None and pilot.memory:
+                fields["referenceDigest"] = body.referenceDigest
             offer_id = (status.get("caseSuggestion") or {}).get("id")
             if body.caseDecision:
                 if p != "AwaitingConfirmation" or body.caseDecision.suggestionId != offer_id:

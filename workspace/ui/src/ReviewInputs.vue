@@ -17,6 +17,7 @@ function snapshot(item) {
   }
   if (item.field === 'brief') return spec.brief || status.brief
   if (item.field === 'request') return spec.request
+  if (item.field === 'memoryReference') return JSON.stringify(status.plan.memoryReference, null, 2)
   return req[item.field === 'suppliedReport' ? 'report' : item.field]
 }
 </script>

@@ -136,6 +136,29 @@ def delivery_inputs(task, matched):
                 "detail": "Retained pins · " + ", ".join(plan["adaptation"].get("retained") or []),
             }
         )
+    reference = plan.get("memoryReference")
+    if isinstance(reference, dict) and _valid_hex(reference.get("digest"), 64):
+        checksum = digest(reference)
+        role = "planned"
+        if spec.get("referenceDigest") != reference["digest"]:
+            role = "mismatch"
+        elif run.get("referenceDigest") or run.get("referenceSha256"):
+            matches = (
+                run.get("referenceDigest") == reference["digest"]
+                and run.get("referenceSha256") == checksum
+                and _valid_hex(plan.get("promptSha256"), 64)
+                and run.get("promptSha256") == plan["promptSha256"]
+            )
+            role = "sent" if matches else "mismatch"
+        rows.append(
+            {
+                "label": "Reviewed reference",
+                "detail": f"{reference.get('title')} · R{reference.get('revision')}",
+                "field": "memoryReference",
+                "role": role,
+                "sha256": checksum,
+            }
+        )
     fields = [
         ("request", "Original request", spec.get("request")),
         ("brief", "Confirmed brief", spec.get("brief") or status.get("brief")),

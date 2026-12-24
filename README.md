@@ -14,7 +14,7 @@ Explore the Studio with synthetic project data. [Sign in](docs/images/login-desk
 
 ## Try it
 
-**To work on HybridTeam itself**, [start a local Studio pilot](docs/studio-codex.md). Import a GitHub issue or commit, confirm the task and inspect the exact file, skills and test before dispatch. Review the proposed diff alongside the independent check and token usage. Planning is the default. For two independent files, the [Codex batch tool](docs/codex-work.md) supports parallel requests and a read-only review workspace.
+**To work on HybridTeam itself**, [start a local Studio pilot](docs/studio-codex.md). Import a GitHub issue or commit, confirm the task and inspect the exact file, skills and test before dispatch. Review the proposed diff alongside the independent check and token usage. With local memory enabled, [review a suggested skill or project note](docs/studio-codex.md#curate-skills-and-knowledge-locally) and choose an approved revision in a later brief. Planning is the default. For two independent files, the [Codex batch tool](docs/codex-work.md) supports parallel requests and a read-only review workspace.
 
 **To try Studio without a cluster**, [build a local preview](docs/studio-package.md) with `./tools/package-preview.sh --with-studio ../hybridteam-preview`. In the extracted Studio directory, run `./studio smoke` to check the API, web assets and anonymous access restrictions. Run `./studio preview` and open the printed URL to see the sign-in page. Working with project data requires a configured Rancher connection.
 

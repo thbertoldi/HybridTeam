@@ -94,7 +94,7 @@ def main():
         "--allow-one-run", action="store_true", help="Permit one Codex turn for this scope in this directory."
     )
     parser.add_argument(
-        "--lessons", action="store_true", help="Permit unsigned lesson export after explicit assessment."
+        "--lessons", action="store_true", help="Enable private project memory and reviewed Case draft export."
     )
     parser.add_argument("--port", type=int, default=0)
     args = parser.parse_args()

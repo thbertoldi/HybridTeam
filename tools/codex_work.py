@@ -270,6 +270,9 @@ def work(job, path, *, execution_id=None):
     step = "Codex invocation"
     try:
         proposal, usage = execute(job.prompt, run["model"], profile["settings"]["effort"])
+        if plan.get("memoryReference"):
+            run["referenceDigest"] = plan["memoryReference"]["digest"]
+            run["referenceSha256"] = digest(plan["memoryReference"])
         run.update(
             usage=usage,
             skills=[

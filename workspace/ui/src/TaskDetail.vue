@@ -17,6 +17,7 @@ import Status from './Status.vue'
 import CaseDraft from './CaseDraft.vue'
 import CodexScope from './CodexScope.vue'
 import DeliveryReview from './DeliveryReview.vue'
+import ReviewedReference from './ReviewedReference.vue'
 const props = defineProps({ id: String, session: Object })
 const emit = defineEmits(['codex-dispatched'])
 const task = ref(null),
@@ -49,6 +50,26 @@ const addingEvidence = ref(false)
 const editable = computed(
   () => canEdit.value && ['AwaitingConfirmation', 'Blocked', 'Planned'].includes(phase.value)
 )
+const memory = computed(() => pilot.value && props.session.localMemory === true && props.session.proposeCases === true)
+const referenceDigest = ref('')
+const references = ref([])
+const referenceError = ref('')
+const loadingReferences = ref(false)
+const selected = computed(() => references.value.find(r => r.digest === referenceDigest.value))
+const unavailable = computed(() => memory.value && !!referenceDigest.value && !selected.value)
+async function refreshReferences() {
+  if (!memory.value || loadingReferences.value) return
+  loadingReferences.value = true
+  referenceError.value = ''
+  try {
+    references.value = await api('memory/references')
+  } catch (e) {
+    references.value = []
+    referenceError.value = e.message
+  } finally {
+    loadingReferences.value = false
+  }
+}
 const canDraft = computed(() =>
   props.session.proposeCases === true && phase.value === 'Succeeded' &&
   status.value.evaluation?.verdict === 'accepted' && status.value.classification === 'engineering' &&
@@ -70,7 +91,9 @@ const overLimit = computed(() => pilot.value
     /[\r\n]/.test(proposedBrief.value.acceptance)
   : proposedBrief.value.acceptance?.length > 3000)
 function buildPlan() {
+  if (unavailable.value) return
   const fields = { brief: proposedBrief.value, requirements: requirements.value }
+  if (memory.value && referenceDigest.value) fields.referenceDigest = referenceDigest.value
   if (phase.value === 'AwaitingConfirmation' && offer.value && choice.value) {
     if (choice.value === 'add' && !extraCheck.value.trim()) return
     const decision = choice.value === 'dismiss' ? 'dismissed'
@@ -97,6 +120,7 @@ function briefFor(task) {
   return draft
 }
 const dirty = computed(() => task.value && (
+  (memory.value && referenceDigest.value !== (task.value.spec.referenceDigest || '')) ||
   JSON.stringify(brief.value) !== JSON.stringify(briefFor(task.value)) ||
   JSON.stringify(requirements.value) !== JSON.stringify(inputsFor(task.value))))
 const parsed = computed(() => {
@@ -142,7 +166,9 @@ function assign(t, force = false) {
     extraCheck.value = t.status?.caseSuggestion?.acceptance || ''
     if (t.spec.brief || t.status?.brief) brief.value = briefFor(t)
     requirements.value = inputsFor(t)
+    referenceDigest.value = t.spec.referenceDigest || ''
     formKey = key
+    if (editable.value) refreshReferences()
   }
 }
 async function refresh() {
@@ -249,9 +275,14 @@ async function change(action, fields = {}) {
       <button v-if="pilot && canEvaluate" type="button" class="btn assess" @click="focusSection('owner-evaluation')">
         Owner evaluation
       </button>
+      <a v-if="memory && phase === 'Succeeded' && plan?.adaptation?.memory === 'enabled'"
+        class="btn" :href="'#/curation?task=' + encodeURIComponent(id)">Review memory suggestions</a>
     </header>
+    <ReviewedReference v-if="pilot && plan?.memoryReference" :entry="plan.memoryReference"
+      :sent="task.deliveryReview?.inputs?.some(item => item.field === 'memoryReference' && item.role === 'sent')"
+      :planned="true" />
     <CodexScope v-if="pilot && phase === 'Planned' && plan" :plan="plan" :enabled="session.codexRunEnabled !== false"
-      :allowed="canEdit" :busy="busy" :dirty="dirty" :sending="sending"
+      :allowed="canEdit" :busy="busy || unavailable || (loadingReferences && !!referenceDigest)" :dirty="dirty" :sending="sending"
       @run="change('run', { planDigest: $event })" />
     <p v-if="pilot && phase === 'Running'" id="codex-running" role="status" tabindex="-1" class="notice">
       The local operator is running the Codex plan.
@@ -410,6 +441,21 @@ async function change(action, fields = {}) {
             <template v-if="pilot">
               <p v-if="overLimit" id="criterion-error" class="error" role="alert">Keep each field within 1,500 characters and the criterion on one line.</p>
               <p class="meta">The local operator selected the file, skills and executor profile.</p>
+              <template v-if="memory">
+                <label>Reviewed reference (optional)
+                  <select v-model="referenceDigest" :disabled="busy || loadingReferences">
+                    <option value="">No reference</option>
+                    <option v-if="unavailable" :value="referenceDigest" disabled>Previous choice unavailable</option>
+                    <option v-for="ref in references" :key="ref.digest" :value="ref.digest">{{ ref.kind }} · {{ ref.title }} · R{{ ref.revision }}</option>
+                  </select>
+                </label>
+                <p v-if="referenceError" class="error" role="alert">{{ referenceError }}</p>
+                <p v-if="loadingReferences" class="meta">Checking project memory…</p>
+                <p v-else-if="unavailable" role="alert" class="error">Choose a current revision or No reference and rebuild the plan.</p>
+                <p v-else-if="!references.length" class="meta">No approved revisions are available. You can continue without one.</p>
+                <ReviewedReference v-if="selected" :entry="selected" />
+                <div><button type="button" class="text-btn" :disabled="busy || loadingReferences" @click="refreshReferences">Refresh references</button></div>
+              </template>
             </template>
             <template v-else-if="requirements.source === 'brief'">
               <label>Supporting material (optional)
@@ -456,7 +502,7 @@ async function change(action, fields = {}) {
               ><input type="checkbox" v-model="requirements.includeMarker" /> Include the exact evidence
               marker</label>
             </template>
-            <button class="btn primary" :disabled="busy || overLimit || (choice === 'add' && !extraCheck.trim())">
+            <button class="btn primary" :disabled="busy || unavailable || overLimit || (choice === 'add' && !extraCheck.trim())">
               {{ plan ? 'Rebuild configuration' : 'Confirm brief & plan' }}<ArrowRight :size="16" />
             </button>
           </form>

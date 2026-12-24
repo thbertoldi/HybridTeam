@@ -14,7 +14,9 @@ from uuid import uuid4
 
 import httpx
 from fastapi.testclient import TestClient
+from hybridteam_workspace.delivery_inputs import delivery_inputs
 from lab.codex_pilot import application
+from lab.pilot_memory import suggestions
 from lab.pilot_project import REPO, PilotProject, worker
 
 ORIGIN = "http://127.0.0.6:4321"
@@ -296,3 +298,195 @@ class StudioDispatch(unittest.TestCase):
                 comment="Fixture",
                 evidenceDigest=task["deliveryReview"]["digest"],
             )
+
+    def suggestions(self):
+        for _ in range(100):
+            records = self.get("memory")
+            if records:
+                return records
+            time.sleep(0.01)
+        self.fail("Expected saved suggestions")
+
+    def pin(self, task, digest, expected=200):
+        return self.act(
+            task,
+            "plan",
+            expected,
+            brief=task["spec"]["brief"],
+            requirements=task["spec"]["requirements"],
+            referenceDigest=digest,
+        )
+
+    def decide(self, entry, action="approve", expected=200):
+        return self.post("memory/decision", expected, digest=entry["digest"], action=action)
+
+    def evaluate_fixture(self, task, verdict="accepted"):
+        return self.act(
+            task,
+            "evaluate",
+            evidenceDigest=task["deliveryReview"]["digest"],
+            verdict=verdict,
+            comment="A private fixture comment",
+        )
+
+    def test_proposals_survive_restart_but_do_not_imply_acceptance(self):
+        with self.studio():
+            task = self.finish(self.plan())
+            records = self.suggestions()
+            self.assertCountEqual([r["document"]["kind"] for r in records], ["Skill", "Knowledge"])
+            self.assertEqual(self.get("memory/references"), [])
+            for entry in records:
+                self.assertEqual(entry["origin"]["evidence"], task["deliveryReview"]["digest"])
+                self.assertEqual(entry["origin"]["execution"], task["status"]["executionId"])
+                self.assertTrue(entry["blocked"])
+                self.decide(entry, expected=409)
+                for value in (
+                    "Fixture revise-code",
+                    "count = 0",
+                    "Report zero",
+                    "Preserve zero.",
+                    "https://",
+                ):
+                    self.assertNotIn(value, json.dumps(entry))
+            self.evaluate_fixture(task, "needs-work")
+            self.decide(records[0], expected=409)
+            self.decide(records[1], "dismiss")
+        with self.studio():
+            latest = self.get("memory")
+            self.assertEqual([r["digest"] for r in latest], [r["digest"] for r in records])
+            self.assertEqual(latest[1]["state"], "dismiss")
+            self.assertEqual(self.get("memory/references"), [])
+            self.assertNotIn("private fixture comment", json.dumps(latest))
+            self.post("logout")
+            self.assertEqual(self.client.get("/api/memory").status_code, 401)
+
+    def test_an_unrecognized_check_cannot_claim_specific_semantics(self):
+        origin = {
+            "file": "workspace/hybridteam_workspace/metrics.py",
+            "test": "test_verdict_tokens",
+            "testDigest": "1" * 64,
+            "execution": "ht-" + "a" * 32,
+            "base": "2" * 40,
+            "candidate": "3" * 64,
+        }
+        generic = list(suggestions(origin))
+        self.assertIn("failed an assertion", generic[1]["body"])
+        self.assertNotIn("stale verdict", str(generic))
+        origin["testDigest"] = "a8a84cf9791b9b39376b9978c06e9be8103c8da8b440cfe9123def4f97ea0971"
+        self.assertIn("stale verdict", str(list(suggestions(origin))))
+
+    def test_version_and_disposition_are_checked_again_for_every_use(self):
+        with self.studio():
+            task = self.finish(self.plan())
+            old = self.suggestions()[0]
+            self.evaluate_fixture(task)
+            self.assertEqual(self.get("memory/references"), [])
+            approved = self.decide(old)
+            self.assertEqual(approved["reviews"][0]["actor"], "operator")
+            self.decide(old, expected=409)
+            fields = {
+                "document": {**old["document"], "body": "Check zero separately from a missing value."},
+                "previous": old["digest"],
+                "previousState": "draft",
+            }
+            self.post("memory/save", 409, **fields)
+            fields["previousState"] = "approve"
+            revised = self.post("memory/save", **fields)
+            self.assertEqual(revised["origin"], old["origin"])
+            self.assertEqual(revised["revision"], 2)
+            self.assertEqual(revised["history"][0]["document"], old["document"])
+            self.assertEqual(revised["history"][0]["reviews"], approved["reviews"])
+            self.assertEqual(revised["state"], "draft")
+            self.post("memory/save", 409, **fields)
+            self.decide(old, expected=409)
+            self.assertEqual(self.get("memory/references"), [])
+            after = self.plan()
+            self.pin(after, old["digest"], 409)
+            self.pin(after, revised["digest"], 409)
+            self.decide(revised)
+            self.pin(after, revised["digest"])
+            self.decide(revised, "withdraw")
+            self.assertEqual(self.get("memory/references"), [])
+        with self.studio():
+            notes = self.get("memory")
+            self.assertEqual(len(notes), 2)
+            self.assertEqual(notes[0]["state"], "withdraw")
+            self.assertEqual(len(notes[0]["reviews"]), 2)
+
+    def test_explicit_reuse_affects_the_follow_up_prompt_and_receipt_only(self):
+        with self.studio():
+            source = self.finish(self.plan())
+            self.evaluate_fixture(source)
+            entry = self.decide(self.suggestions()[0])
+        # Separate synthetic allowance for the next task. Never clear a used grant.
+        self.scope.write_text(json.dumps(dict(json.loads(self.scope.read_text()), name="another-task")))
+        with self.studio():
+            next_task = self.plan()
+            self.assertNotIn("memoryReference", next_task["status"]["plan"])
+            pinned = self.pin(next_task, entry["digest"])
+            self.assertNotEqual(
+                next_task["status"]["plan"]["promptSha256"], pinned["status"]["plan"]["promptSha256"]
+            )
+            self.assertEqual(pinned["status"]["plan"]["memoryReference"], self.get("memory/references")[0])
+            done = self.finish(pinned)
+            prompt = self.execute.call_args.args[0]
+            self.assertIn(entry["document"]["body"].splitlines()[0], prompt)
+            self.assertNotIn("private fixture comment", prompt)
+            self.assertNotIn(entry["origin"]["execution"], prompt)
+            self.assertEqual(done["status"]["run"]["referenceDigest"], entry["digest"])
+
+            def reference_role(rows):
+                return next(r["role"] for r in rows if r.get("field") == "memoryReference")
+
+            self.assertEqual(reference_role(done["deliveryReview"]["inputs"]), "sent")
+            self.assertEqual(reference_role(delivery_inputs(done, False)), "planned")
+            done["status"]["plan"]["memoryReference"]["body"] = "An intervening change"
+            self.assertEqual(reference_role(delivery_inputs(done, True)), "mismatch")
+            self.assertEqual(done["status"]["run"]["toolCalls"], [])
+            self.assertEqual(done["status"]["plan"]["components"], next_task["status"]["plan"]["components"])
+
+    def test_source_changes_and_withdrawal_stop_reuse_before_claim(self):
+        with self.studio():
+            task = self.finish(self.plan())
+            self.evaluate_fixture(task)
+            entry = self.decide(self.suggestions()[0])
+        self.scope.write_text(json.dumps(dict(json.loads(self.scope.read_text()), name="followup")))
+        with self.studio():
+            next_task = self.pin(self.plan(), entry["digest"])
+            path = self.state / "runs" / task["metadata"]["name"] / "change.patch"
+            original = path.read_bytes()
+            path.write_bytes(b"changed")
+            self.assertFalse(self.get("memory/references"))
+            self.act(next_task, "run", 409)
+            path.write_bytes(original)
+            self.before_response = lambda: self.decide(entry, "withdraw")
+            self.act(next_task, "run", 409)
+            self.assertTrue(self.get("session")["codexRunEnabled"])
+            self.execute.assert_called_once()
+
+    def test_manual_draft_privacy_scope_and_mode(self):
+        doc = {
+            "kind": "Knowledge",
+            "title": "Example",
+            "name": "example",
+            "version": "1.0.0",
+            "applies": "Local example",
+            "exception": "Other projects",
+            "source": "Release log",
+            "body": "Keep zero.",
+        }
+        with self.studio():
+            for invalid in ("", "Bearer private", "https://example.invalid", "a@b", "x" * 4100):
+                self.post("memory/save", 422, document={**doc, "body": invalid})
+            self.post("memory/save", 422, document=doc, origin={"task": "other"})
+            self.post("memory/save", 422, document=doc, approved=True)
+            saved = self.post("memory/save", document=doc)
+            self.post("memory/save", 409, document=doc)
+            self.assertIsNone(saved["origin"])
+            self.assertFalse(self.get("memory/references"))
+        with self.studio(memory=False):
+            self.assertEqual(self.client.get("/api/memory").status_code, 404)
+            self.pin(self.plan(), saved["digest"], 422)
+            self.finish(self.plan())
+        with self.studio():
+            self.assertEqual(len(self.get("memory")), 1)

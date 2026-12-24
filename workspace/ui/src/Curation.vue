@@ -1,13 +1,13 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onActivated, ref } from 'vue'
 import { ArrowUpRight, BookOpen, Download, FileCode2, LockKeyhole, Plus } from 'lucide-vue-next'
-import { api, catalogLink, label, useAction } from './shared.js'
+import { api, catalogLink, label, taskLink, useAction, when } from './shared.js'
 
+const props = defineProps({ persistent: Boolean, task: String })
 const skills = ref([])
-const { act, error } = useAction()
-onMounted(() => act(async () => {
-  skills.value = (await api('catalog')).filter(item => item.spec.category === 'Skill')
-}))
+const { act, busy, error } = useAction()
+const message = ref('')
+const states = { approve: 'Approved locally', draft: 'Pending review', dismiss: 'Dismissed', withdraw: 'Withdrawn' }
 
 // Examples from versioned project code. No conversation, task or provider memory enters a draft.
 const revision = '09dcec7ca96e662cbe3f15434fa6ce0764d7b243'
@@ -33,10 +33,64 @@ const index = ref(0)
 const draft = computed(() => drafts.value[index.value])
 const isSkill = computed(() => draft.value.kind === 'Skill')
 const preview = ref(false)
+const saved = computed(() => draft.value._saved)
+const counts = computed(() => drafts.value.filter(item => item._saved).length)
+const source = computed(() => saved.value?.origin)
+const changed = item => !item._saved || Object.entries(item._saved.document).some(([k,v]) => item[k] !== v)
+const pending = ref('')
+let initialized = false
+
+function load() {
+  pending.value = ''
+  act(async () => {
+    const items = await api('catalog')
+    skills.value = items.filter(item => item.spec.category === 'Skill')
+    if (!props.persistent) return
+    const entries = await api('memory')
+    const previous = draft.value
+    for (const row of entries) {
+      const existing = drafts.value.find(d => d._saved?.item === row.item)
+      if (existing && changed(existing)) {
+        if (row.digest !== existing._saved.digest || row.state !== existing._saved.state)
+          message.value = 'An edited item changed elsewhere. Download your edits before reloading.'
+        continue
+      }
+      if (existing) Object.assign(existing, row.document, { _saved: row })
+      else drafts.value.splice(counts.value, 0, { ...row.document, _saved: row })
+    }
+    const match = props.task && drafts.value.findIndex(d => d._saved?.origin?.task === props.task)
+    if (props.task && match >= 0 && previous._saved?.origin?.task !== props.task) select(match)
+    else if (!initialized && entries.length) select(0)
+    else index.value = drafts.value.indexOf(previous)
+    initialized = true
+  })
+}
+onActivated(load)
+
+function store(action) {
+  const current = draft.value
+  const { _saved, ...document } = current
+  message.value = ''
+  act(async () => {
+    const updated = action === 'save'
+      ? await api('memory/save', { document, previous: _saved?.digest, previousState: _saved?.state })
+      : await api('memory/decision', { digest: _saved.digest, action })
+    Object.assign(current, updated.document, { _saved: updated })
+    if (!_saved) {
+      drafts.value.splice(drafts.value.indexOf(current), 1)
+      drafts.value.unshift(current)
+      index.value = 0
+    }
+    pending.value = ''
+    preview.value = true
+    message.value = action === 'save' ? 'Revision saved locally. Review it before reuse.' : states[updated.state]
+  })
+}
 
 function select(i) {
   index.value = i
-  preview.value = false
+  preview.value = Boolean(saved.value && !changed(draft.value))
+  pending.value = message.value = error.value = ''
 }
 function add(kind) {
   drafts.value.push({ kind, title: '', name: '', version: '1.0.0', capability: '',
@@ -77,7 +131,8 @@ const problem = computed(() => {
     .every(value => value.trim())) return 'Complete all fields before previewing.'
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(d.name) || d.name.length > 63) return 'Use a short lowercase ID with single hyphens between words.'
   if (skills.value.some(entry => entry.name === d.name)) return 'Give your variant a distinct ID from the profile skill.'
-  if (drafts.value.some((item, i) => i !== index.value && item.name === d.name && item.version === d.version))
+  if (drafts.value.some((item, i) => i !== index.value && (!d._saved || item._saved) &&
+    item.name === d.name && item.version === d.version))
     return 'Another local draft has this ID and version.'
   if (!/^\d+\.\d+\.\d+$/.test(d.version)) return 'Use a version such as 1.0.0.'
   if (isSkill.value && (/[<>]/.test(d.applies) || !/^[a-z][a-z0-9.-]*$/.test(d.capability)))
@@ -99,28 +154,40 @@ const catalog = computed(() => {
 <template>
   <header class="page-title">
     <h1>Skills &amp; <em>knowledge</em></h1>
-    <p>Decide which practices and facts are worth sharing. Start from a project example or write your own.</p>
+    <p v-if="persistent">Review suggestions from completed work. Select an approved revision when planning a new task.</p>
+    <p v-else>Decide which practices and facts are worth sharing. Start from a project example or write your own.</p>
   </header>
   <div class="curation">
     <div class="library">
       <section class="panel">
-        <h2>Local drafts</h2>
-        <button v-for="(item, i) in drafts" :key="i" class="choice" :aria-pressed="index === i" @click="select(i)">
-          <component :is="item.kind === 'Skill' ? FileCode2 : BookOpen" :size="18" aria-hidden="true" />
-          <span><small>{{ item.kind }} · {{ item.version }}</small>{{ item.title || 'Untitled draft' }}</span>
-        </button>
+        <div v-if="persistent" class="section-header">
+          <h2>Project memory</h2>
+          <button class="text-btn" :disabled="busy" @click="load">Refresh</button>
+        </div>
+        <h2 v-else>Local drafts</h2>
+        <p v-if="persistent && !counts" class="meta">No saved revisions yet.</p>
+        <p v-if="persistent && task && !busy && !drafts.some(d => d._saved?.origin?.task === task)" class="meta">No verified suggestions are available for this delivery.</p>
+        <template v-for="(item, i) in drafts" :key="i">
+          <h3 v-if="persistent && i === counts" class="examples">Examples &amp; unsaved drafts</h3>
+          <button class="choice" :aria-pressed="index === i" :disabled="busy" @click="select(i)">
+            <component :is="item.kind === 'Skill' ? FileCode2 : BookOpen" :size="18" aria-hidden="true" />
+            <span><small>{{ item.kind }} · {{ item.version }}</small>{{ item.title || 'Untitled draft' }}
+              <small v-if="item._saved">R{{ item._saved.revision }} · {{ changed(item) ? 'Unsaved changes' :
+                (item._saved.state === 'approve' && item._saved.blocked ? 'Unavailable' : states[item._saved.state]) }}</small>
+            </span>
+          </button>
+        </template>
         <div class="actions">
-          <button class="btn" @click="add('Skill')"><Plus :size="15" />Skill</button>
-          <button class="btn" @click="add('Knowledge')"><Plus :size="15" />Knowledge</button>
+          <button class="btn" :disabled="busy" @click="add('Skill')"><Plus :size="15" />Skill</button>
+          <button class="btn" :disabled="busy" @click="add('Knowledge')"><Plus :size="15" />Knowledge</button>
         </div>
       </section>
       <section class="panel">
         <h2>Profile skills</h2>
-        <p v-if="error" role="alert">{{ error }}</p>
         <div v-for="entry in skills" :key="entry.name" class="profile">
           <a :href="catalogLink(entry.name)" class="profile-link">{{ label(entry) }} · {{ entry.spec.version }}
             <ArrowUpRight :size="14" aria-hidden="true" /></a>
-          <button v-if="entry.spec.settings?.instructions" type="button" class="text-btn" @click="adapt(entry)"
+          <button v-if="entry.spec.settings?.instructions" :disabled="busy" type="button" class="text-btn" @click="adapt(entry)"
             :aria-label="'Adapt a copy of ' + label(entry)">Adapt a copy</button>
         </div>
         <p class="meta">Copies leave the profile unchanged. A task’s Inputs show what reached its executor.</p>
@@ -136,7 +203,34 @@ const catalog = computed(() => {
         <h2>{{ isSkill ? 'Skill' : 'Knowledge' }} draft</h2>
         <span class="badge"><LockKeyhole :size="13" /> Local only</span>
       </div>
-      <p class="meta">Edits stay in this tab until reload or sign-out. Download to keep them. Use shareable text only.</p>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-if="message" role="status" class="notice">{{ message }}</p>
+      <div v-if="saved" class="receipt">
+        <strong>Revision {{ saved.revision }} · {{ states[saved.state] }}</strong>
+        <p>{{ saved.author }} · {{ when(saved.created) }}</p>
+        <template v-if="source">
+          <a :href="taskLink(source.task)">Open source delivery <ArrowUpRight :size="14" /></a>
+          <p>{{ source.agent }} · {{ source.test }}</p>
+          <p>Original assertion failed · Candidate passed</p>
+        </template>
+        <p v-if="saved.blocked" class="blocked">{{ saved.blocked }}. Unavailable for reuse.</p>
+        <details>
+          <summary>Provenance &amp; review history</summary>
+          <p class="hash">Revision digest · {{ saved.digest }}</p>
+          <dl v-if="source" class="hash">
+            <template v-for="(v,k) in source" :key="k"><dt>{{ k }}</dt><dd>{{ typeof v === 'object' ? JSON.stringify(v) : v }}</dd></template>
+          </dl>
+          <p v-for="review in saved.reviews" :key="review.action">{{ states[review.action] }} · {{ review.actor }} · {{ when(review.created) }}</p>
+          <details v-for="row in saved.history" :key="row.digest">
+            <summary>Revision {{ row.revision }} · {{ states[row.state || 'draft'] }} · {{ row.author }}</summary>
+            <p>{{ when(row.created) }} · {{ row.digest }}</p>
+            <p v-for="review in row.reviews" :key="review.action">{{ states[review.action] }} · {{ review.actor }} · {{ when(review.created) }}</p>
+            <pre tabindex="0">{{ JSON.stringify(row.document, null, 2) }}</pre>
+          </details>
+        </details>
+      </div>
+      <p v-if="persistent && (!saved || !preview)" class="meta">Save a private revision to keep edits after reload. Use shareable text only.</p>
+      <p v-else-if="!persistent" class="meta">Edits stay in this tab until reload or sign-out. Download to keep them. Use shareable text only.</p>
       <form v-if="!preview" :key="index" class="stack-form" @submit.prevent="preview = !problem">
         <label>Title<input v-model="draft.title" required maxlength="160" /></label>
         <div class="identifiers">
@@ -158,9 +252,28 @@ const catalog = computed(() => {
       <div v-else class="preview">
         <pre tabindex="0" aria-label="Draft preview">{{ markdown }}</pre>
         <p v-if="isSkill">The catalog file is disabled and requires review. No skill is installed or added to a plan here.</p>
-        <p v-else>Review the note and publish it to an authorized project source before connecting it to an agent.</p>
+        <p v-else>Only a reviewed revision can be selected locally. Publishing to a shared project requires separate review.</p>
+        <div v-if="persistent" class="review">
+          <template v-if="changed(draft)">
+            <p v-if="saved">Saving a new revision removes the previous revision from future plans.</p>
+            <button class="btn primary" :disabled="busy" @click="store('save')">{{ saved ? 'Save new revision' : 'Save private revision' }}</button>
+          </template>
+          <template v-else-if="pending">
+            <p v-if="pending === 'approve'">Allow this exact text as optional background for a future local Codex task? It will only be sent when explicitly selected.</p>
+            <p v-else>Keep the revision in history and exclude it from future plans?</p>
+            <div class="actions">
+              <button class="btn primary" :disabled="busy" @click="store(pending)">Confirm {{ pending === 'approve' ? 'approval' : pending === 'dismiss' ? 'dismissal' : 'withdrawal' }}</button>
+              <button class="btn" :disabled="busy" @click="pending = ''">Cancel</button>
+            </div>
+          </template>
+          <div v-else-if="saved.state === 'draft'" class="actions">
+            <button class="btn primary" :disabled="busy || Boolean(saved.blocked)" @click="pending = 'approve'">Approve for local use</button>
+            <button class="btn" :disabled="busy" @click="pending = 'dismiss'">Dismiss</button>
+          </div>
+          <button v-else-if="saved.state === 'approve'" class="btn" :disabled="busy" @click="pending = 'withdraw'">Withdraw revision</button>
+        </div>
         <div class="actions">
-          <button class="btn" @click="preview = false">Edit draft</button>
+          <button class="btn" :disabled="busy" @click="preview = false; pending = ''; message = ''">Edit draft</button>
           <a class="btn primary" :href="'data:text/markdown;charset=utf-8,' + encodeURIComponent(markdown)"
             :download="isSkill ? 'SKILL.md' : draft.name + '.md'"><Download :size="15" />
             {{ isSkill ? 'Download SKILL.md' : 'Download note' }}</a>
@@ -193,6 +306,15 @@ const catalog = computed(() => {
 .editor .stack-form, .identifiers { gap: 14px }
 .identifiers { display: grid; grid-template-columns: minmax(0, 1fr) minmax(92px, 24%) }
 .preview pre { white-space: pre-wrap; font-size: .88rem; line-height: 1.6; max-height: none }
+.receipt { background: var(--subtle); padding: 15px 18px; border-radius: 11px; line-height: 1.55; font-size: .9rem; margin-block: 14px; overflow-wrap: anywhere }
+.receipt p { margin: 4px 0 }
+.receipt a, .receipt summary { color: var(--accent); font-weight: 650; display: inline-block; padding-block: 6px }
+.receipt summary { display: list-item }
+.receipt .blocked { font-weight: 650; color: var(--warning) }
+.hash { font: .81rem/1.5 monospace; overflow-wrap: anywhere }
+.hash dd { margin: 0 0 5px; color: var(--muted) }
+.review { margin: 12px 0; padding-bottom: 14px; border-bottom: 1px solid var(--line) }
+.examples { margin: 20px 0 8px; font-size: .93rem; color: var(--muted) }
 @media (max-width: 950px) {
   .curation { grid-template-columns: minmax(0,1fr); gap: 16px }
   .library { display: contents }

@@ -1,0 +1,419 @@
+"""Curation for a single private Studio project. A suggestion never grants permission."""
+
+import json
+import re
+from datetime import UTC, datetime
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import Depends, HTTPException
+from hybridteam_workspace.draft_case import SENSITIVE, InvalidDraft
+from hybridteam_workspace.evidence import HEX, fingerprint
+from hybridteam_workspace.rancher import phase
+from lab.codex_review import ACCOUNT
+from lab.pilot_lesson import verify_acceptance, verify_candidate
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Document(Strict):
+    kind: Literal["Skill", "Knowledge"]
+    name: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=63)
+    title: str = Field(min_length=1, max_length=160)
+    version: str = Field(pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$", max_length=32)
+    capability: str = Field(default="", max_length=160)
+    applies: str = Field(min_length=1, max_length=512)
+    body: str = Field(min_length=1, max_length=4096)
+    exception: str = Field(min_length=1, max_length=512)
+    source: str = Field(min_length=1, max_length=512)
+
+
+class Save(Strict):
+    document: Document
+    previous: str | None = Field(default=None, pattern=HEX)
+    previousState: Literal["draft", "approve", "withdraw", "dismiss"] | None = None
+
+
+class Decision(Strict):
+    digest: str = Field(pattern=HEX)
+    action: Literal["approve", "dismiss", "withdraw"]
+
+
+def timestamp():
+    return datetime.now(UTC).isoformat()
+
+
+def check(ok, message, code=409):
+    if not ok:
+        raise HTTPException(code, message)
+
+
+def validate_document(doc, project):
+    for key, value in doc.items():
+        if key == "capability" and doc["kind"] == "Knowledge":
+            check(not value, "A knowledge note does not declare a capability.", 422)
+            continue
+        # Allow reviewed Git and SHA-256 digests in citations. Never attempt to open a supplied reference.
+        text = (
+            re.sub(r"\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b", "", value)
+            if key == "source"
+            else value
+        )
+        check(
+            value.strip()
+            and not SENSITIVE.search(text)
+            and all(
+                c.isprintable() or (key in ("body", "exception") and c == "\n")
+                for c in value
+            ),
+            "Check for missing text, credentials, URLs, personal data or control characters.",
+            422,
+        )
+    check(doc["name"] not in project.entries, "Choose a distinct local draft ID.", 422)
+    if doc["kind"] == "Skill":
+        check(
+            re.fullmatch("[a-z][a-z0-9.-]*", doc["capability"])
+            and not re.search(r"[<>]", doc["applies"]),
+            "Check the skill capability and description.",
+            422,
+        )
+
+
+def evidence(project, db, task):
+    project.verify_delivery(task)
+    pins, digest = verify_candidate(task)
+    meta, status = task["metadata"], task["status"]
+    plan, run = status["plan"], status["run"]
+    check(
+        db.execute(
+            "SELECT 1 FROM pilot_runs WHERE grant=? AND execution=?",
+            (plan["scopeSha256"], status["executionId"]),
+        ).fetchone(),
+        "Missing execution claim.",
+    )
+    return {
+        "task": meta["name"],
+        "uid": meta["uid"],
+        "owner": task["spec"]["requestedBy"],
+        "execution": status["executionId"],
+        "evidence": digest,
+        "plan": plan["fingerprint"],
+        "activity": plan["origin"]["revision"],
+        "base": plan["baseCommit"],
+        "file": plan["sourceFiles"][0]["path"],
+        "test": plan["check"]["module"],
+        "testDigest": plan["check"]["sha256"],
+        "patch": run["codeChange"]["patchSha256"],
+        "candidate": run["codeChange"]["candidateSha256"],
+        "agent": run["agent"],
+        "components": pins,
+    }
+
+
+def suggestions(source):
+    """Use recorded assertions and trusted test recipes, never free-form executor text."""
+    module = source["file"].split("/")[-1]
+    test = source["test"]
+    stem = (
+        test.removeprefix("test_").replace("_", "-").strip("-")[:32].rstrip("-")
+        or "change"
+    )
+    tag = source["execution"][3:11]
+    context = f"Changes to {module} covered by {test}."
+    skill = (
+        f"Run {test} against the original {module} and the proposed replacement with the same inputs. "
+        "Check that the original failure is an assertion. Report any import or sandbox failure separately. "
+        "Confirm that the exact candidate passes before reporting the regression fixed."
+    )
+    fact = (
+        f"The original {module} at {source['base'][:12]} failed an assertion in {test}. "
+        f"The proposed file {source['candidate'][:12]} passed the same test."
+    )
+    limit = "A passing regression check alone cannot establish deployment, integration or owner acceptance."
+    # This version of the project check verifies specific edge cases. A changed check loses that inference.
+    if (module, test, source["testDigest"]) == (
+        "metrics.py",
+        "test_verdict_tokens",
+        "a8a84cf9791b9b39376b9978c06e9be8103c8da8b440cfe9123def4f97ea0971",
+    ):
+        context = "Reconciling HybridTeam token totals after changing verdict or receipt handling."
+        skill += (
+            "\n\nInclude a zero, missing direction, invalid count and stale verdict. Compare per-direction "
+            "totals across the verdict and model views. Count cached input once."
+        )
+        fact += (
+            " In the tested receipts, a stale verdict moved usage to unreported, a reported zero remained "
+            "visible and an absent token direction produced no sample."
+        )
+        limit = "This checks reported counts. It cannot establish prices or the cost of a later correction."
+    for kind, title, body in (
+        ("Skill", f"Test changes to {module}", skill),
+        ("Knowledge", f"Regression results for {module}", fact),
+    ):
+        yield Document(
+            kind=kind,
+            name=f"{kind.lower()}-{stem}-{tag}",
+            title=title,
+            version="1.0.0",
+            capability="tests.design" if kind == "Skill" else "",
+            body=body,
+            applies=context,
+            exception=limit,
+            source=f"{test} on {module} · base {source['base'][:12]} · run {source['execution']}",
+        ).model_dump()
+
+
+def append(db, key, number, doc, origin, author):
+    for other in db.execute(
+        """SELECT doc FROM pilot_notes n WHERE item!=? AND NOT EXISTS
+           (SELECT 1 FROM pilot_notes newer WHERE newer.item=n.item AND newer.revision>n.revision)""",
+        (key,),
+    ):
+        existing = json.loads(other["doc"])
+        check(
+            (existing["name"], existing["version"]) != (doc["name"], doc["version"]),
+            "Another saved item has this ID and version. Choose a different ID or version.",
+        )
+    digest = fingerprint([key, number, doc, origin])
+    db.execute(
+        "INSERT INTO pilot_notes VALUES(?,?,?,?,?,?,?)",
+        (key, number, digest, json.dumps(doc), json.dumps(origin), author, timestamp()),
+    )
+    return digest
+
+
+def capture(project, db, task):
+    if not project.memory or phase(task) != "Succeeded":
+        return
+    try:
+        origin = evidence(project, db, task)
+        for doc in suggestions(origin):
+            key = fingerprint([origin["uid"], origin["execution"], doc["kind"]])
+            if not db.execute(
+                "SELECT 1 FROM pilot_notes WHERE item=?", (key,)
+            ).fetchone():
+                validate_document(doc, project)
+                append(db, key, 1, doc, origin, "Receipt check")
+    except (
+        HTTPException,
+        InvalidDraft,
+        KeyError,
+        ValueError,
+        TypeError,
+        IndexError,
+        AttributeError,
+    ):
+        # A missing or invalid receipt must not turn into organizational knowledge.
+        return
+
+
+def initialize(project, db):
+    db.execute("""CREATE TABLE IF NOT EXISTS pilot_notes(
+                  item TEXT, revision INTEGER, digest TEXT UNIQUE, doc TEXT, origin TEXT, author TEXT, created TEXT,
+                  PRIMARY KEY(item, revision))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS pilot_reviews(
+                  digest TEXT REFERENCES pilot_notes(digest), action TEXT, actor TEXT, created TEXT,
+                  PRIMARY KEY(digest, action))""")
+    for row in db.execute("SELECT data FROM pilot_tasks").fetchall():
+        capture(project, db, json.loads(row["data"]))
+
+
+def eligibility(project, db, origin):
+    if not origin:
+        return ""
+    try:
+        task = project.read(db, origin["task"])
+        if evidence(project, db, task) != origin:
+            return "Evidence changed"
+        project.source(db, task, historical=True)
+        if not task["status"].get("evaluation"):
+            return "Awaiting owner evaluation"
+        verify_acceptance(task, origin["evidence"])
+        return ""
+    except (
+        InvalidDraft,
+        HTTPException,
+        KeyError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        IndexError,
+    ):
+        return "Check the source, evidence and owner acceptance"
+
+
+def reviews_for(db, digest):
+    return [
+        dict(r)
+        for r in db.execute(
+            "SELECT * FROM pilot_reviews WHERE digest=? ORDER BY rowid", (digest,)
+        )
+    ]
+
+
+def load(project, db, digest=None, *, history=False):
+    query = """SELECT n.* FROM pilot_notes n WHERE NOT EXISTS
+               (SELECT 1 FROM pilot_notes newer WHERE newer.item=n.item AND newer.revision>n.revision)"""
+    rows = (
+        db.execute(query + " AND n.digest=?", (digest,))
+        if digest
+        else db.execute(query + " ORDER BY n.rowid DESC")
+    )
+    results = []
+    for row in rows.fetchall():
+        entry = dict(row)
+        entry["document"] = json.loads(entry.pop("doc"))
+        origin = entry["origin"] = json.loads(entry["origin"])
+        check(
+            fingerprint([entry["item"], entry["revision"], entry["document"], origin])
+            == entry["digest"],
+            "A saved revision failed its integrity check.",
+        )
+        reviews = reviews_for(db, entry["digest"])
+        state = reviews[-1]["action"] if reviews else "draft"
+        entry.update(
+            state=state, reviews=reviews, blocked=eligibility(project, db, origin)
+        )
+        if history:
+            entry["history"] = [
+                {**dict(r), "document": json.loads(r["doc"])}
+                for r in db.execute(
+                    """SELECT revision, digest, author, created, doc FROM pilot_notes
+                       WHERE item=? AND revision<? ORDER BY revision DESC""",
+                    (entry["item"], entry["revision"]),
+                )
+            ]
+            for rev in entry["history"]:
+                rev.pop("doc")
+                rev["reviews"] = reviews_for(db, rev["digest"])
+                rev["state"] = (
+                    rev["reviews"][-1]["action"] if rev["reviews"] else "draft"
+                )
+                check(
+                    fingerprint(
+                        [entry["item"], rev["revision"], rev["document"], origin]
+                    )
+                    == rev["digest"],
+                    "A previous revision failed its integrity check.",
+                )
+        results.append(entry)
+    if digest:
+        check(results, "This revision is no longer current. Reload curation.")
+        return results[0]
+    return results
+
+
+def available(entry):
+    return (
+        entry["state"] == "approve"
+        and not entry["blocked"]
+        and entry["reviews"][-1]["actor"] == ACCOUNT
+    )
+
+
+def excerpt(entry):
+    doc = entry["document"]
+    return {
+        "digest": entry["digest"],
+        "revision": entry["revision"],
+        "reviewedBy": ACCOUNT,
+        **{
+            k: doc[k]
+            for k in (
+                "name",
+                "title",
+                "version",
+                "kind",
+                "applies",
+                "body",
+                "exception",
+            )
+        },
+    }
+
+
+def reference(project, db, digest):
+    if not digest:
+        return None
+    check(project.memory, "Local memory is disabled.", 403)
+    entry = load(project, db, digest)
+    check(
+        available(entry),
+        "This memory revision is no longer available. Choose a current reference.",
+    )
+    return excerpt(entry)
+
+
+def register(app, project, reader):
+    auth = Depends(reader)
+
+    def authorize(user):
+        check(
+            project.memory
+            and user["owner"] == ACCOUNT
+            and project.who(user["token"]) == ACCOUNT,
+            "Local memory is disabled.",
+            403,
+        )
+        project.check_scope()
+
+    @app.get("/api/memory")
+    def memory(user=auth):
+        authorize(user)
+        with project.store.db() as db:
+            db.execute("BEGIN")
+            return load(project, db, history=True)
+
+    @app.get("/api/memory/references")
+    def references(user=auth):
+        authorize(user)
+        with project.store.db() as db:
+            db.execute("BEGIN")
+            return [excerpt(entry) for entry in load(project, db) if available(entry)]
+
+    @app.post("/api/memory/save")
+    def save(body: Save, user=auth):
+        authorize(user)
+        doc = body.document.model_dump()
+        validate_document(doc, project)
+        with project.store.db(write=True) as db:
+            key, number, origin = uuid4().hex, 1, None
+            if body.previous:
+                old = load(project, db, body.previous)
+                check(
+                    old["state"] == body.previousState,
+                    "The review changed. Reload before editing.",
+                )
+                check(
+                    old["document"]["kind"] == doc["kind"], "The draft type is fixed."
+                )
+                check(old["document"] != doc, "This revision has no changes.")
+                key, number, origin = old["item"], old["revision"] + 1, old["origin"]
+            digest = append(db, key, number, doc, origin, ACCOUNT)
+            return load(project, db, digest, history=True)
+
+    @app.post("/api/memory/decision")
+    def decide(body: Decision, user=auth):
+        authorize(user)
+        with project.store.db(write=True) as db:
+            entry = load(project, db, body.digest)
+            if body.action == "withdraw":
+                check(
+                    entry["state"] == "approve",
+                    "Only an approved revision can be withdrawn.",
+                )
+            else:
+                check(entry["state"] == "draft", "Review the current draft first.")
+                if body.action == "approve":
+                    check(
+                        not entry["blocked"],
+                        "An accepted delivery and verified source are required.",
+                    )
+            db.execute(
+                "INSERT INTO pilot_reviews VALUES(?,?,?,?)",
+                (body.digest, body.action, ACCOUNT, timestamp()),
+            )
+            return load(project, db, body.digest, history=True)

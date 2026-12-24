@@ -19,7 +19,8 @@ const complete = computed(() => validSourceRevision(props.plan.fingerprint) &&
       <h2 id="scope-title">Codex execution scope</h2>
       <span class="meta">Local pilot · {{ enabled ? 'One CLI call' : 'Plan only' }}</span>
     </div>
-    <p v-if="enabled" id="dispatch-effect">One Codex CLI call sends the request, brief, skill instructions, source file
+    <p v-if="enabled" id="dispatch-effect">One Codex CLI call sends the request, brief, skill instructions,
+      <template v-if="plan.memoryReference">selected reference, </template>source file
       and Git revision using the local operator account. The operator tests the proposed patch in isolation.
       Your working tree stays unchanged.</p>
     <p v-else class="notice">This pilot has no available run allowance. You can still inspect and update the plan.</p>

@@ -39,7 +39,7 @@ The connector reads up to 50 recent commits on `main` and 50 recently updated is
 
 ## Curate skills and knowledge locally
 
-With `--lessons`, open **Curation**. The two examples come from the usage implementation and regression tests at revision `09dcec7`. The editor reads the local profile catalog. It has no access to personal memory files, previous conversations or the model provider. The [executor](../tools/codex_exec.py) also disables Codex memory. Only the skill revisions selected in the confirmed plan enter the request.
+With `--lessons`, open **Curation** or select **Review memory suggestions** on a successful delivery. Project memory lives in the private Studio state directory. The pilot has one local operator. A review here applies to that directory only. The two editable examples below the saved items come from the usage change and regression tests at `09dcec7`.
 
 | What you want to preserve | Where to start | Handoff |
 | --- | --- | --- |
@@ -47,7 +47,18 @@ With `--lessons`, open **Curation**. The two examples come from the usage implem
 | A project fact and its limits | **Knowledge** | Record the audience, verified fact, counterexample and source revision. Download the Markdown note. The project must still select an authorized source, publish the reviewed content and configure its access. |
 | A specific task and outcome | **Review deliveries** | Assess the exact evidence on the task. With acceptance and opt-in, [prepare a Case draft](codex-lesson.md). Reuse requires approval of the stored revision. |
 
-Drafts live in the current browser tab. They survive navigation within Studio and disappear on reload, sign-out or closing the tab. Download them before leaving. A download never updates the original skill, changes an executor, publishes knowledge or authorizes reuse. Keep personal preferences and private conversation details out of the drafts.
+### From an execution to a reviewed reference
+
+1. **Inspect the source.** The [receipt check](../workspace/lab/pilot_memory.py) proposes a procedure and a finding after an eligible local run. On startup it also checks earlier successful runs planned with memory enabled in the same state directory. It checks the execution claim, recorded inputs, patch, test and evidence. It skips incomplete records. Reopening the same run keeps previous revisions and decisions.
+2. **Read the limits.** A procedure describes how to reproduce the failure and check a candidate. The note identifies the file, baseline and candidate. Only a recognized test checksum adds specific assertions about token counts. The extractor uses deterministic rules. It reads no personal memory files or chat logs and makes no model call. **Provenance & review history** lists the task, owner, execution, component versions and evidence hashes. Manual drafts carry the author's citation without a verified delivery link.
+3. **Edit and save.** Preview the draft and save a private revision. Unsaved edits disappear on reload or sign-out. Editing the current revision creates a new digest and removes the older revision from future selection. The saved history includes the actor and time of each review. A conflicting edit or changed review requires a refresh. Keep private details and credentials out of drafts. The input checks cannot detect every secret.
+4. **Review independently.** A derived proposal is blocked until the owner accepts the exact delivery evidence. An unfavorable or missing verdict keeps it blocked. Acceptance still leaves the proposal pending. Confirm **Approve for local use** for each revision worth retaining, or dismiss it. A manual note also needs explicit approval. **Withdraw revision** stops subsequent use. Neither action changes the original delivery or publishes a catalog entry.
+5. **Select on another task.** The brief defaults to **No reference**. Choose one eligible revision under **Reviewed reference (optional)**, inspect the excerpt and rebuild the plan. A changed plan requires confirmation. If dispatched, the [executor](../tools/codex_exec.py) sends the excerpt and its revision metadata as optional background. This grants no tools, installs no skill and leaves the profile intact. The CLI's personal memory stays disabled.
+6. **Verify attribution.** **Delivery → Inputs → Reviewed reference** shows the snapshot, its hash and whether the executor receipt matches the plan. The excerpt excludes the source citation, underlying patch, review history and delivery comment. A run can include the reference without improving its result. Compare against a separate task without the reference before drawing conclusions about quality.
+
+The pilot rechecks the stored revision, source import, connection, evidence and local approval before dispatch. Withdrawal cannot retract a request already sent. Plans and receipts retain their snapshots. Opening the state without `--lessons` disables these local endpoints and prevents dispatch of a plan that depends on them. The GitHub checks for the new task still apply. A previously spent scope cannot be reused for a second call.
+
+The local tests use a synthetic second task and a simulated executor. They cover opt-in selection, restart, editing, withdrawal during dispatch preparation and attribution. Shared-project identity, distributed enforcement and the effect of reuse on human assessments remain open.
 
 ## Authorize a single call
 
@@ -58,7 +69,7 @@ PYTHONPATH="$work/extra" workspace/.venv/bin/python -B workspace/lab/codex_pilot
   --state "$work/state" --scope "$work/scope.json" --lessons --allow-one-run
 ```
 
-Sign in again and open the confirmed task. **Run with Codex** spends the operator's allowance. The CLI receives the brief, request, materials, base commit, selected file and skill instructions. The model returns exact replacements. The operator runs the independent test against the original and candidate in separate Bubblewrap processes. The web service never applies the patch to the checkout.
+Sign in again and open the confirmed task. **Run with Codex** spends the operator's allowance. The CLI receives the brief, request, materials, base commit, selected file, skill instructions and any explicitly selected reference. The model returns exact replacements. The operator runs the independent test against the original and candidate in separate Bubblewrap processes. The web service never applies the patch to the checkout.
 
 | Boundary | Behavior |
 | --- | --- |
