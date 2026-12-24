@@ -132,6 +132,8 @@ The engineering templates bind no project MCP tools. The kagent installation als
 
 ## Organizational memory and cases
 
+[Project memory architecture and production options](project-memory.md) compares the local and Kubernetes paths. The local Codex pilot uses Studio's existing SQLite database for private revisions and reviews. It can suggest reviewed procedures and findings during elicitation. It does not synchronize local approvals with Kubernetes.
+
 An eligible Case can contribute a [proposed acceptance check](elicitation.md#offer-an-acceptance-check-from-a-reviewed-case) before the developer confirms the task. The controller performs literal matching locally, records the source revision and rechecks it when the owner makes an explicit choice. The task receipt distinguishes accepting a check from reusing a pinned executor configuration.
 
 Each organization chooses whether to enable organizational memory. In the target workflow a high-capacity model proposes a candidate Case from the procedure and its supporting evidence. The task owner evaluates the delivery. One person with the project's Case approval permission can approve the **exact revision** for reuse. This may be the owner or another authorized curator. The recorded approver and the revision remain inspectable. The lab demonstrates Case review independently. The engineering planner can reuse component pins from a matching approved Case and records the exact revision and changes. Automatic post-run Case proposals and acceptance against a live Jira tenant remain future work. The workspace includes a Jira Cloud issue reader. [Review and revision policy](catalog.md#approve-a-case-revision)

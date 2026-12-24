@@ -18,6 +18,7 @@ import CaseDraft from './CaseDraft.vue'
 import CodexScope from './CodexScope.vue'
 import DeliveryReview from './DeliveryReview.vue'
 import ReviewedReference from './ReviewedReference.vue'
+import MemorySuggestions from './MemorySuggestions.vue'
 const props = defineProps({ id: String, session: Object })
 const emit = defineEmits(['codex-dispatched'])
 const task = ref(null),
@@ -55,19 +56,37 @@ const referenceDigest = ref('')
 const references = ref([])
 const referenceError = ref('')
 const loadingReferences = ref(false)
+const suggest = computed(() => memory.value && props.session.memorySuggestions === true)
+const lookup = computed(() => (phase.value === 'Clarifying' ? task.value.spec.request : brief.value.outcome || '').trim())
+const searched = ref('')
+const matches = ref([])
+const browsing = ref(false)
 const selected = computed(() => references.value.find(r => r.digest === referenceDigest.value))
 const unavailable = computed(() => memory.value && !!referenceDigest.value && !selected.value)
-async function refreshReferences() {
-  if (!memory.value || loadingReferences.value) return
+let latestLookup = 0
+async function refreshReferences(all = false) {
+  if (!memory.value) return
+  const id = ++latestLookup
+  const text = lookup.value
   loadingReferences.value = true
   referenceError.value = ''
+  matches.value = []
   try {
-    references.value = await api('memory/references')
+    const narrow = !all && suggest.value && text
+    const result = narrow
+      ? await api('memory/suggest', { text, selected: referenceDigest.value || undefined })
+      : { references: await api('memory/references'), suggestions: [] }
+    if (!alive || id !== latestLookup) return
+    browsing.value = !narrow
+    references.value = result.references
+    matches.value = result.suggestions
+    searched.value = text
   } catch (e) {
+    if (!alive || id !== latestLookup) return
     references.value = []
     referenceError.value = e.message
   } finally {
-    loadingReferences.value = false
+    if (id === latestLookup) loadingReferences.value = false
   }
 }
 const canDraft = computed(() =>
@@ -168,7 +187,7 @@ function assign(t, force = false) {
     requirements.value = inputsFor(t)
     referenceDigest.value = t.spec.referenceDigest || ''
     formKey = key
-    if (editable.value) refreshReferences()
+    if (editable.value || (suggest.value && canEdit.value && phase.value === 'Clarifying')) refreshReferences()
   }
 }
 async function refresh() {
@@ -367,6 +386,10 @@ async function change(action, fields = {}) {
               <p>{{ m.text }}</p>
             </div>
           </div>
+          <template v-if="suggest && phase === 'Clarifying' && canEdit">
+            <MemorySuggestions v-if="searched === lookup" :matches="matches" :references="references" />
+            <p v-if="referenceError" class="meta" role="status">Project memory is unavailable. You can still reply.</p>
+          </template>
           <form
             v-if="phase === 'Clarifying' && canEdit"
             @submit.prevent="change('reply', { answer })"
@@ -442,6 +465,12 @@ async function change(action, fields = {}) {
               <p v-if="overLimit" id="criterion-error" class="error" role="alert">Keep each field within 1,500 characters and the criterion on one line.</p>
               <p class="meta">The local operator selected the file, skills and executor profile.</p>
               <template v-if="memory">
+                <template v-if="suggest && !browsing && !loadingReferences && !referenceError">
+                  <p v-if="searched !== lookup" class="meta" role="status">The outcome changed. Refresh references to check the new text. Your selection stays the same.</p>
+                  <MemorySuggestions v-else-if="matches.length" :matches="matches" :references="references"
+                    :selected="referenceDigest" :busy="busy" selectable @choose="referenceDigest = $event" />
+                  <p v-else class="meta">No close match for this outcome. Browse the reviewed references or continue without one.</p>
+                </template>
                 <label>Reviewed reference (optional)
                   <select v-model="referenceDigest" :disabled="busy || loadingReferences">
                     <option value="">No reference</option>
@@ -452,9 +481,13 @@ async function change(action, fields = {}) {
                 <p v-if="referenceError" class="error" role="alert">{{ referenceError }}</p>
                 <p v-if="loadingReferences" class="meta">Checking project memory…</p>
                 <p v-else-if="unavailable" role="alert" class="error">Choose a current revision or No reference and rebuild the plan.</p>
-                <p v-else-if="!references.length" class="meta">No approved revisions are available. You can continue without one.</p>
+                <p v-else-if="browsing && !references.length && !referenceError" class="meta">No approved revisions are available. You can continue without one.</p>
                 <ReviewedReference v-if="selected" :entry="selected" />
-                <div><button type="button" class="text-btn" :disabled="busy || loadingReferences" @click="refreshReferences">Refresh references</button></div>
+                <div class="actions">
+                  <button type="button" class="text-btn" :disabled="busy || loadingReferences" @click="refreshReferences()">Refresh references</button>
+                  <button v-if="suggest && !browsing" type="button" class="text-btn" :disabled="busy || loadingReferences"
+                    @click="refreshReferences(true)">Browse all references</button>
+                </div>
               </template>
             </template>
             <template v-else-if="requirements.source === 'brief'">

@@ -2,8 +2,9 @@
 import { computed, onActivated, ref } from 'vue'
 import { ArrowUpRight, BookOpen, Download, FileCode2, LockKeyhole, Plus } from 'lucide-vue-next'
 import { api, catalogLink, label, taskLink, useAction, when } from './shared.js'
+import MemorySuggestions from './MemorySuggestions.vue'
 
-const props = defineProps({ persistent: Boolean, task: String })
+const props = defineProps({ persistent: Boolean, task: String, canSuggest: Boolean })
 const skills = ref([])
 const { act, busy, error } = useAction()
 const message = ref('')
@@ -38,10 +39,28 @@ const counts = computed(() => drafts.value.filter(item => item._saved).length)
 const source = computed(() => saved.value?.origin)
 const changed = item => !item._saved || Object.entries(item._saved.document).some(([k,v]) => item[k] !== v)
 const pending = ref('')
+const query = ref('')
+const result = ref(null)
+const lookupError = ref('')
 let initialized = false
+
+function tryRequest() {
+  const text = query.value.trim()
+  if (!text) return
+  result.value = null
+  lookupError.value = ''
+  act(async () => {
+    try {
+      result.value = await api('memory/suggest', { text })
+    } catch (e) {
+      lookupError.value = e.message
+    }
+  })
+}
 
 function load() {
   pending.value = ''
+  result.value = null
   act(async () => {
     const items = await api('catalog')
     skills.value = items.filter(item => item.spec.category === 'Skill')
@@ -69,6 +88,7 @@ onActivated(load)
 
 function store(action) {
   const current = draft.value
+  result.value = null
   const { _saved, ...document } = current
   message.value = ''
   act(async () => {
@@ -181,6 +201,22 @@ const catalog = computed(() => {
           <button class="btn" :disabled="busy" @click="add('Skill')"><Plus :size="15" />Skill</button>
           <button class="btn" :disabled="busy" @click="add('Knowledge')"><Plus :size="15" />Knowledge</button>
         </div>
+        <details v-if="canSuggest" class="trial">
+          <summary>Try a request</summary>
+          <form class="stack-form" @submit.prevent="tryRequest">
+            <label>Example task
+              <textarea v-model="query" required maxlength="1500" rows="3" :disabled="busy"
+                placeholder="Report token usage by verdict" @input="result = null; lookupError = ''"></textarea>
+            </label>
+            <small>Checks approved local revisions only. No task is created and no model is called.</small>
+            <button class="btn" type="submit" :disabled="busy || !query.trim()">Find suggestions</button>
+          </form>
+          <p v-if="lookupError" role="alert" class="error">{{ lookupError }}</p>
+          <template v-if="result">
+            <p v-if="!result.suggestions.length" role="status">No matching approved revision. Drafts are excluded.</p>
+            <MemorySuggestions v-else :matches="result.suggestions" :references="result.references" />
+          </template>
+        </details>
       </section>
       <section class="panel">
         <h2>Profile skills</h2>
@@ -200,7 +236,7 @@ const catalog = computed(() => {
     </div>
     <section class="panel editor">
       <div class="section-header">
-        <h2>{{ isSkill ? 'Skill' : 'Knowledge' }} draft</h2>
+        <h2>{{ isSkill ? 'Skill' : 'Knowledge' }} {{ saved && !changed(draft) && saved.state !== 'draft' ? 'revision' : 'draft' }}</h2>
         <span class="badge"><LockKeyhole :size="13" /> Local only</span>
       </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -288,6 +324,9 @@ const catalog = computed(() => {
 <style scoped>
 .curation { display: grid; grid-template-columns: minmax(275px, 31%) minmax(0, 1fr); gap: 22px; align-items: start }
 .library { display: grid; gap: 16px; min-width: 0 }
+.trial { margin-top: 14px; line-height: 1.5; font-size: .92rem }
+.trial > summary { cursor: pointer; color: var(--accent); font-weight: 650; padding: 9px 0 }
+.trial form { gap: 10px; margin: 4px 0 12px }
 .choice { color: var(--ink); width: 100%; display: flex; text-align: left; align-items: center; gap: 12px; background: transparent;
   border: 1px solid transparent; border-radius: 10px; padding: 12px; line-height: 1.4; font-weight: 650; font-size: .94rem }
 .choice small { display: block; font-size: .78rem; font-weight: 500; color: var(--muted) }

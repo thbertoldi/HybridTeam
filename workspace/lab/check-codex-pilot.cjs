@@ -466,3 +466,85 @@ test('only an explicitly chosen reviewed revision travels from memory to the nex
   assert.equal(posts.at(-1).body.referenceDigest, row.digest)
   assert.equal(posts.length, 1)
 })
+
+test('memory explains suggestions in the conversation and outcome without writing the brief', async t => {
+  const { page, posts, state, button } = await studio(t, detail('Clarifying', 1))
+  Object.assign(state.session, { proposeCases: true, localMemory: true, memorySuggestions: true })
+  const entry = {
+    kind: 'Knowledge', name: 'synthetic-usage', title: 'Report token usage', revision: 3,
+    applies: 'Reconcile token totals by verdict.', body: 'Keep <unknown> distinct from zero.',
+    exception: 'Not for invoices.', digest: '4'.repeat(64), version: '1.0.0', reviewedBy: 'operator',
+  }
+  const reads = []
+  let active = true
+  await page.route(origin + '/api/memory**', async route => {
+    const req = route.request()
+    if (req.method() === 'GET' && req.url().endsWith('/api/memory')) return route.fulfill({ json: [] })
+    if (req.method() === 'GET' && req.url().endsWith('/api/memory/references'))
+      return route.fulfill({ json: active ? [entry] : [] })
+    assert.equal(req.url(), origin + '/api/memory/suggest')
+    const body = req.postDataJSON()
+    if (body.selected) assert.equal(body.selected, entry.digest)
+    assert.deepEqual(Object.keys(body), body.selected ? ['text', 'selected'] : ['text'])
+    reads.push(body.text)
+    const match = active && body.text === item.title
+    return route.fulfill({ json: {
+      references: active ? [entry] : [],
+      suggestions: match ? [{ digest: entry.digest, terms: ['token', 'verdict'], sourceTask: 'reviewed' }] : [],
+    } })
+  })
+  await page.reload()
+  const offers = page.getByRole('region', { name: 'Suggested project references' })
+  await offers.waitFor()
+  assert.match(await offers.innerText(), /verdict/)
+  assert.equal(await offers.getByRole('button').count(), 0)
+  await offers.locator('summary').press('Enter')
+  assert.match(await offers.innerText(), /Keep <unknown>/)
+  assert.equal(await offers.getByRole('link').getAttribute('href'), '#/task/reviewed')
+  assert.equal(posts.length, 0)
+  await page.getByLabel('Your reply').fill(item.title)
+  await button('Send reply').click()
+  const picker = page.getByLabel('Reviewed reference (optional)')
+  const choose = button('Choose reference · Report token usage')
+  await choose.waitFor()
+  assert.equal(await picker.inputValue(), '')
+  assert.equal(posts.length, 1)
+  for (const width of [1366, 390, 320]) await layout(page, width, 'memory-intake')
+  await choose.press('Enter')
+  assert.equal(await picker.inputValue(), entry.digest)
+  await button('Remove selection · Report token usage').click()
+  assert.equal(await picker.inputValue(), '')
+  await choose.click()
+  const outcome = page.getByLabel('Outcome', { exact: true })
+  await outcome.fill('Write a migration guide')
+  assert.equal(await offers.count(), 0)
+  await button('Refresh references').click()
+  await page.getByText(/No close match for this outcome/).waitFor()
+  assert.equal(await picker.inputValue(), entry.digest)
+  await button('Browse all references').click()
+  await button('Browse all references').waitFor({ state: 'hidden' })
+  assert.equal(await picker.inputValue(), entry.digest)
+  active = false
+  await button('Refresh references').click()
+  await page.getByText(/Choose a current revision/).waitFor()
+  assert.ok(await button('Confirm brief & plan').isDisabled())
+  await picker.selectOption('')
+  assert.ok(await button('Confirm brief & plan').isEnabled())
+  assert.equal(await page.getByLabel('Acceptance criteria', { exact: true }).inputValue(), brief.acceptance)
+  assert.equal(await outcome.inputValue(), 'Write a migration guide')
+  assert.deepEqual(reads, [item.title, item.title, 'Write a migration guide', 'Write a migration guide'])
+  assert.equal(posts.length, 1)
+  await page.goto(origin + '/#/curation')
+  await page.getByText('Try a request').click()
+  await page.getByLabel('Example task').fill(item.title)
+  await button('Find suggestions').press('Enter')
+  await page.getByText(/No matching approved revision/).waitFor()
+  active = true
+  await button('Find suggestions').click()
+  await offers.waitFor()
+  assert.equal(await offers.getByRole('button').count(), 0)
+  for (const width of [320, 1366]) await layout(page, width, 'memory-trial')
+  await page.getByLabel('Example task').fill('Unrelated')
+  assert.equal(await offers.count(), 0)
+  assert.equal(posts.length, 1)
+})

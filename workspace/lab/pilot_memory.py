@@ -12,6 +12,7 @@ from hybridteam_workspace.evidence import HEX, fingerprint
 from hybridteam_workspace.rancher import phase
 from lab.codex_review import ACCOUNT
 from lab.pilot_lesson import verify_acceptance, verify_candidate
+from lab.pilot_recall import rank
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -40,6 +41,11 @@ class Save(Strict):
 class Decision(Strict):
     digest: str = Field(pattern=HEX)
     action: Literal["approve", "dismiss", "withdraw"]
+
+
+class Inquiry(Strict):
+    text: str = Field(min_length=1, max_length=1500)
+    selected: str | None = Field(default=None, pattern=HEX)
 
 
 def timestamp():
@@ -254,9 +260,28 @@ def reviews_for(db, digest):
     ]
 
 
+CURRENT = """FROM pilot_notes n WHERE NOT EXISTS
+             (SELECT 1 FROM pilot_notes newer WHERE newer.item=n.item AND newer.revision>n.revision)"""
+APPROVED = CURRENT + """ AND EXISTS (
+             SELECT 1 FROM pilot_reviews r WHERE r.digest=n.digest AND r.action='approve' AND r.actor=?
+             AND NOT EXISTS (SELECT 1 FROM pilot_reviews later
+                             WHERE later.digest=n.digest AND later.rowid>r.rowid))"""
+
+
+def verified_note(row):
+    entry = dict(row)
+    entry["document"] = json.loads(entry.pop("doc"))
+    entry["origin"] = json.loads(entry["origin"])
+    check(
+        fingerprint([entry["item"], entry["revision"], entry["document"], entry["origin"]])
+        == entry["digest"],
+        "A saved revision failed its integrity check.",
+    )
+    return entry
+
+
 def load(project, db, digest=None, *, history=False):
-    query = """SELECT n.* FROM pilot_notes n WHERE NOT EXISTS
-               (SELECT 1 FROM pilot_notes newer WHERE newer.item=n.item AND newer.revision>n.revision)"""
+    query = "SELECT n.* " + CURRENT
     rows = (
         db.execute(query + " AND n.digest=?", (digest,))
         if digest
@@ -264,14 +289,8 @@ def load(project, db, digest=None, *, history=False):
     )
     results = []
     for row in rows.fetchall():
-        entry = dict(row)
-        entry["document"] = json.loads(entry.pop("doc"))
-        origin = entry["origin"] = json.loads(entry["origin"])
-        check(
-            fingerprint([entry["item"], entry["revision"], entry["document"], origin])
-            == entry["digest"],
-            "A saved revision failed its integrity check.",
-        )
+        entry = verified_note(row)
+        origin = entry["origin"]
         reviews = reviews_for(db, entry["digest"])
         state = reviews[-1]["action"] if reviews else "draft"
         entry.update(
@@ -347,6 +366,31 @@ def reference(project, db, digest):
     return excerpt(entry)
 
 
+def lookup(project, db, text, selected=None):
+    # Shortlist within the same read transaction. An old approval or a stale source
+    # must never leak a document, a source link, or a reason to the caller.
+    rows = db.execute("SELECT n.digest, n.doc " + APPROVED, (ACCOUNT,))
+    found, offers = {}, []
+    for digest, terms in rank(text, rows):
+        entry = load(project, db, digest)
+        if not available(entry):
+            continue
+        found[digest] = excerpt(entry)
+        offer = {"digest": digest, "terms": terms}
+        if entry["origin"]:
+            offer["sourceTask"] = entry["origin"]["task"]
+        offers.append(offer)
+        if len(offers) == 2:
+            break
+    if selected and selected not in found:
+        row = db.execute("SELECT n.* " + APPROVED + " AND n.digest=?", (ACCOUNT, selected)).fetchone()
+        if row:
+            entry = verified_note(row)
+            if not eligibility(project, db, entry["origin"]):
+                found[selected] = excerpt(entry)
+    return {"references": list(found.values()), "suggestions": offers}
+
+
 def register(app, project, reader):
     auth = Depends(reader)
 
@@ -372,7 +416,18 @@ def register(app, project, reader):
         authorize(user)
         with project.store.db() as db:
             db.execute("BEGIN")
-            return [excerpt(entry) for entry in load(project, db) if available(entry)]
+            rows = db.execute("SELECT n.* " + APPROVED + " ORDER BY n.rowid DESC", (ACCOUNT,))
+            return [excerpt(entry) for entry in map(verified_note, rows)
+                    if not eligibility(project, db, entry["origin"])]
+
+    @app.post("/api/memory/suggest")
+    def suggest_references(body: Inquiry, user=auth):
+        # A read-only lookup. Keep the draft out of URLs, history and execution receipts.
+        authorize(user)
+        check(body.text.strip(), "Enter a request or outcome.", 422)
+        with project.store.db() as db:
+            db.execute("BEGIN")
+            return lookup(project, db, body.text, body.selected)
 
     @app.post("/api/memory/save")
     def save(body: Save, user=auth):

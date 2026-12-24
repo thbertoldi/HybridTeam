@@ -202,6 +202,7 @@ class PilotProject(CodexProject):
         return {
             "codexPilot": True,
             "localMemory": self.memory,
+            "memorySuggestions": self.memory,
             "codexRunEnabled": available,
             "codexScope": {key: self.scope[key] for key in ("project", "kind", "key")},
         }

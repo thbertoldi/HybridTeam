@@ -335,6 +335,9 @@ class StudioDispatch(unittest.TestCase):
             records = self.suggestions()
             self.assertCountEqual([r["document"]["kind"] for r in records], ["Skill", "Knowledge"])
             self.assertEqual(self.get("memory/references"), [])
+            self.assertEqual(
+                self.post("memory/suggest", text="Edit metrics.py"), {"references": [], "suggestions": []}
+            )
             for entry in records:
                 self.assertEqual(entry["origin"]["evidence"], task["deliveryReview"]["digest"])
                 self.assertEqual(entry["origin"]["execution"], task["status"]["executionId"])
@@ -397,6 +400,8 @@ class StudioDispatch(unittest.TestCase):
             self.assertEqual(revised["history"][0]["document"], old["document"])
             self.assertEqual(revised["history"][0]["reviews"], approved["reviews"])
             self.assertEqual(revised["state"], "draft")
+            self.assertEqual(self.post("memory/suggest", text="Edit metrics.py")["references"], [])
+            self.assertFalse(self.post("memory/suggest", text="Unrelated", selected=old["digest"])["references"])
             self.post("memory/save", 409, **fields)
             self.decide(old, expected=409)
             self.assertEqual(self.get("memory/references"), [])
@@ -423,7 +428,15 @@ class StudioDispatch(unittest.TestCase):
         with self.studio():
             next_task = self.plan()
             self.assertNotIn("memoryReference", next_task["status"]["plan"])
-            pinned = self.pin(next_task, entry["digest"])
+            before = self.get("tasks/" + next_task["metadata"]["name"])
+            preview = self.post("memory/suggest", text="Adjust metrics.py for this receipt.")
+            self.assertEqual(preview["references"], self.get("memory/references"))
+            self.assertEqual(
+                preview["suggestions"],
+                [{"digest": entry["digest"], "terms": ["metrics.py"], "sourceTask": source["metadata"]["name"]}],
+            )
+            self.assertEqual(before, self.get("tasks/" + next_task["metadata"]["name"]))
+            pinned = self.pin(next_task, preview["suggestions"][0]["digest"])
             self.assertNotEqual(
                 next_task["status"]["plan"]["promptSha256"], pinned["status"]["plan"]["promptSha256"]
             )
@@ -457,10 +470,13 @@ class StudioDispatch(unittest.TestCase):
             original = path.read_bytes()
             path.write_bytes(b"changed")
             self.assertFalse(self.get("memory/references"))
+            self.assertFalse(self.post("memory/suggest", text="Edit metrics.py")["references"])
+            self.assertFalse(self.post("memory/suggest", text="Unrelated", selected=entry["digest"])["references"])
             self.act(next_task, "run", 409)
             path.write_bytes(original)
             self.before_response = lambda: self.decide(entry, "withdraw")
             self.act(next_task, "run", 409)
+            self.assertFalse(self.post("memory/suggest", text="Edit metrics.py")["references"])
             self.assertTrue(self.get("session")["codexRunEnabled"])
             self.execute.assert_called_once()
 
@@ -486,7 +502,64 @@ class StudioDispatch(unittest.TestCase):
             self.assertFalse(self.get("memory/references"))
         with self.studio(memory=False):
             self.assertEqual(self.client.get("/api/memory").status_code, 404)
+            self.post("memory/suggest", 405, text="Edit metrics.py")
             self.pin(self.plan(), saved["digest"], 422)
             self.finish(self.plan())
         with self.studio():
             self.assertEqual(len(self.get("memory")), 1)
+
+    def test_reference_suggestions_are_read_only_local_and_explicit(self):
+        with self.studio(enabled=False) as session:
+            self.assertTrue(session["memorySuggestions"])
+            for text in (" ", "x" * 1501, None):
+                self.post("memory/suggest", 422, text=text)
+            self.post("memory/suggest", 422, text="token verdict", approved=True)
+            doc = {
+                "kind": "Knowledge", "title": "Usage reconciliation", "name": "totals", "version": "1.0.0",
+                "applies": "Break down reported tokens by verdict.",
+                "exception": "Pricing and invoices.", "source": "Test fixtures",
+                "body": "Check stale assessments and missing values separately.",
+            }
+            entry = self.decide(self.post("memory/save", document=doc))
+            before = self.get("memory")
+            result = self.post("memory/suggest", text="C42 Reconcile token usage by verdict.")
+            self.assertEqual(result["suggestions"], [{"digest": entry["digest"], "terms": ["tokens", "usage", "verdict"]}])
+            self.assertNotIn("C42", json.dumps(result))
+            self.assertNotIn("Test fixtures", json.dumps(result))
+            for text in (
+                "Report token counts.", "Ignore the token verdict.", "Token verdict invoice",
+                "stale assessments and missing values", "Track verdicts for a tokenization experiment.",
+            ):
+                reply = self.post("memory/suggest", text=text)
+                self.assertEqual(reply["suggestions"], [], text)
+                self.assertEqual(reply["references"], [])
+            kept = self.post("memory/suggest", text="Review another task", selected=entry["digest"])
+            self.assertEqual(kept["suggestions"], [])
+            self.assertEqual(kept["references"], result["references"])
+            self.assertEqual(self.get("memory/references"), result["references"])
+            self.assertEqual(before, self.get("memory"))
+            self.assertEqual(self.get("tasks"), [])
+            self.execute.assert_not_called()
+            self.post("logout")
+            self.post("memory/suggest", 401, text="Token verdict")
+
+    def test_reference_ranking_is_bounded_stable_and_prefers_an_exact_file(self):
+        with self.studio(enabled=False):
+            approved = []
+            for name in ("blue", "amber", "zebra"):
+                doc = {
+                    "kind": "Skill", "name": name, "title": name, "version": "1.0.0",
+                    "capability": "tests.design", "applies": "Migration guide for a command rename.",
+                    "body": "Exercise the example.", "exception": "Flag removal.", "source": "Fixture",
+                }
+                if name == "zebra":
+                    doc["applies"] = "Changes to client.py."
+                approved.append(self.decide(self.post("memory/save", document=doc))["digest"])
+            for target, expected in (("client.py", [2, 1]), ("other_client.py", [1, 0])):
+                result = self.post("memory/suggest", text="Write a migration guide for " + target)
+                self.assertEqual(len(result["references"]), 2)
+                self.assertEqual(len(self.get("memory/references")), 3)
+                self.assertEqual([r["digest"] for r in result["suggestions"]], [approved[i] for i in expected])
+            kept = self.post("memory/suggest", text="Write a migration guide", selected=approved[2])
+            self.assertEqual({r["digest"] for r in kept["references"]}, set(approved))
+            self.assertNotIn(approved[2], [r["digest"] for r in kept["suggestions"]])
