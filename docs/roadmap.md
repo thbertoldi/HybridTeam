@@ -2,7 +2,7 @@
 
 **A developer describes the outcome once. The team can reuse what it learned, and the project controls who may act on that knowledge.** The long-term goal is a human-confirmed brief followed by autonomous planning, execution, verification and curation wherever the project allows it. An operator can inspect, stop or revoke that delegation.
 
-HybridTeam can now coordinate two local Codex proposals for its own code. The next pilot connects an authorized GitHub work item to a tested change and an owner decision. In parallel, evaluate a deployment that can operate without Rancher. The first participating team can come from any organization. [Current capabilities](capabilities.md) and [architecture](architecture.md) describe what runs today.
+HybridTeam can coordinate two local Codex proposals for its own code. The [next implementation guide](next-steps.md) proposes a bounded tool call and a separate test of whether a reviewed lesson helps someone deliver a change to HybridTeam. In parallel, evaluate a deployment that can operate without Rancher. The first participating team can come from any organization. [Current capabilities](capabilities.md) and [architecture](architecture.md) describe what runs today.
 
 | Order | Outcome | Evidence that unlocks the next step |
 | --- | --- | --- |

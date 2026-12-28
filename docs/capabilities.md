@@ -4,12 +4,13 @@ Start with an engineering task using material you can supply in the brief, such 
 
 ## Where to do the work
 
-For development of this repository there is also a [local Codex workflow](codex-work.md). It takes explicit task briefs from a file, dispatches them from the command line and shows the receipts in a separate read-only Studio. This path uses the operator's CLI session. The following table describes the installed project.
+For development of this repository, the [local Codex workflow](codex-work.md) runs explicit task briefs from a file. The separate [Studio pilot](studio-codex.md) lets an operator confirm one scoped change from GitHub and review its independent check. Both use the operator's CLI session. The following table describes the shared project.
 
 | What you want to do | Task Studio | Rancher |
 | --- | --- | --- |
 | Elicit a task, confirm its acceptance criteria, request a compatible executor or skills, run it and evaluate the artifact | **Task studio** | **Cluster Explorer → HybridTeam → Tasks**. Select exactly the project namespace. The two links on the task pages lead to the same Kubernetes record. |
 | See an agent, its model, harness, runtime, tools and skill instructions | **Agent catalog**. Choose a category or follow a component link from a plan. | **HybridTeam → Agents / Catalog**. Inspect the profile or a named component. |
+| Inspect one historical openSUSE Factory build | With the [optional OBS pilot](obs-studio.md) enabled, open the Tool in **Agent catalog** and confirm the target. The operator initiates the read. | The project supplies identity and catalog permissions. The read runs in Studio. |
 | Propose components, verify a supported runtime binding and review a component revision | **Agent catalog**, with the project's curator or reviewer permission | The extension exposes the project catalog and availability controls. Administrators also have the native Kubernetes resource and RBAC views. |
 | Import work from Git or an issue tracker, authorize or pause a schedule, inspect individual assignments | **Connections**, **Activity**, **Automations**, **Project access** | Use the Studio link for these workflows. Rancher supplies the identity and downstream permission checks. |
 | Prepare a Case for review | On an accepted tool-free engineering task, a curator can [preview and download an unsigned draft](case-draft.md) when plan memory is enabled. | Review the stored revision separately. |

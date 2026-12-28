@@ -6,7 +6,7 @@ A request to review a pagination function can start with the function and its co
 
 **See a delivery without running the lab.** HybridTeam wrote the first version of the token-count reader in its own usage exporter. You can read the original brief and returned Python, see the test that caught a bug, and inspect the integrated fix. [How HybridTeam helped build itself](docs/usage.md#what-hybridteam-helped-build)
 
-**Where the product is going.** The [roadmap](docs/roadmap.md) starts with two goals. Use a reviewed lesson from one task to improve the next brief, and give a second team a repeatable installation. It also defines how a project could delegate decisions to agents and measure the results. [Build a local package preview](docs/roadmap.md#build-a-local-package-preview)
+**Where the product is going.** [Next steps](docs/next-steps.md) shows how to test a delegated tool call, review the evidence and try the lesson on a second task. The [roadmap](docs/roadmap.md) covers installation, scaling and governance. [Build a local package preview](docs/roadmap.md#build-a-local-package-preview)
 
 ![Task Studio with an engineering request, project tasks and the available agents](docs/images/studio-desktop.png)
 
