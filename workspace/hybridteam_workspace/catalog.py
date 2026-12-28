@@ -1,6 +1,7 @@
 """Project catalog registration and review using the signed-in downstream identity."""
 
 import re
+import secrets
 from typing import Annotated, Literal
 from urllib.parse import quote, urlsplit
 
@@ -8,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .catalog_runtime import verify
+from .obs_studio import observe
+from .operation_grants import OperationContext, valid_gateway
 from .rancher import VERSION
 from .review import component_guard, reviewed
 
@@ -184,6 +187,14 @@ class Snapshot(Payload):
 
 class Revision(Snapshot):
     draft: Draft
+
+
+class ObsPlan(Snapshot):
+    model_config = ConfigDict(strict=True)
+
+
+class ObsRead(ObsPlan):
+    planId: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class Decision(Snapshot):
@@ -379,10 +390,12 @@ def current(entry, snapshot):
         raise HTTPException(409, "This entry is managed outside Studio registration.")
 
 
-def catalog_router(rancher, session):
+def catalog_router(rancher, session, *, obs_gateway=""):
     router = APIRouter(prefix="/api/catalog")
     collection = rancher.project + "/catalogentries"
     user_session = Depends(session)
+    obs_enabled = valid_gateway(obs_gateway)
+    obs_key = secrets.token_bytes(32) if obs_enabled else None
 
     def get_item(token, name):
         return rancher.call("GET", collection + "/" + quote(name, safe=""), token)
@@ -413,6 +426,7 @@ def catalog_router(rancher, session):
     def registration(user=user_session):
         token = user["token"]
         return {
+            "obsReadEnabled": obs_enabled,
             "canCreate": rancher.permitted(token, "create", "catalogentries"),
             "guard": component_guard(rancher, token),
             "types": {
@@ -420,6 +434,33 @@ def catalog_router(rancher, session):
                 for k, (c, label, fields) in TYPES.items()
             },
         }
+
+    def obs(name, body, user, plan_id=None):
+        if not obs_enabled:
+            raise HTTPException(404, "Public OBS reads are disabled.")
+
+        def read_current():
+            token = user["token"]
+            owner = rancher.who(token)
+            if owner != user["owner"]:
+                raise HTTPException(403, "The project identity changed. Sign in again.")
+            require_guard(token)
+            rows = rancher.items(token, "catalogentries")
+            entries = {e["metadata"]["name"]: e for e in rows}
+            if name not in entries or len(rows) != len(entries):
+                raise HTTPException(409, "Reload the current project catalog.")
+            check_snapshot(entries[name], body)
+            return OperationContext(owner, rancher.namespace, obs_gateway, True, entries)
+
+        return observe(read_current, name=name, session_id=user["id"], key=obs_key, plan_id=plan_id)
+
+    @router.post("/{name}/obs-plan")
+    def obs_plan(name: EntryName, body: ObsPlan, user=user_session):
+        return obs(name, body, user)
+
+    @router.post("/{name}/obs-read")
+    def obs_read(name: EntryName, body: ObsRead, user=user_session):
+        return obs(name, body, user, body.planId)
 
     @router.get("/{name}/access")
     def access(name: EntryName, user=user_session):

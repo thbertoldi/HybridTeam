@@ -518,7 +518,8 @@ def create_app(*, pilot=None):
             raise HTTPException(409, "This action is unavailable on the current task revision.")
         return rancher.patch(user["token"], t, fields)
 
-    app.include_router(catalog_router(rancher, session))
+    gateway = os.environ.get("HT_OBS_MCP_GATEWAY", "") if pilot is None else ""
+    app.include_router(catalog_router(rancher, session, obs_gateway=gateway))
 
     @app.get("/api/connection-sites")
     def connection_sites(user=Depends(session)):

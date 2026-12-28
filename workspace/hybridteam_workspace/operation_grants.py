@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from .component_review import component_catalog
@@ -55,8 +55,8 @@ def permission_settings(principal: str, namespace: str, arguments: dict) -> dict
     _require(isinstance(arguments, dict) and arguments.keys() == FIELDS)
     _require(all(isinstance(value, str) for value in arguments.values()))
     _require(arguments["project"] == "openSUSE:Factory")
-    for field in ("repository", "package"):
-        _require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_+.-]{0,127}", arguments[field]))
+    for key in ("repository", "package"):
+        _require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_+.-]{0,127}", arguments[key]))
     _require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", arguments["architecture"]))
     _require(re.fullmatch(r"[0-9a-f]{32}", arguments["sourceRevision"]))
     return {
@@ -82,21 +82,29 @@ def tool_reference(tool: dict) -> str:
     return _digest(tool)
 
 
-def _snapshot(
-    current: OperationContext, tool_entry: str, arguments: dict, tool: dict
-) -> str:
-    _require(current.guard_active is True)
-    scope = permission_settings(current.principal, current.namespace, arguments)
-    endpoint = urlsplit(current.gateway_endpoint)
-    _require(
-        current.gateway_endpoint.isprintable()
-        and not re.search(r"[\s?#\\]", current.gateway_endpoint)
+def valid_gateway(address: str) -> bool:
+    """The application endpoint and the public OBS origin are distinct."""
+    try:
+        endpoint = urlsplit(address)
+        port = endpoint.port
+    except ValueError:
+        return False
+    return bool(
+        address.isprintable()
+        and not re.search(r"[\s?#\\]", address)
         and endpoint.scheme == "https"
         and endpoint.hostname
-        and endpoint.port != 0
+        and port != 0
         and endpoint.hostname.rstrip(".") != "api.opensuse.org"
         and endpoint.username is None
     )
+
+
+def _snapshot(
+    current: OperationContext, tool_entry: str, arguments: dict, tool: dict
+) -> str:
+    _require(current.guard_active is True and valid_gateway(current.gateway_endpoint))
+    scope = permission_settings(current.principal, current.namespace, arguments)
     operation = current.entries[tool_entry]["spec"]
     settings = operation["settings"]
     gateway, grant = settings["gateway"], settings["requiredGrant"]
@@ -152,27 +160,38 @@ def _snapshot(
     return _digest(entries)
 
 
+@dataclass(frozen=True)
+class OperationGrant:
+    fingerprint: str
+    tool_entry: str
+    read_current: Callable[[], OperationContext] = field(repr=False)
+
+    def __call__(self, name: str, arguments: dict, tool: dict) -> bool:
+        if name != OPERATION:
+            return False
+        try:
+            return (
+                _snapshot(self.read_current(), self.tool_entry, arguments, tool)
+                == self.fingerprint
+            )
+        except Exception:  # noqa: BLE001
+            # Fail closed for arbitrary provider failures without relaying sensitive details.
+            return False
+
+
 def make_authorizer(
     read_current: Callable[[], OperationContext],
     *,
     tool_entry: str,
     arguments: dict,
     tool: dict,
-) -> Callable[[str, dict, dict], bool]:
+    initial: OperationContext | None = None,
+) -> OperationGrant:
     """Plan in trusted code. Re-read identity and all three reviews before each call."""
-
-    def checked(arguments, tool):
-        try:
-            return _snapshot(read_current(), tool_entry, arguments, tool)
-        except Exception:  # noqa: BLE001
-            # Fail closed for arbitrary provider failures without relaying sensitive details.
-            return None
-
-    expected = checked(arguments, tool)
-    if expected is None:
-        raise PermissionError("Cannot establish a current OBS grant.")
-
-    def authorize(name: str, arguments: dict, tool: dict) -> bool:
-        return name == OPERATION and checked(arguments, tool) == expected
-
-    return authorize
+    try:
+        context = read_current() if initial is None else initial
+        return OperationGrant(
+            _snapshot(context, tool_entry, arguments, tool), tool_entry, read_current
+        )
+    except Exception:  # noqa: BLE001
+        raise PermissionError("Cannot establish a current OBS grant.") from None
