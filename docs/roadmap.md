@@ -84,7 +84,9 @@ Add [`--with-studio`](studio-package.md) before the output directory to include 
 
 ## M2. Make experience portable across agents and projects
 
-The first [engineering templates](engineering-skills.md) cover dashboard design, Collector reviews and separate OBS and IBS plans. The next portability trial uses the full openSUSE packaging distribution. Compare pinned manifests, show the scripts and consumers affected by a change, and verify the reviewed bytes again in an isolated executor. Mount the reviewed materials read-only. Authorize each executable operation separately and record what actually ran.
+The first [engineering templates](engineering-skills.md) cover dashboard design, Collector reviews and separate OBS and IBS plans. Reviewers can [compare packaging distributions](packaging-skill-review.md), inspect references in exported catalogs and check a staged copy offline. The optional [Studio pilot](obs-studio.md) checks one public build result under a scoped project grant. An operator confirms the read. The handler runs inside Studio.
+
+Next, verify the reviewed bytes again in an isolated executor. Mount the reviewed materials read-only. Authorize each executable operation separately and record what actually ran. Test delivery of the reviewed operation through the agent runtime, including a withdrawal between planning and dispatch. Keep a remote MCP gateway and internal IBS access as separate integration trials.
 
 - **Catalog.** Show a skill's instructions, maintainer, revision diff, test examples, capabilities, approvals, consumers and retirement status. Apply the same lifecycle to agent profiles. Require review before sharing. A revoked revision must disappear from new plans, with a reason visible to existing consumers.
 - **Knowledge.** Connect one approved project source with audience, freshness and retention rules. Check source permissions at retrieval and before use. Keep references to the passages actually supplied. Test withdrawal, deletion and two projects with different access.

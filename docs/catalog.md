@@ -10,6 +10,10 @@ In **Task Studio → Agent catalog**, select **Skill** and open an entry. **Skil
 
 For a profile that always prepares verification steps, pin a reviewed skill with `evidence.prepare` and set **Evidence skill name**. The [evidence lab guide](evidence-lab.md) covers the optional skill and profile, the test scenarios and how to attach observations.
 
+## Inspect one build result
+
+In a project with the [public OBS pilot](obs-studio.md) enabled, open the reviewed Tool under **Agent catalog**. **Preview OBS read** shows the package, source revision, repository, architecture and destination. **Read build history** checks the project identity and [operation grant](operation-grants.md) again. The read returns a matching historical job or explains why it could not verify one. It does not start a build or confer any permission on an agent.
+
 ## Compose an executor from a prior Case
 
 A Case may also supply a [reviewed check during elicitation](elicitation.md#offer-an-acceptance-check-from-a-reviewed-case). A project can share a lesson even if the original executor is unavailable.

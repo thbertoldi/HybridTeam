@@ -2,6 +2,26 @@
 
 Use this optional project API to inspect a finished build of one pinned openSUSE Factory package. The signed-in user first sees the target, then explicitly requests a read. The [OBS handler](obs-mcp.md) runs inside Studio. It sends only an anonymous request to `https://api.opensuse.org`. No Rancher credentials go to OBS. No cluster deployment, build, publication, IBS operation or agent dispatch is part of this read.
 
+## Try it without a cluster
+
+This exercise uses the built Studio and its real API. A temporary project supplies the identity, reviews and permission. By default, the [fixture](../workspace/lab/obs_fixture.py) also supplies the history and blocks outbound connections. Use a machine with Node, npm, uv and the `127.0.0.7` loopback address. From the repository root, prepare the workspace once.
+
+```sh
+uv sync --locked --directory workspace
+npm ci --prefix workspace/ui
+npm --prefix workspace/ui run build
+```
+
+Run `workspace/.venv/bin/python -B workspace/lab/obs_fixture.py`. If you built Studio elsewhere, set `HT_STUDIO_DIST` to the output directory. The two lines on standard output give the loopback URL and the path to a private JSON file containing a temporary username and password. Use those values only in the fixture. Stop the process with Ctrl+C to remove its state.
+
+1. Sign in at the printed URL. Open `/#/catalog/result` on that origin and choose **Preview OBS read**. Verify `openSUSE:Factory / coreutils`, `standard`, `x86_64` and the source revision. Only the preview has run.
+2. Choose **Read build history**. The offline sample shows a finished job on 1 January 2026. Choose **Preview OBS read** again. The previous result disappears.
+3. Before confirming, set `login` in a second terminal to the printed file path and run `touch "$(dirname "$login")/revoked"`. Choose **Read build history**. Expect **Access denied** and HTTP 403. Restart the fixture to reset the grant.
+
+To try a public read, restart the command with `--public-read` and use the new login. Confirming the read now permits one anonymous HTTPS GET for the fixed target. A newer build can make the sample revision ineligible. The identity and permission still come from the fixture. No access to a private project, Rancher or IBS is needed.
+
+For the [repeatable browser test](../workspace/lab/check-obs-studio.cjs), install the existing Playwright dependency with `npm ci --prefix tests/rancher-ui`. Use Playwright's Chromium or set `CHROMIUM_EXECUTABLE_PATH` to an installed Chromium executable. Run `node --test workspace/lab/check-obs-studio.cjs`. This test always uses the offline sample.
+
 ## Enable one project
 
 Set `HT_OBS_MCP_GATEWAY` before starting a Studio project instance. Give it the exact trusted HTTPS endpoint recorded in the approved MCP gateway entry, such as `https://gateway.example/mcp`. Use an endpoint without credentials, a query or a fragment. Studio treats the endpoint as a binding to check. It never connects to that URL. The gateway and the public OBS origin must be distinct. Leave the variable unset to disable the feature. The local Codex pilot always disables it.

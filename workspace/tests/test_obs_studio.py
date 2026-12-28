@@ -11,7 +11,6 @@ from unittest.mock import patch
 import httpx
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-
 from hybridteam_workspace import obs_mcp
 from hybridteam_workspace.app import create_app
 from hybridteam_workspace.component_review import GUARD

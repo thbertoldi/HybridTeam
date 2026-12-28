@@ -9,6 +9,8 @@ Start from a real engineering question and give the reviewer a concrete artifact
 | [Public OBS](../workspace/ui/src/skills/obs-build-plan/SKILL.md) · `obs.build.prepare` | Package revision, project, repository, architecture and permitted log excerpts | A build plan or diagnosis with a check per target and flavor. Separate local results from remote results. |
 | [Internal IBS](../workspace/ui/src/skills/ibs-build-plan/SKILL.md) · `ibs.build.prepare` | Cleared project procedure, destination alias, product stream and redacted results | A scoped plan or a list of missing prerequisites. Keep the internal source, logs and destination inside the approved boundary. |
 
+The OBS procedure can suggest what to inspect. The [Studio build-history check](obs-studio.md#try-it-without-a-cluster) is a separate operation with its own permission. The user chooses when to read. The executor receives no OBS or IBS access from the template.
+
 ## Try the workflow
 
 1. In the [local pilot](studio-codex.md#start-with-planning-only), open **Curation → Engineering templates**, select **OpenTelemetry**, then **Inspect instructions and limits**. Choose **Create skill draft**, edit the procedure and **Preview draft**. Each copy keeps earlier edits. Download **SKILL.md** or **Catalog draft**. The JSON is disabled and has no review.
@@ -40,9 +42,11 @@ work=$(mktemp -d)
 git clone --branch v4.12.1 --depth 1 https://github.com/openSUSE/openSUSE-packaging-skill.git "$work/source"
 test "$(git -C "$work/source" rev-parse HEAD)" = f24258e2c9494f75f1e878cd9b8f53aa83c5ddaf
 python3 -B tools/stage_packaging_skill.py "$work/source" --out "$work/review" > "$work/pin.json"
-python3 -B tools/stage_packaging_skill.py "$work/review" > "$work/check.json"
+python3 -B tools/stage_packaging_skill.py "$work/review" --check-copy > "$work/check.json"
 cmp "$work/pin.json" "$work/check.json"
 ```
+
+Before adopting an update, [compare the two distributions](packaging-skill-review.md). Inspect changed scripts, execute bits and references in the supplied catalog exports. Recheck the staged copy before handing it to a reviewer.
 
 The pinned digest covers the relative names and SHA-256 values of every distributed file, the root README and the license. Use a clean checkout. A missing, changed, additional or linked file in the distribution fails verification. The output directory must be new. Files are copied from the checked bytes with mode `0600`. This is an integrity check for the expected contents. It does not establish signer identity, prevent interpreter invocation or approve a package for execution.
 
