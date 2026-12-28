@@ -89,7 +89,7 @@ class CaseIntakeTest(unittest.TestCase):
         self.fail(path)
 
     def step(self, spec, status=None, namespace="trial"):
-        task = {"metadata": {"name": "intake", "namespace": namespace},
+        task = {"metadata": {"name": "intake", "namespace": namespace, "uid": "fixture-task"},
                 "spec": {"requestedBy": "fixture-owner", "request": REQUEST, **spec}, "status": status or {}}
         fit = {"classification": "engineering", "capabilities": ["code.revise"], "gaps": []}
         with patch.dict("os.environ", self.env), patch.object(Path, "read_text", return_value=self.baseline), \
@@ -180,6 +180,37 @@ class CaseIntakeTest(unittest.TestCase):
         scope.pop("namespaceSelector")
         scope["resourceRules"][0]["resources"] = ["catalogentries"]
         self.assertNotIn("caseSuggestion", self.intake())
+
+    def test_case_pins_require_review_coverage_through_dispatch(self):
+        pins = {e["metadata"]["name"]: e["spec"]["version"] for e in self.entries
+                if e["metadata"]["name"] in ("engineering-executor", "revise-code")}
+        self.cases[0]["spec"].update(components=list(pins), componentVersions=pins)
+        draft = self.intake()
+        spec = {"action": "plan", "brief": {**draft["brief"], "acceptance": PROPOSAL},
+                "requirements": draft["suggestedRequirements"]}
+        planned = self.step(spec, draft)
+        self.assertEqual(planned["plan"]["adaptation"]["case"]["name"], "count-reader")
+
+        for change in ("other namespace", "missing status", "no validations"):
+            with self.subTest(change=change):
+                self.policy = deepcopy(self.guard["ValidatingAdmissionPolicy"])
+                scope = self.policy["spec"]["matchConstraints"]
+                if change == "other namespace":
+                    scope["namespaceSelector"] = {"matchLabels": {"project": "another"}}
+                elif change == "missing status":
+                    scope["resourceRules"][0]["resources"] = ["catalogentries"]
+                else:
+                    self.policy["spec"].pop("validations")
+
+                self.assertNotIn("caseSuggestion", self.intake())
+                fallback = self.confirm(draft, PROPOSAL)
+                self.assertEqual(fallback["plan"]["adaptation"]["memory"], "review policy unavailable")
+                self.assertEqual(fallback["plan"]["components"], planned["plan"]["components"])
+                with patch("run_substrate.run_task") as execute:
+                    blocked = self.step({**spec, "action": "run"}, planned)
+                execute.assert_not_called()
+                self.assertEqual(blocked["phase"], "Blocked")
+                self.assertEqual(blocked["plan"]["fingerprint"], fallback["plan"]["fingerprint"])
 
     def test_requires_one_applicable_lesson_and_a_ready_engineering_brief(self):
         for request in (

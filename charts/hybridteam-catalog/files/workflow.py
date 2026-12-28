@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from adaptation import GUARD, choices, engineering_plan, guard_current
+from adaptation import GUARD, choices, engineering_plan
 from case_intake import case_decision, intake_guard_current
 from component_review import GUARD as COMPONENT_GUARD
 from component_review import component_catalog, component_guard_current
@@ -83,14 +83,15 @@ def review_active(name, verify):
         return False
 
 
-def memory_state(verify=guard_current):
+def memory_state():
     if os.getenv("ORGANIZATIONAL_MEMORY", "").lower() != "true":
         return "disabled"
-    return "enabled" if review_active(GUARD, verify) else "review policy unavailable"
+    # Suggestions and component pins both depend on coverage of Case status writes.
+    return "enabled" if review_active(GUARD, intake_guard_current) else "review policy unavailable"
 
 
 def intake_namespace(meta):
-    if meta.get("namespace") == NAMESPACE and memory_state(intake_guard_current) == "enabled":
+    if meta.get("namespace") == NAMESPACE and memory_state() == "enabled":
         return NAMESPACE
     return None
 

@@ -18,6 +18,8 @@ In a project with the [public OBS pilot](obs-studio.md) enabled, open the review
 
 A Case may also supply a [reviewed check during elicitation](elicitation.md#offer-an-acceptance-check-from-a-reviewed-case). A project can share a lesson even if the original executor is unavailable.
 
+The controller checks that the Case review policy covers updates to both catalog entries and their status. If it cannot establish that coverage, it skips Case suggestions and builds new plans from the project catalog alone. If a confirmed plan loses that coverage before dispatch, review the changed plan and rebuild it before running. [Controller regression test](../tests/test_case_intake.py)
+
 When organizational memory is enabled, an approved Case can offer a baseline by listing the executor profile and component names in `spec.components` and their catalog versions in `spec.componentVersions`. It must share a required skill with a viable profile in the same namespace. The planner checks the admission guard, Case UID, reviewed generation, reviewer, component availability and physical bindings. Among equally sufficient configurations it prefers applicable Case skills. The task records which pins it retained, added or omitted. The developer can choose another compatible profile or require a particular skill and rebuild before dispatch. Cases with only narrative evidence remain available for inspection. [Adaptation rules](../charts/hybridteam-catalog/files/adaptation.py)
 
 ## File-based sharing
