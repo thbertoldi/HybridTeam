@@ -55,6 +55,8 @@ Each token direction accepts a nonnegative integer, including zero. A missing or
 
 `GET /api/metrics` returns Prometheus text. Use a deployment or target label in the monitoring system to identify the project. Individual task IDs and user names stay out of the metric labels.
 
+The export applies the same provider and model checks as `/api/usage`. An endpoint URL or a description becomes `unknown` in that label. Tokens from receipts with the same resulting label pair are added together, including in the separate cached input metric.
+
 | Metric | What it measures |
 | --- | --- |
 | `hybridteam_recorded_model_tokens{provider,model,direction}` | Reported executor input and output tokens, including valid zero counts. `provider` is the kagent provider binding. In the lab, both Ollama and the OpenAI-compatible binding reach the same local model. |

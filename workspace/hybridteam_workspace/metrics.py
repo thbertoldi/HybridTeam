@@ -140,8 +140,8 @@ def receipt_metrics(tasks):
         samples = token_samples(run)
         level = {0: "unreported", 1: "partial", 2: "complete"}[len(samples)]
         coverage[level] += 1
-        provider = label_value(run.get("modelProvider"))
-        model = label_value(run.get("model"))
+        provider = usage_label(run.get("modelProvider"))
+        model = usage_label(run.get("model"))
         for direction, count in samples:
             tokens[provider, model, direction] += count
             delivery_tokens[verdict, direction] += count

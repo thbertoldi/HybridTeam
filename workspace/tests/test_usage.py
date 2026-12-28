@@ -146,6 +146,32 @@ class UsageAPITest(unittest.TestCase):
                      for d, n in totals.items())
         self.assertCountEqual(lines, [line for line in metrics.text.splitlines() if not line.startswith("#")])
 
+    def test_prometheus_groups_invalid_model_labels_like_studio(self):
+        self.login()
+        self.rancher.items.return_value = [
+            {"status": {"run": {"modelProvider": provider, "model": model,
+                                "usage": {"inputTokens": count, "cachedInputTokens": count, "outputTokens": 0}}}}
+            for provider, model, count in [
+                ("https://private.invalid/v1", "private project", 4),
+                ("private note", "https://private.invalid/model", 3),
+                ("Ollama", "private deployment", 1),
+                ("Ollama", "vendor/model:7b", 2),
+            ]
+        ]
+        rows = self.client.get("/api/usage").json()["receipts"]
+        self.assertEqual([(r["provider"], r["model"]) for r in rows],
+                         [("unknown", "unknown"), ("unknown", "unknown"),
+                          ("Ollama", "unknown"), ("Ollama", "vendor/model:7b")])
+        metrics = self.client.get("/api/metrics").text
+        self.assertNotIn("private", metrics)
+        for provider, model, total in [
+            ("unknown", "unknown", 7), ("Ollama", "unknown", 1), ("Ollama", "vendor/model:7b", 2)
+        ]:
+            labels = f'provider="{provider}",model="{model}"'
+            self.assertIn(f'hybridteam_recorded_model_tokens{{{labels},direction="input"}} {total}\n', metrics)
+            self.assertIn(f'hybridteam_recorded_model_tokens{{{labels},direction="output"}} 0\n', metrics)
+            self.assertIn(f'hybridteam_recorded_cached_input_tokens{{{labels}}} {total}\n', metrics)
+
     def test_malformed_receipts_do_not_supply_labels_or_counts(self):
         tasks = [None, [], {"status": "bad"}, {"status": {"plan": {"tools": ["planned-only"]}}},
                  {"status": {"run": {}}}, {"status": {"run": ["private"]}},
