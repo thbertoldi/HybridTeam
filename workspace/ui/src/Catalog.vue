@@ -3,6 +3,7 @@ import { computed, ref, onMounted, watch } from 'vue'
 import { ArrowLeft, ArrowUpRight, Layers3, Search, ChevronRight, Plus } from 'lucide-vue-next'
 import { api, label, catalogLink, useAction } from './shared.js'
 import CatalogEditor from './CatalogEditor.vue'
+import ObsBuildHistory from './ObsBuildHistory.vue'
 
 const props = defineProps({ id: String, localReview: Boolean, codexPilot: Boolean })
 const localSnapshot = computed(() => props.localReview || props.codexPilot)
@@ -11,6 +12,8 @@ const loaded = ref(false), category = ref('Agent'), query = ref(''), editor = re
 const { busy, error, act } = useAction()
 const categories = computed(() => ['All', ...new Set(entries.value.map(e => e.spec.category).sort())])
 const selected = computed(() => entries.value.find(e => e.name === props.id))
+const showObs = computed(() => !localSnapshot.value && settings.value.obsReadEnabled === true &&
+  selected.value?.spec.category === 'Tool' && selected.value.spec.settings?.operation === 'read_obs_build_result')
 const filtered = computed(() => entries.value.filter(e =>
   (category.value === 'All' || e.spec.category === category.value) &&
   [label(e), e.spec.description, e.name, ...(e.spec.capabilities || [])].join(' ').toLowerCase().includes(query.value.toLowerCase())))
@@ -54,6 +57,8 @@ async function loadAccess(name) {
   } catch (e) { if (props.id === name) error.value = e.message }
 }
 async function load() {
+  // Drop any previous preview even when the grant changed without a new Tool revision.
+  settings.value.obsReadEnabled = false
   // Catalog reading remains available when administration is unavailable.
   entries.value = await api('catalog')
   loaded.value = true
@@ -92,6 +97,9 @@ function review(decision) {
     <CatalogEditor v-if="editor" :key="selected.uid" :entry="selected" :entries="entries" :types="settings.types" @cancel="editor = false" @saved="saved" />
     <div v-else class="catalog-grid">
       <div>
+        <ObsBuildHistory v-if="showObs" :entry="selected"
+          :key="JSON.stringify([selected.name, selected.uid, selected.generation, selected.revision])"
+          @reload="act(load)" />
         <section v-if="instructions" class="panel instruction-panel">
           <h2>Skill instructions</h2><pre>{{ instructions }}</pre>
           <small v-if="localSnapshot">Instructions captured in the local plan. Inspect Inputs on the task to verify dispatch.</small>
