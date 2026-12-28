@@ -1,7 +1,10 @@
 """Synthetic, offline checks for the external skill review copy."""
 
 import hashlib
+import io
 import json
+import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -70,3 +73,119 @@ class PackagingReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "link"):
             stage.check(self.source, self.out)
         self.assertFalse(self.out.exists())
+
+    def test_candidate_diff_lists_all_files_and_changes_never_replace_the_pin(self):
+        candidate = self.root / "candidate"
+        shutil.copytree(self.source, candidate)
+        self.assertEqual(stage.compare(self.source, candidate)["changes"], [])
+        (candidate / "LICENSE").unlink()
+        (candidate / "README.md").write_text("Edited")
+        (candidate / stage.SKILL / "scripts/sample").write_text("private text")
+        (candidate / stage.SKILL / "SKILL.md").write_text("Edited")
+        (candidate / stage.SKILL / "entry").write_text("#!/bin/sh\n")
+        (candidate / stage.SKILL / "agents").mkdir()
+        (candidate / stage.SKILL / "agents/delegate.md").write_text("Instructions")
+        result = stage.compare(self.source, candidate)
+        self.assertIsNone(result["catalogImpact"])
+        self.assertNotIn("private text", json.dumps(result))
+        self.assertNotEqual(result["candidateManifestSha256"], stage.EXPECTED)
+        self.assertEqual(
+            [
+                (item["path"], item["change"], item["executionSensitive"])
+                for item in result["changes"]
+            ],
+            [
+                ("LICENSE", "removed", False),
+                ("README.md", "modified", False),
+                ("skills/opensuse-packaging/SKILL.md", "modified", True),
+                ("skills/opensuse-packaging/agents/delegate.md", "added", True),
+                ("skills/opensuse-packaging/entry", "added", True),
+                ("skills/opensuse-packaging/scripts/sample", "modified", True),
+            ],
+        )
+        with self.assertRaises(ValueError):
+            stage.check(candidate, self.out)
+        self.assertFalse(self.out.exists())
+        with self.assertRaises(ValueError):
+            stage.compare(candidate, self.source)
+
+    def test_recheck_detects_mode_only_and_content_drift_before_handoff(self):
+        stage.check(self.source, self.out)
+        candidate = self.root / "candidate"
+        shutil.copytree(self.out, candidate)
+        stage.check(candidate, check_copy=True)
+        target = candidate / stage.SKILL / "scripts/sample"
+        target.chmod(0o700)
+        result = stage.compare(self.out, candidate)
+        self.assertEqual(result["candidateManifestSha256"], stage.EXPECTED)
+        (change,) = result["changes"]
+        self.assertTrue(change["executionSensitive"])
+        self.assertEqual(change["change"], "mode-only")
+        with self.assertRaisesRegex(ValueError, "Executable"):
+            stage.check(candidate, check_copy=True)
+        target.chmod(0o600)
+        target.write_text("Changed")
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            stage.check(candidate, check_copy=True)
+        target.unlink()
+        target.symlink_to(self.script)
+        with self.assertRaisesRegex(ValueError, "link"):
+            stage.compare(self.out, candidate)
+
+    def test_catalog_counts_citations_separately_from_exact_project_pins(self):
+        catalog = self.root / "export.json"
+
+        def record(name, category, namespace="alpha", **fields):
+            return {
+                "kind": "CatalogEntry",
+                "metadata": {"name": name, "namespace": namespace},
+                "spec": {"category": category, "version": "2.0", **fields},
+            }
+
+        pins = {"components": ["upstream"], "componentVersions": {"upstream": "2.0"}}
+        entries = [
+            record("upstream", "Skill", reference="sha256:" + stage.EXPECTED),
+            record(
+                "plan",
+                "Skill",
+                reference="fixture",
+                settings={"instructions": "See " + stage.REVISION},
+            ),
+            record("reviewer", "Agent", **pins),
+            record("elsewhere", "Agent", "beta", **pins),
+            record(
+                "stale",
+                "Agent",
+                components=["upstream"],
+                componentVersions={"upstream": "1.0"},
+            ),
+            record("missing", "Agent", componentVersions={"upstream": "2.0"}),
+            record(
+                "planner",
+                "Agent",
+                components=["plan"],
+                componentVersions={"plan": "2.0"},
+            ),
+        ]
+        catalog.write_text(json.dumps({"kind": "List", "items": entries}))
+        result = stage.compare(self.source, self.source, [catalog])["catalogImpact"]
+        self.assertEqual([s["name"] for s in result["sourceCitations"]], ["plan"])
+        self.assertEqual([s["name"] for s in result["packageSkills"]], ["upstream"])
+        self.assertEqual([s["agent"] for s in result["profilePins"]], ["reviewer"])
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            stage.compare(self.source, self.source, [catalog, catalog])
+
+    def test_cli_emits_review_json_but_exits_nonzero_for_changed_candidate(self):
+        stage.check(self.source, self.out)
+        with (
+            patch.object(
+                sys, "argv", ["stage", str(self.source), "--compare", str(self.out)]
+            ),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            self.assertRaises(SystemExit) as exit_code,
+        ):
+            stage.main()
+        self.assertEqual(exit_code.exception.code, 1)
+        self.assertEqual(
+            json.loads(output.getvalue())["changes"][0]["change"], "mode-only"
+        )
