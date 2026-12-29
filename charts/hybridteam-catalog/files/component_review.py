@@ -52,3 +52,60 @@ def component_catalog(entries, namespace, baseline, guard_active):
             elif name in baseline and normalized_spec(spec) == normalized_spec(baseline[name]):
                 eligible[name] = entry
     return eligible
+
+
+CASE_GUARD = "case-reviews.hybridteam.local"
+
+
+def _filled(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def guard_current(policy, binding):
+    def current(obj):
+        meta = obj.get("metadata", {})
+        return (meta.get("name") == CASE_GUARD and meta.get("uid") and meta.get("resourceVersion")
+                and meta.get("generation", 0) > 0 and not meta.get("deletionTimestamp"))
+
+    policy_spec, binding_spec = policy.get("spec", {}), binding.get("spec", {})
+    return bool(current(policy) and current(binding)
+                and policy.get("status", {}).get("observedGeneration") == policy["metadata"]["generation"]
+                and policy_spec.get("failurePolicy") == "Fail" and binding_spec.get("policyName") == CASE_GUARD
+                and "Deny" in binding_spec.get("validationActions", []) and not binding_spec.get("matchResources"))
+
+
+def intake_guard_current(policy, binding):
+    """Verify that the live Case guard also covers project entries and status writes."""
+    if not guard_current(policy, binding):
+        return False
+    spec = policy["spec"]
+    match = spec.get("matchConstraints", {})
+    filters = ("namespaceSelector", "objectSelector", "excludeResourceRules")
+    if (not spec.get("validations") or any(match.get(key) for key in filters)
+            or any(c.get("expression") != "object.spec.category == 'Case'" for c in spec.get("matchConditions", []))):
+        return False
+    return any(not rule.get("resourceNames") and rule.get("scope", "*") in ("Namespaced", "*")
+               and "UPDATE" in rule.get("operations", []) and "hybridteam.local" in rule.get("apiGroups", [])
+               and set(rule.get("apiVersions", [])) & {"*", "v1alpha1"}
+               and set(rule.get("resources", [])) >= {"catalogentries", "catalogentries/status"}
+               for rule in match.get("resourceRules", []))
+
+
+def plain_case_field(text, limit):
+    return (_filled(text) and len(text) <= limit and text == text.strip() and text.isprintable()
+            and not any(mark in text for mark in ("<", ">", "://", "](", "```")))
+
+
+def reviewed_case(name, entry, namespace):
+    spec, meta, review = entry["spec"], entry.get("metadata", {}), entry.get("status") or {}
+    generation, reviewer = meta.get("generation"), review.get("approvedBy")
+    if (spec.get("category") != "Case" or spec.get("enabled", True) is not True
+            or meta.get("namespace") != namespace or meta.get("name") != name or meta.get("deletionTimestamp")
+            or not _filled(meta.get("uid")) or type(generation) is not int or generation < 1
+            or not plain_case_field(spec.get("version"), 254) or not _filled(spec.get("reference"))
+            or review.get("decision") != "Approved" or type(review.get("observedGeneration")) is not int
+            or review["observedGeneration"] != generation or not _filled(reviewer)
+            or reviewer != reviewer.strip() or reviewer.startswith("system:")):
+        return None
+    return {"name": name, "namespace": namespace, "uid": meta["uid"], "generation": generation,
+            "version": spec["version"], "approvedBy": reviewer}

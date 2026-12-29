@@ -155,6 +155,8 @@ metadata:
 data:
   protocol.py: |
 {{ $.Files.Get $script | indent 4 }}
+  ollama_chat.py: |
+{{ $.Files.Get "files/ollama_chat.py" | indent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -170,7 +172,7 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: {{ $adapter }}, app.kubernetes.io/part-of: hybridteam}
       annotations:
-        hybridteam.local/protocol-sha256: {{ $.Files.Get $script | sha256sum }}
+        hybridteam.local/protocol-sha256: {{ print ($.Files.Get $script) ($.Files.Get "files/ollama_chat.py") | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -245,7 +247,7 @@ spec:
   provider: Ollama
   ollama:
     host: http://hybridteam-ci-ollama.{{ $project }}.svc.cluster.local:8080
-    options: {num_ctx: "16384", temperature: "0"}
+    options: {temperature: "0"}
   stream: false
 ---
 apiVersion: api.kagent.dev/v1alpha3

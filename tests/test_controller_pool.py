@@ -2,8 +2,8 @@
 
 Queue time runs from the first list snapshot to worker entry. The first wave
 rendezvous checks pool occupancy before planning. Later queue samples include
-that delay and accelerated polling. Planning rechecks one synthetic code review
-Case with a local binding. Simulated wait measures sleep in the fake executor.
+that delay and worker completion notifications. Planning rechecks one synthetic
+code review Case with a local binding. Simulated wait measures sleep in the fake executor.
 These are wall times for a single controller, with no cluster or model calls.
 """
 
@@ -13,6 +13,7 @@ import os
 import statistics
 import threading
 import unittest
+from concurrent.futures import Future
 from time import perf_counter, sleep
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -20,13 +21,7 @@ from unittest.mock import patch
 import test_engineering
 from test_workflow_concurrency import task, workflow
 
-POLL_MS = 1
 WAIT_MS = 5
-
-
-class FastPoll(threading.Event):
-    def wait(self, timeout):
-        return super().wait(POLL_MS / 1000)
 
 
 def timings(samples):
@@ -44,7 +39,6 @@ class ControllerPoolTest(unittest.TestCase):
 
     def drive(self, rows, lock, expected, limit):
         """Start a fresh controller against the current in-memory task snapshot."""
-        stop = FastPoll()
         first_wave = threading.Barrier(min(limit, len(expected)), timeout=5)
         reconcile = workflow.reconcile
         released = None
@@ -59,7 +53,7 @@ class ControllerPoolTest(unittest.TestCase):
             with lock:
                 items = list(rows.values())
             if all(r["status"]["phase"] in ("Succeeded", "Failed", "Blocked") for r in items):
-                stop.set()
+                register.call_args.args[1](workflow.signal.SIGTERM, None)
             return {"items": items + items}  # Repeat UIDs within and across polls.
 
         def worker(row):
@@ -78,8 +72,7 @@ class ControllerPoolTest(unittest.TestCase):
                 with lock:
                     active -= 1
 
-        with patch.object(workflow, "threading", SimpleNamespace(Event=lambda: stop)), \
-                patch("workflow.signal.signal"), patch("workflow.Path.touch"), \
+        with patch("workflow.signal.signal") as register, patch("workflow.Path.touch"), \
                 patch("workflow.kube", read), patch("workflow.reconcile", worker):
             workflow.main()
         self.assertCountEqual([uid for uid, _ in queue], expected)
@@ -154,8 +147,49 @@ class ControllerPoolTest(unittest.TestCase):
             self.assertEqual((len(planning), len(dispatched), len(waits)), (size, size, size))
 
         return {"tasks": size, "limit": limit, "peak": peak, "dispatches": before,
-                "restart_redispatches": len(dispatched) - before, "poll_ms": POLL_MS, "sleep_target_ms": WAIT_MS,
+                "restart_redispatches": len(dispatched) - before, "poll_ms": int(workflow.POLL_SECONDS * 1000),
+                "sleep_target_ms": WAIT_MS,
                 "queue_ms": timings(queue), "planning_ms": timings(planning), "simulated_wait_ms": timings(waits)}
+
+    def test_completion_wakes_for_pending_work_without_spinning_on_unchanged_tasks(self):
+        wake = threading.Event()
+        notifications = []
+        clock = 0.0
+        completed = Future()
+        completed.set_result(None)
+        # A failed write leaves task a eligible. Admit b immediately, retry a on
+        # the normal poll, and accept a new revision without waiting again.
+        a, b, revised = task("a"), task("b"), task("a")
+        a["metadata"]["resourceVersion"] = "1"
+        revised["metadata"]["resourceVersion"] = "2"
+        snapshots = iter([[a, b], [a, b], [a], [a], [revised], [], None])
+
+        def read(path):
+            items = next(snapshots)
+            if items is None:
+                register.call_args.args[1](workflow.signal.SIGTERM, None)
+                items = [task("after-stop")]
+            return {"items": items}
+
+        def wait(timeout):
+            nonlocal clock
+            self.assertEqual(timeout, 1.5)
+            notifications.append(wake.is_set())
+            if not wake.is_set():
+                clock += timeout
+            return wake.is_set()
+
+        with patch.dict(os.environ, MAX_CONCURRENT_TASKS="1"), \
+                patch.object(workflow, "time", SimpleNamespace(monotonic=lambda: clock)), \
+                patch.object(workflow, "threading", SimpleNamespace(Event=lambda: wake)), \
+                patch.object(wake, "wait", wait), patch("workflow.signal.signal") as register, \
+                patch("workflow.Path.touch"), patch("workflow.kube", read), \
+                patch("workflow.concurrent.futures.ThreadPoolExecutor") as executor:
+            submit = executor.return_value.__enter__.return_value.submit
+            submit.return_value = completed
+            workflow.main()
+        self.assertEqual([c.args[1] for c in submit.call_args_list], [a, b, a, revised])
+        self.assertEqual(notifications, [True, True, False, True, True, False])
 
     def test_pool_admission_dispatch_and_restart(self):
         for size in (1, 10, 50):

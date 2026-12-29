@@ -11,11 +11,11 @@ from urllib.error import URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
-
 KAGENT = os.environ.get("HYBRIDTEAM_KAGENT_URL", "http://kagent-controller.kagent.svc:8083").rstrip("/")
 REPORT = "hybridteam-ci-report"
 RECORD = "ci-run-4821"
 USAGE = "https://kagent.dev/extensions/usage/v1"
+MAX_RPC_BYTES = 1024 * 1024
 
 
 def rpc(path, method, params, timeout=35):
@@ -23,8 +23,8 @@ def rpc(path, method, params, timeout=35):
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                "A2A-Version": "1.0", "A2A-Extensions": USAGE}
     with urlopen(Request(KAGENT + path, body, headers), timeout=timeout) as response:
-        body = response.read(1024 * 1024 + 1)
-        if len(body) > 1024 * 1024:
+        body = response.read(MAX_RPC_BYTES + 1)
+        if len(body) > MAX_RPC_BYTES:
             raise ValueError("The kagent response exceeded the read budget.")
         if response.headers.get_content_type() == "text/event-stream":
             body = next(line[5:].strip() for line in body.splitlines() if line.startswith(b"data:"))
@@ -179,8 +179,8 @@ def prompt_for(task, configuration, execution_id):
     for skill in configuration["components"]:
         if skill["category"] != "Skill":
             continue
-        guidance = (skill["settings"].get("instructions") or skill["settings"].get("instruction") or "").strip()
-        require(guidance, "A selected skill has no executable instructions.")
+        guidance = skill["settings"].get("instructions") or skill["settings"].get("instruction")
+        require(isinstance(guidance, str) and guidance.strip(), "A selected skill has no executable instructions.")
         skills.append({"name": skill["name"], "version": skill["version"], "instructions": guidance,
                        "sha256": hashlib.sha256(guidance.encode()).hexdigest()})
     require(skills, "The confirmed configuration has no executable skill.")
@@ -257,6 +257,7 @@ def send_task(agent, execution_id, prompt):
     session_id = started["session"]["id"]
     turn = started["turn"]
     task_id = turn["task_id"]
+    view = started
     deadline = time.monotonic() + 360
     while turn["state"] not in {"TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_REJECTED",
                                 "TASK_STATE_INPUT_REQUIRED", "TASK_STATE_AUTH_REQUIRED"}:
@@ -265,6 +266,13 @@ def send_task(agent, execution_id, prompt):
         time.sleep(2)
         view = mcp("get_session", {"session_id": session_id, "last_turns": 1, "max_bytes": 44000})
         turn = next((t for t in view["turns"] if t["task_id"] == task_id), turn)
+    # A long prompt alone can clip the polling summary and hide recorded calls.
+    # Read the final turn once more within the RPC limit, without redispatching.
+    if view.get("truncated") or turn.get("clipped"):
+        view = mcp("get_session", {"session_id": session_id, "last_turns": 1, "max_bytes": MAX_RPC_BYTES})
+        turn = next((t for t in view["turns"] if t["task_id"] == task_id), None)
+        require(turn and not view.get("truncated") and not turn.get("clipped"),
+                "The kagent response did not include the complete execution turn.")
     return session_id, turn
 
 
@@ -344,7 +352,9 @@ def engineering_delivery(raw, state):
     if not isinstance(artifact, str) or not isinstance(missing, str):
         return "", ""
     question = missing.strip() or question_message(artifact)
-    return ("", question[:1200]) if question else (artifact.strip(), "")
+    if question:
+        return "", question[:1200]
+    return (artifact if artifact.strip() else ""), ""
 
 
 def run_task(task, configuration, namespace, execution_id):
@@ -386,6 +396,8 @@ def run_task(task, configuration, namespace, execution_id):
                 continue
             detail = mcp("get_task", {"session_id": session_id, "task_id": task_id, "tool_call": call["index"], "max_bytes": 44000})
             activity = detail.get("tool_call", {})
+            if detail.get("truncated") or activity.get("omitted_bytes"):
+                continue
             reply = activity.get("result", {})
             receipt = find_receipt(reply.get("data", {}).get("response"))
             if not receipt or not (call.get("id") and activity.get("id") == call["id"] and

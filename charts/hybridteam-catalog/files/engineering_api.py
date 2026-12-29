@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+from ollama_chat import chat_options, read_chat
 
 ARTIFACT_FORMAT = """The transport encodes your response in the artifact field for the caller. Write the
 complete artifact as ordinary text or code in the requested format. Address every acceptance criterion in
@@ -24,20 +25,15 @@ def inference(body, model, upstream):
         messages.insert(0, {"role": "system", "content": ARTIFACT_FORMAT})
     else:
         guidance["content"] = str(guidance.get("content", "")) + "\n" + ARTIFACT_FORMAT
-    request = {"model": model, "messages": messages, "stream": False,
-               "options": {"num_ctx": 16384, "temperature": 0, "num_predict": 2200}}
+    request = {"model": model, "messages": messages, "stream": False, "truncate": False,
+               "options": chat_options(body.get("options", {}))}
     data = json.dumps(request).encode()
     with urlopen(Request(upstream + "/api/chat", data, {"Content-Type": "application/json", "Host": "localhost"}),
                  timeout=240) as response:
-        result = json.load(response)
-    if (result.get("model") != model or result.get("done") is not True or
-            result.get("message", {}).get("role") != "assistant" or result["message"].get("tool_calls")):
-        raise ValueError("The provider returned an incomplete response or a tool operation.")
-    original = result["message"].get("content", "").strip()
-    if not original:
-        raise ValueError("The provider returned no deliverable.")
+        result = read_chat(response, model)
+    original = result["message"]["content"]
     # Only encode the actual model reply. The workflow keeps the returned text and evaluates its envelope.
-    if original.startswith("INPUT_NEEDED:"):
+    if original.lstrip().startswith("INPUT_NEEDED:"):
         value = {"artifact": "", "missingInput": original.partition(":")[2].strip()}
     else:
         value = {"artifact": original, "missingInput": ""}

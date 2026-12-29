@@ -25,6 +25,17 @@ spec:
             spec:
               type: object
               required: [displayName, category, version, reference]
+              x-kubernetes-validations:
+                - rule: >-
+                    !has(self.settings) || self.settings.all(k,
+                      (self.category == 'Skill' && k in ['guidance', 'instructions']) ||
+                      size(self.settings[k]) <= 4096)
+                  message: Only Skill guidance and instructions may exceed 4096 characters per setting.
+                - rule: >-
+                    !has(self.settings) || self.category != 'Skill' ||
+                    ['guidance', 'instructions'].all(k,
+                      !(k in self.settings) || size(bytes(self.settings[k])) <= 262144)
+                  message: Skill guidance and instructions must each fit in 262144 UTF-8 bytes.
               properties:
                 displayName: {type: string, minLength: 1, maxLength: 160}
                 category:
@@ -68,7 +79,7 @@ spec:
                   type: object
                   maxProperties: 64
                   description: Public instructions and configuration values for inspection. Credential material belongs outside the catalog.
-                  additionalProperties: {type: string, maxLength: 4096}
+                  additionalProperties: {type: string, maxLength: 262144}
             status:
               type: object
               required: [decision, observedGeneration]

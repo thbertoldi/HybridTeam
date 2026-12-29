@@ -29,6 +29,11 @@ TOKEN_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 TLS = ssl.create_default_context(cafile=str(TOKEN_DIR / "ca.crt"))
 BASE = "https://kubernetes.default.svc"
 STATUS_ERRORS = (OSError, http.client.HTTPException, json.JSONDecodeError)
+POLL_SECONDS = 1.5
+
+# Local to the single controller. A restart must leave no live reservations.
+_live_runs = set()
+_live_runs_lock = threading.Lock()
 
 
 def now():
@@ -63,6 +68,15 @@ def update_status(task, status):
             "metadata": {key: meta[key] for key in ("name", "namespace", "uid", "resourceVersion")},
             "status": {**status, "observedGeneration": meta["generation"]}}
     return kube(API + "/engineeringtasks/" + meta["name"] + "/status", "PUT", data)
+
+
+def save_step(task, status):
+    """Leave unconfirmed writes to the next reconciliation. Only a matching reply permits dispatch."""
+    try:
+        return update_status(task, status)
+    except STATUS_ERRORS as exc:
+        if not isinstance(exc, urllib.error.HTTPError) or exc.code not in (404, 409):
+            print(task["metadata"]["name"], "Could not confirm the task status write.", type(exc).__name__, flush=True)
 
 
 def catalog():
@@ -201,6 +215,9 @@ def reconcile(task):
     if meta.get("deletionTimestamp") or (action == "run" and meta.get("namespace", NAMESPACE) != NAMESPACE):
         return
     if status.get("phase") == "Running":
+        with _live_runs_lock:
+            if (meta["uid"], status.get("executionId")) in _live_runs:
+                return
         finish_run(task, interrupted(status, "The controller restarted during the managed run."))
         return
     if status.get("executionId") and not (action == "run" and status.get("run")
@@ -268,17 +285,25 @@ def reconcile(task):
         print(meta["name"], type(exc).__name__, flush=True)
         next_status = {**status, "phase": "Failed", "message": "The controller could not prepare this task step."}
 
-    # Persistence and dispatch stay outside the preparation error handler. A
-    # late failure must never write the pre-claim status over a managed run.
-    try:
-        saved = update_status(task, next_status)
-    except STATUS_ERRORS as exc:
-        if not isinstance(exc, urllib.error.HTTPError) or exc.code not in (404, 409):
-            print(meta["name"], "Could not confirm the task status write.", type(exc).__name__, flush=True)
+    if next_status["phase"] != "Running":
+        save_step(task, next_status)
         return
-    if (next_status["phase"] == "Running" and same_revision(task, saved)
-            and saved.get("status") == {**next_status, "observedGeneration": meta["generation"]}):
-        execute_claim(saved)
+
+    # Running can be visible before the PUT returns. Protect the claim through
+    # the last receipt write, without holding the lock during any I/O.
+    key = (meta["uid"], next_status["executionId"])
+    with _live_runs_lock:
+        if key in _live_runs:
+            return
+        _live_runs.add(key)
+    try:
+        saved = save_step(task, next_status)
+        if (saved and same_revision(task, saved)
+                and saved.get("status") == {**next_status, "observedGeneration": meta["generation"]}):
+            execute_claim(saved)
+    finally:
+        with _live_runs_lock:
+            _live_runs.remove(key)
 
 
 def main():
@@ -287,10 +312,21 @@ def main():
         raise ValueError("MAX_CONCURRENT_TASKS must be an integer from 1 to 8.")
     limit = int(configured)
     running = {}
-    stopping = threading.Event()
-    signal.signal(signal.SIGTERM, lambda *_: stopping.set())
+    retry_after = {}
+    wake = threading.Event()
+    stopping = False
+
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
+        wake.set()
+
+    signal.signal(signal.SIGTERM, stop)
     with concurrent.futures.ThreadPoolExecutor(max_workers=limit) as pool:
-        while not stopping.is_set():
+        while not stopping:
+            # Clear before checking futures so completions during the list or
+            # before wait() still trigger a fresh snapshot.
+            wake.clear()
             try:
                 # Keep a UID reserved through the entire list request. A job that
                 # finishes during the read may still appear pending in that snapshot.
@@ -303,19 +339,28 @@ def main():
                         del running[key]
                 tasks = kube(API + "/engineeringtasks")["items"]
                 Path("/tmp/last-project-read").touch()
+                # A failed status write can leave the same revision eligible.
+                # Wake for other work without retrying it faster than the poll.
+                stamp = time.monotonic()
+                retry_after = {k: t for k, t in retry_after.items() if t > stamp}
                 for task in tasks:
-                    if len(running) >= limit or stopping.is_set():
+                    if len(running) >= limit or stopping:
                         break
                     meta, status = task["metadata"], task.get("status", {})
-                    if meta.get("deletionTimestamp") or meta["uid"] in running:
+                    revision = (meta["uid"], meta.get("resourceVersion"))
+                    if meta.get("deletionTimestamp") or meta["uid"] in running or revision in retry_after:
                         continue
                     if (status.get("observedGeneration") == meta["generation"] and status.get("phase") != "Running"
                             and not legacy_question(status)):
                         continue
-                    running[meta["uid"]] = pool.submit(reconcile, task)
+                    job = pool.submit(reconcile, task)
+                    running[meta["uid"]] = job
+                    retry_after[revision] = stamp + POLL_SECONDS
+                    job.add_done_callback(lambda _: wake.set())
             except (OSError, ValueError, http.client.HTTPException) as exc:
                 print("Project watch:", type(exc).__name__, flush=True)
-            stopping.wait(1.5)
+            if not stopping:
+                wake.wait(POLL_SECONDS)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+from ollama_chat import chat_options, read_chat
 
 MODEL = "qwen2.5-coder:7b"
 TOOL = "read_ci_report"
@@ -34,7 +35,7 @@ def infer(request):
     for tool in offered:
         tool["function"]["parameters"].get("properties", {}).pop("choiceProof", None)
     body = {"model": MODEL, "messages": messages, "tools": [] if after_read else offered, "stream": False,
-            "options": {"num_ctx": 16384, "temperature": 0, "num_predict": 640}}
+            "truncate": False, "options": chat_options(request.get("options", {}))}
     with urlopen(Request(UPSTREAM + "/api/tags", headers={"Host": "localhost"}), timeout=12) as tags:
         served = next((row["digest"].removeprefix("sha256:") for row in json.load(tags)["models"]
                        if row["name"] == MODEL), "")
@@ -42,16 +43,10 @@ def infer(request):
         raise ValueError("Ollama is not serving the project's pinned model revision.")
     with urlopen(Request(UPSTREAM + "/api/chat", json.dumps(body).encode(),
                         {"Content-Type": "application/json", "Host": "localhost"}), timeout=180) as upstream:
-        result = json.load(upstream)
-    if result.get("model") != MODEL or not result.get("done"):
-        raise ValueError("The bound Ollama model did not complete this inference.")
+        result = read_chat(upstream, MODEL, allow_tools=not after_read)
     message = result["message"]
-    if message.get("role") != "assistant":
-        raise ValueError("The model response has an unexpected role.")
     native = message.get("tool_calls", [])
     if after_read:
-        if native:
-            raise ValueError("The model requested another action after the destination read.")
         return result
     if native:
         if len(native) != 1:

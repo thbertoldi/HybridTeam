@@ -115,7 +115,7 @@ Keep Python and Vue for the initial trials. The [controller](../charts/hybridtea
 
 Run `python3 tests/benchmark_planner.py` with Helm and PyYAML for a [repeatable planning baseline](../tests/benchmark_planner.py). The same code review runs with zero Cases, then with catalogs where none or all contribute compatible skills. The report covers 21 timed iterations after warmup and a separate allocation sample. It excludes retrieval over the network, physical binding checks, model calls and execution.
 
-Run `python3 -B tests/test_controller_pool.py` for an [offline burst and restart check](../tests/test_controller_pool.py). It separates queue time, replanning and a simulated executor wait at three concurrency limits. A single process and accelerated polling cannot predict cluster capacity.
+Run `python3 -B tests/test_controller_pool.py` for an [offline burst and restart check](../tests/test_controller_pool.py). It separates queue time, replanning and a simulated executor wait at three concurrency limits. The controller wakes on completion and still polls while idle. The single-process simulation does not measure cluster capacity.
 
 1. Sweep 1, 10 and 50 concurrent requests and 100, 1,000 and 5,000 Cases. Include both sparse and dense matches. Separate queue time, planning, Kubernetes calls, worker startup and inference. Record median and p95 latency, throughput, CPU, memory, failure rate, fairness and cost.
 2. Test indexed retrieval against the full candidate set for missed Cases. Compare polling with event-driven reconciliation. Exercise durable claims, per-project quotas, worker pool sizing, cancellation, retries, replica loss and storage contention.

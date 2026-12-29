@@ -1,5 +1,6 @@
 """Engineering configuration, revision-scoped Case reuse and execution receipts."""
 
+import hashlib
 import io
 import json
 import subprocess
@@ -214,7 +215,7 @@ class EngineeringTest(unittest.TestCase):
         self.assertFalse({"Tool", "Permission"} & {item["category"] for item in plan["components"]})
         message, skills = prompt_for(self.task, plan, "fixture")
         self.assertEqual([item["name"] for item in skills], [name])
-        self.assertEqual(json.loads(message.split("\n", 1)[1])["skills"], [raw.strip()])
+        self.assertEqual(json.loads(message.split("\n", 1)[1])["skills"], [raw])
         skill["metadata"]["generation"] += 1
         self.assertFalse(engineering_plan(self.task, fit, eligible(), None, "disabled")["ready"])
 
@@ -263,16 +264,32 @@ class EngineeringTest(unittest.TestCase):
         self.entries["generate-evidence"]["metadata"]["generation"] = 2
         self.assertFalse(proposal()["ready"])
 
+    def test_prompt_and_receipt_preserve_the_exact_inline_skill(self):
+        plan = self.plan()
+        skill = next(c for c in plan["components"] if c["category"] == "Skill")
+        text = "\t " + "é" * 131070 + "\r\n"
+        self.assertEqual(len(text.encode()), 262144)
+        skill["settings"]["instructions"] = text
+        prompt, skills = prompt_for(self.task, plan, "test")
+        self.assertEqual(json.loads(prompt.split("\n", 1)[1])["skills"], [text])
+        self.assertEqual(skills[0]["instructions"], text)
+        self.assertEqual(skills[0]["sha256"], hashlib.sha256(text.encode()).hexdigest())
+        skill["settings"]["instructions"] = " \t\n"
+        with self.assertRaisesRegex(ValueError, "no executable instructions"):
+            prompt_for(self.task, plan, "test")
+
     def test_native_adapter_forwards_the_provider_artifact_and_offers_zero_tools(self):
         task = {"model": "project-model", "messages": [{"role": "user", "content": "Draft a design note."}],
                 "tools": [{"function": {"name": "ask_user"}}], "stream": True}
-        for reply, expected in [("An original design note. ", ("An original design note.", "")),
-                                ("INPUT_NEEDED: source excerpt", ("", "source excerpt"))]:
+        for reply, expected in [("    return value\n", ("    return value\n", "")),
+                                ("  INPUT_NEEDED: source excerpt", ("", "source excerpt"))]:
             answer = {"model": "project-model", "done": True, "message": {"role": "assistant", "content": reply}}
             with patch("engineering_api.urlopen", return_value=io.BytesIO(json.dumps(answer).encode())) as call:
                 result = inference(task, "project-model", "http://local-model")
             payload = json.loads(call.call_args.args[0].data)
             self.assertNotIn("tools", payload)
+            self.assertEqual(payload["options"], {"temperature": 0})
+            self.assertIs(payload["truncate"], False)
             self.assertEqual(payload["messages"][-1], task["messages"][-1])
             self.assertEqual(engineering_delivery(result["message"]["content"], "TASK_STATE_COMPLETED"), expected)
 

@@ -3,6 +3,7 @@
 import re
 from itertools import groupby
 
+from component_review import CASE_GUARD as GUARD, guard_current
 from composition import explain
 from planner import (
     CHOICE_REQUIRED, available, digest, evaluate, filled, select_ordered, skill_instructions, specialist_count,
@@ -10,8 +11,6 @@ from planner import (
 from run_substrate import prompt_for
 from task_contract import delivery_contract
 from task_scope import TaskScope
-
-GUARD = "case-reviews.hybridteam.local"
 
 # An explicitly requested destination mutation needs its own operation and grant,
 # even when the model classifies the brief as a written deliverable.
@@ -36,19 +35,6 @@ def requested_destination_operation(brief):
                 if ACTION_PREFIX.search(prefix) and not INDIRECT_OPERATION.search(prefix):
                     return match.group()
     return ""
-
-
-def guard_current(policy, binding):
-    def current(obj):
-        meta = obj.get("metadata", {})
-        return (meta.get("name") == GUARD and meta.get("uid") and meta.get("resourceVersion")
-                and meta.get("generation", 0) > 0 and not meta.get("deletionTimestamp"))
-
-    policy_spec, binding_spec = policy.get("spec", {}), binding.get("spec", {})
-    return bool(current(policy) and current(binding)
-                and policy.get("status", {}).get("observedGeneration") == policy["metadata"]["generation"]
-                and policy_spec.get("failurePolicy") == "Fail" and binding_spec.get("policyName") == GUARD
-                and "Deny" in binding_spec.get("validationActions", []) and not binding_spec.get("matchResources"))
 
 
 def profiles(entries):

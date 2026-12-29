@@ -4,7 +4,9 @@ import http.client
 import json
 import os
 import sys
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
@@ -116,6 +118,61 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(len(self.api.writes), 1)
         self.assert_unknown(self.step())
         self.dispatch.assert_not_called()
+
+    def test_concurrent_running_snapshot_preserves_the_live_receipt(self):
+        entered, resume = threading.Event(), threading.Event()
+
+        def dispatch(*args):
+            entered.set()
+            self.assertTrue(resume.wait(5))
+            return self.submit(*args)
+
+        self.dispatch.side_effect = dispatch
+        planned = deepcopy(self.api.current)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            owner = pool.submit(self.step)
+            try:
+                self.assertTrue(entered.wait(5))
+                running = deepcopy(self.api.current["status"])
+                self.assertEqual(running["phase"], "Running")
+                self.api.bump()  # An unrelated metadata update does not change the live execution.
+                self.assertEqual(self.step(), running)
+                workflow.reconcile(planned)
+                self.assertEqual(len(self.api.writes), 1)
+            finally:
+                resume.set()
+            result = owner.result(timeout=5)
+        self.assertEqual(result["phase"], "Succeeded")
+        self.assertEqual(result["effectStatus"], "receipt-recorded")
+        self.assertEqual(result["run"]["executionId"], running["executionId"])
+        self.dispatch.assert_called_once()
+
+    def test_claim_is_live_before_acknowledgement_and_through_receipt_retry(self):
+        # Simulate a concurrent observer after the claim becomes visible and
+        # again when the worker rereads Running to retry the receipt write.
+        self.api.after[1] = lambda saved: workflow.reconcile(deepcopy(saved))
+        self.api.before[2] = error(409)
+        self.api.on_read[1] = lambda fresh: workflow.reconcile(deepcopy(fresh))
+        result = self.step()
+        self.assertEqual(result["phase"], "Succeeded")
+        self.assertEqual([write["status"]["phase"] for write in self.api.writes],
+                         ["Running", "Succeeded", "Succeeded"])
+        self.dispatch.assert_called_once()
+
+    def test_live_reservation_only_protects_the_same_uid_and_execution(self):
+        def observe(saved):
+            for section, field in (("metadata", "uid"), ("status", "executionId")):
+                other = StatusStore()
+                other.current = deepcopy(saved)
+                other.current[section][field] = "other"
+                with patch.object(workflow, "kube", other):
+                    workflow.reconcile(deepcopy(other.current))
+                self.assertEqual(other.current["status"]["phase"], "Failed")
+                self.assertEqual(other.current["status"]["effectStatus"], "unknown")
+
+        self.api.after[1] = observe
+        self.assertEqual(self.step()["phase"], "Succeeded")
+        self.dispatch.assert_called_once()
 
     def test_unrelated_or_unacknowledged_claim_cannot_start_a_run(self):
         for change in (lambda t: t["metadata"].update(uid="other"),

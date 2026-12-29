@@ -129,7 +129,20 @@ def rehearse(args, context):
     install(args.previous_chart)
     prepare()
     # Helm restores the desired replica even if the release is already at this version.
+    # Helm preserves existing CRDs during an upgrade.
+    call("kubectl", "apply", "-f", str(CHART / "crds/catalogentries.yaml"))
     install(CHART)
+    skill = {"apiVersion": "hybridteam.local/v1alpha1", "kind": "CatalogEntry",
+             "metadata": {"name": "large-instructions"}, "spec": {"category": "Skill",
+             "displayName": "Skill capacity", "version": "1.0.0", "reference": "fixture",
+             "settings": {"instructions": "é" * 131072}}}
+    received = json.loads(project("create", "--dry-run=server", "-f", "-", "-o", "json",
+                                  data=json.dumps(skill, ensure_ascii=False)))
+    check(received["spec"]["settings"] == skill["spec"]["settings"], "Large skill changed in admission")
+    skill["spec"]["settings"]["instructions"] += "!"
+    project("create", "--dry-run=server", "-f", "-", data=json.dumps(skill, ensure_ascii=False),
+            denied="262144 UTF-8 bytes")
+    print("PASS 256 KiB skill round trip and rejection above the transport limit", flush=True)
     baseline = inspect()
     call("bash", str(ROOT / "tests/catalog-rbac.sh"), context, "proof")
     print("PASS catalog RBAC and review guards", flush=True)
@@ -144,7 +157,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--crds", type=Path, default=ROOT / ".upstream-work/kagent/helm/kagent-crds/templates")
     parser.add_argument("--previous-chart", type=Path,
-                        default=ROOT / "deploy/ai-factory/releases/hybridteam-catalog-0.3.6.tgz",
+                        default=ROOT / "deploy/ai-factory/releases/hybridteam-catalog-0.3.7.tgz",
                         help="Trusted chart directory or package for the first install")
     args = parser.parse_args()
     check((args.crds / "api.kagent.dev_agents.yaml").is_file(), "Supply the kagent CRD manifest directory.")

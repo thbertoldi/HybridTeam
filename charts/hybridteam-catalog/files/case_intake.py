@@ -7,47 +7,10 @@ intakeOutcomeExclusions veto competing subjects in the requested outcome.
 Only intakeQuestion, intakeReason and intakeAcceptance are public lesson text.
 """
 
-from adaptation import guard_current
+from component_review import intake_guard_current, plain_case_field as _plain, reviewed_case as _reviewed_case
 from planner import digest, filled
 from task_scope import TaskScope
 from task_scope import words as _words
-
-
-def intake_guard_current(policy, binding):
-    """Verify that the live Case guard also covers project entries and status writes."""
-    if not guard_current(policy, binding):
-        return False
-    spec = policy["spec"]
-    match = spec.get("matchConstraints", {})
-    filters = ("namespaceSelector", "objectSelector", "excludeResourceRules")
-    if (not spec.get("validations") or any(match.get(key) for key in filters)
-            or any(c.get("expression") != "object.spec.category == 'Case'" for c in spec.get("matchConditions", []))):
-        return False
-    return any(not rule.get("resourceNames") and rule.get("scope", "*") in ("Namespaced", "*")
-               and "UPDATE" in rule.get("operations", []) and "hybridteam.local" in rule.get("apiGroups", [])
-               and set(rule.get("apiVersions", [])) & {"*", "v1alpha1"}
-               and set(rule.get("resources", [])) >= {"catalogentries", "catalogentries/status"}
-               for rule in match.get("resourceRules", []))
-
-
-def _plain(text, limit):
-    return (filled(text) and len(text) <= limit and text == text.strip() and text.isprintable()
-            and not any(mark in text for mark in ("<", ">", "://", "](", "```")))
-
-
-def _reviewed_case(name, entry, namespace):
-    spec, meta, review = entry["spec"], entry.get("metadata", {}), entry.get("status") or {}
-    generation, reviewer = meta.get("generation"), review.get("approvedBy")
-    if (spec.get("category") != "Case" or spec.get("enabled", True) is not True
-            or meta.get("namespace") != namespace or meta.get("name") != name or meta.get("deletionTimestamp")
-            or not filled(meta.get("uid")) or type(generation) is not int or generation < 1
-            or not _plain(spec.get("version"), 254) or not filled(spec.get("reference"))
-            or review.get("decision") != "Approved" or type(review.get("observedGeneration")) is not int
-            or review["observedGeneration"] != generation or not filled(reviewer)
-            or reviewer != reviewer.strip() or reviewer.startswith("system:")):
-        return None
-    return {"name": name, "namespace": namespace, "uid": meta["uid"], "generation": generation,
-            "version": spec["version"], "approvedBy": reviewer}
 
 
 def _match(entries, namespace, brief, materials):

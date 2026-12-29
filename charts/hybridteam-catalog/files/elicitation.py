@@ -5,6 +5,7 @@ import re
 import urllib.request
 
 from case_intake import suggest_case
+from ollama_chat import read_chat
 
 FIELDS = ("outcome", "context", "constraints", "acceptance")
 FIT_METHOD = "engineering-delivery-v1"
@@ -47,14 +48,14 @@ OUTPUT_SCHEMA = {
 
 
 def model_turn(url, model, system, contents, schema):
-    data = {"model": model, "stream": False, "format": schema,
-            "options": {"temperature": 0, "seed": 17, "num_predict": 850},
+    data = {"model": model, "stream": False, "truncate": False, "format": schema,
+            "options": {"temperature": 0, "seed": 17},
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": json.dumps(contents, ensure_ascii=False)}]}
     request = urllib.request.Request(url.rstrip("/") + "/api/chat", data=json.dumps(data).encode(),
                                      headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=180) as response:
-        reply = json.load(response)
+        reply = read_chat(response, model)
     return json.loads(reply["message"]["content"]), {
         "model": reply.get("model", model), "inputTokens": reply.get("prompt_eval_count"),
         "outputTokens": reply.get("eval_count"),
