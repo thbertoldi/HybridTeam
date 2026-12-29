@@ -174,6 +174,7 @@ def _summary(tasks):
         "estimatedMicros": _sum([a["estimatedMicros"] for a in attempts], partial=True),
         "totalMicros": total,
         "costPerAcceptedMicros": _rounded(total, accepted) if total is not None and accepted else None,
+        "activeByStage": {k: _sum([a["activeByStage"][k] for a in attempts]) for k in HUMAN_STAGES},
         "activeSeconds": seconds,
         "knownActiveSeconds": _sum([a["knownActiveSeconds"] for a in attempts], partial=True),
         "waitSeconds": _sum([a["waitSeconds"] for a in attempts]),

@@ -1,5 +1,6 @@
 """Synthetic screening data is constructed in memory, never as a recorded assessment."""
 
+import hashlib
 import sys
 import unittest
 from copy import deepcopy
@@ -12,6 +13,105 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import profile_trial as trial
 from delivery_cost import COST_STAGES, HUMAN_STAGES
+
+
+class SpecializationTest(unittest.TestCase):
+    """Plan real catalog pairs without dispatch or owner judgments."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = trial.catalog()
+
+    def setUp(self):
+        self.entries = deepcopy(self.catalog)
+        self.study = yaml.safe_load(trial.DEFAULT.read_text())
+
+    def test_pairs_use_runtime_prompts_and_only_validation_inputs(self):
+        self.study["tasks"][0]["context"] += " Empty page → []."
+        render = trial.prompt_for
+        observed = []
+
+        def capture(spec, plan, execution):
+            self.assertEqual(plan["adaptation"]["memory"], "disabled")
+            prompt, skills = render(spec, plan, execution)
+            observed.append((spec, plan, prompt.encode()))
+            return prompt, skills
+
+        with mock.patch.object(trial, "prompt_for", capture), \
+                mock.patch("socket.socket.connect", side_effect=AssertionError("Unexpected network access")):
+            report = trial.specialization(self.study, self.entries)
+        self.assertEqual(report["plannedPartition"], "validation")
+        self.assertIsNone(report["selected"])
+        self.assertFalse(report["testEvaluated"])
+        expected = {(p, t["id"]) for p in self.study["profiles"] for t in self.study["tasks"]
+                    if t["split"] == "validation"}
+        self.assertCountEqual([(p["profile"], p["task"]) for p in report["pairs"]], expected)
+        self.assertEqual(len(observed), 2 * len(expected))
+        for pair in report["pairs"]:
+            fixed, minimal = observed.pop(0), observed.pop(0)
+            self.assertEqual(fixed[0]["brief"], minimal[0]["brief"])
+            self.assertEqual(fixed[0]["requirements"]["materials"], minimal[0]["requirements"]["materials"])
+            self.assertNotIn("requiredSkills", minimal[0]["requirements"])
+            self.assertCountEqual(pair["fixed"]["skills"], self.study["skills"])
+            self.assertEqual(len(pair["minimal"]["skills"]), 1)
+            skill = self.entries[pair["minimal"]["skills"][0]]
+            self.assertEqual(skill["capabilities"], pair["requiredCapabilities"])
+            for arm, (_, plan, data) in (("fixed", fixed), ("minimal", minimal)):
+                self.assertEqual(plan["agent"], pair["profile"])
+                self.assertEqual(pair[arm]["promptBytes"], len(data))
+                self.assertEqual(pair[arm]["promptSHA256"], hashlib.sha256(data).hexdigest())
+        for task in self.study["tasks"]:
+            self.assertNotIn(task["materials"], str(report))
+
+    def test_different_model_or_wrong_contract_blocks_pairing(self):
+        self.entries["qwen-coder-compatible"]["settings"]["model"] = "different"
+        with self.assertRaisesRegex(ValueError, "same model"):
+            trial.specialization(self.study, self.entries)
+        self.study["tasks"][0]["outcome"] = "Explain the behavior."
+        with self.assertRaisesRegex(ValueError, "contract"):
+            trial.specialization(self.study, self.catalog)
+
+    def test_minimal_plan_cannot_introduce_an_unfrozen_skill(self):
+        self.entries["review-change"]["capabilities"].append("code.revise")
+        self.entries["revise-code"]["capabilities"] = ["code.review"]
+        with self.assertRaisesRegex(ValueError, "outside the frozen profile"):
+            trial.specialization(self.study, self.entries)
+
+    def test_unjudged_receipts_keep_test_closed_and_every_retry_must_match(self):
+        self.study["repeats"] = 1
+        plan = trial.freeze(self.study, self.entries)
+        preview = trial.specialization(self.study, self.entries)
+        rows = []
+        for pair in preview["pairs"]:
+            agent, task, family = (pair[k] for k in ("profile", "task", "family"))
+            attempt = {"id": f"{agent}/{task}", "agent": agent, "phase": "Succeeded", **preview["bindings"][agent],
+                       "activeSeconds": {"intervention": 0, "review": None}}
+            rows.append({"profile": agent, "task": task, "repeat": 1, "trial": plan["trial"],
+                         "configuration": plan["profiles"][agent], "verifier": self.study["families"][family]["verifier"],
+                         "critical": False, "checksPassed": True,
+                         "receipt": {"task": f"{task}/1", "family": family, "evaluation": None, "attempts": [attempt]}})
+        attempts = rows[0]["receipt"]["attempts"]
+        attempts.insert(0, {**attempts[0], "id": "retry-source", "phase": "Failed",
+                            "activeSeconds": {"intervention": 12, "review": 0}})
+        report = trial.specialization(self.study, self.entries, rows)
+        self.assertEqual(report["pairs"], preview["pairs"])
+        self.assertIsNone(report["selected"])
+        stats = report["validation"]["profiles"][rows[0]["profile"]]["summary"]
+        self.assertEqual(stats["pending"], len(plan["validation"]))
+        self.assertEqual(stats["failedAttempts"], 1)
+        self.assertEqual(stats["activeByStage"]["intervention"], 12)
+        self.assertIsNone(stats["activeByStage"]["review"])
+        family = report["validation"]["byFamily"][rows[0]["receipt"]["family"]]["profiles"][rows[0]["profile"]]
+        self.assertIn("review", family["missingActiveStages"])
+        self.assertNotIn("intervention", family["missingActiveStages"])
+        for key in ("totalMicros", "costPerAcceptedMicros", "activeSeconds"):
+            self.assertIsNone(stats[key])
+        failed = attempts[0]
+        for key in ("model", "provider"):
+            for value in ("different", None):
+                attempts[0] = {**failed, key: value}
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, "model and provider"):
+                    trial.specialization(self.study, self.entries, rows)
 
 
 class TrialTest(unittest.TestCase):

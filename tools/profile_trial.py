@@ -1,6 +1,7 @@
 """Freeze a fixed-profile validation trial before opening the test partition."""
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -26,6 +27,7 @@ with patch.object(sys, "path", [str(ROOT / "charts/hybridteam-catalog/files"), *
         patch.object(sys, "dont_write_bytecode", True):
     from adaptation import engineering_plan
     from planner import digest
+    from run_substrate import prompt_for
 
 
 def catalog():
@@ -36,6 +38,31 @@ def catalog():
     return {item["metadata"]["name"]: item["spec"] for item in yaml.safe_load_all(rendered) if item}
 
 
+def _offline_catalog(entries):
+    return {key: {"spec": spec, "metadata": {"name": key, "namespace": "profile-trial", "uid": key, "generation": 1}}
+            for key, spec in entries.items()}
+
+
+def _task_input(task):
+    brief = {k: task[k] for k in ("outcome", "context", "acceptance")}
+    brief["constraints"] = "Return a proposal in the task using only the supplied material."
+    return {"task": task["id"], "family": task["family"], "brief": brief, "materials": task["materials"]}
+
+
+def _plan(study, offline, name, task, *, fixed):
+    inputs = {"source": "brief", "materials": task["materials"], "preferredAgent": name}
+    if fixed:
+        inputs["requiredSkills"] = study["skills"]
+    spec = {"brief": task["brief"], "requirements": inputs}
+    fit = {"capabilities": [study["families"][task["family"]]["capability"]]}
+    plan = engineering_plan(spec, fit, offline, None, "disabled")
+    chosen = sorted(c["name"] for c in plan["components"] if c["category"] == "Skill")
+    if not plan["ready"] or plan["agent"] != name or (fixed and chosen != sorted(study["skills"])):
+        reason = " ".join(plan["gaps"]) or "The selected executor or skill set differs from the study."
+        raise ValueError(f"Cannot freeze {name} for {task['task']}. {reason}")
+    return spec, plan
+
+
 def fixed_profiles(study, entries, validation):
     """Plan every validation input locally. Rendered specs have no live identity or binding evidence."""
     profiles = {}
@@ -44,22 +71,14 @@ def fixed_profiles(study, entries, validation):
         raise ValueError("Provide a fixed skill set and at least two distinct executors.")
     if len(set(study["profiles"])) != len(study["profiles"]):
         raise ValueError("Duplicate profile.")
-    offline = {key: {"spec": spec, "metadata": {"name": key, "namespace": "profile-trial", "uid": key, "generation": 1}}
-               for key, spec in entries.items()}
+    offline = _offline_catalog(entries)
     for name in study["profiles"]:
         profile = entries[name]
         stack = [n for n in profile["components"] if entries[n]["category"] != "Skill"]
         if sorted(entries[n]["category"] for n in stack) != ["Harness", "Model", "Runtime"]:
             raise ValueError(f"Expected a single fixed execution stack on {name}.")
         for task in validation:
-            inputs = {"source": "brief", "materials": task["materials"], "preferredAgent": name,
-                      "requiredSkills": skills}
-            fit = {"capabilities": [study["families"][task["family"]]["capability"]]}
-            plan = engineering_plan({"brief": task["brief"], "requirements": inputs}, fit, offline, None, "disabled")
-            chosen = sorted(c["name"] for c in plan["components"] if c["category"] == "Skill")
-            if not plan["ready"] or plan["agent"] != name or chosen != sorted(skills):
-                reason = " ".join(plan["gaps"]) or "The selected executor or skill set differs from the study."
-                raise ValueError(f"Cannot freeze {name} for {task['task']}. {reason}")
+            _plan(study, offline, name, task, fixed=True)
         profiles[name] = digest({n: entries[n] for n in [name, *stack, *skills]})
     return profiles
 
@@ -93,9 +112,7 @@ def freeze(study, entries):
             raise ValueError(f"Missing control label for {key}.")
         covered[split].add(task["family"])
         if split == "validation":
-            brief = {k: task[k] for k in ("outcome", "context", "acceptance")}
-            brief["constraints"] = "Return a proposal in the task using only the supplied material."
-            validation.append({"task": key, "family": task["family"], "brief": brief, "materials": task["materials"]})
+            validation.append(_task_input(task))
     if any(group != set(families) for group in covered.values()):
         raise ValueError("Both partitions must cover every family.")
     if {t["condition"] for t in study["tasks"]} != {"applicable", "exception", "no-reuse"}:
@@ -127,7 +144,7 @@ def _paired_changes(reference, candidate, before, after):
     return changes
 
 
-def compare(study, plan, rows):
+def compare(study, plan, rows, *, bindings=None):
     """Choose by cost per accepted delivery only after every quality gate passes."""
     if digest([study, plan["profiles"]]) != plan["trial"]:
         raise ValueError("The study or profile definitions changed after freezing.")
@@ -151,6 +168,8 @@ def compare(study, plan, rows):
             seen_attempts.add(attempt["id"])
             if attempt.get("agent") != profile:
                 raise ValueError("Attempt reports a different agent.")
+            if bindings is not None and any(attempt.get(k) != v for k, v in bindings[profile].items()):
+                raise ValueError("Each validation attempt must report the frozen model and provider.")
             for charge in attempt.get("costs", {}).values():
                 if isinstance(charge, dict) and "observedMicros" in charge:
                     if charge["source"] in seen_bills:
@@ -186,7 +205,7 @@ def compare(study, plan, rows):
                 acceptedWithoutChecks=sum(r["receipt"]["evaluation"] == "accepted" and not r["checksPassed"]
                                           for r in cases.values()),
                 missingCostStages=sorted({stage for a in attempts for stage in a["missingCosts"]}),
-                missingActiveStages=sorted({k for a in attempts for k, v in a["activeByStage"].items() if v is None}),
+                missingActiveStages=sorted(k for k, v in stats["activeByStage"].items() if v is None),
             )
             if stats["accepted"] * 100 < stats["tasks"] * view["minAcceptedPercent"]:
                 failures.append(f"{family} below quality floor")
@@ -205,18 +224,72 @@ def compare(study, plan, rows):
             "profiles": results, "selected": min(eligible)[1] if complete and eligible else None}
 
 
+def _prompt_measurement(spec, plan):
+    """Use the runtime's exact brief prompt, including capability-specific review guidance."""
+    prompt, skills = prompt_for(spec, plan, "")
+    data = prompt.encode("utf-8")
+    return {"skills": [s["name"] for s in skills], "promptBytes": len(data),
+            "promptSHA256": hashlib.sha256(data).hexdigest()}
+
+
+def _pair(study, offline, name, task):
+    """Keep the contract and stack fixed. Only remove skills from the frozen set."""
+    def stack(plan):
+        return [c for c in plan["components"] if c["category"] != "Skill"]
+
+    fixed_spec, fixed = _plan(study, offline, name, task, fixed=True)
+    minimal_spec, minimal = _plan(study, offline, name, task, fixed=False)
+    if (fixed["deliveryContract"]["family"] != task["family"]
+            or fixed["deliveryContract"] != minimal["deliveryContract"]
+            or fixed["requiredCapabilities"] != minimal["requiredCapabilities"] or stack(fixed) != stack(minimal)):
+        raise ValueError(f"Unmatched contract or execution stack for {task['task']}.")
+    left = _prompt_measurement(fixed_spec, fixed)
+    right = _prompt_measurement(minimal_spec, minimal)
+    if not set(right["skills"]) <= set(left["skills"]):
+        raise ValueError(f"Minimal plan for {task['task']} uses skills outside the frozen profile.")
+    return {"profile": name, "task": task["task"], "family": task["family"],
+            "requiredCapabilities": fixed["requiredCapabilities"], "fixed": left, "minimal": right}
+
+
+def specialization(study, entries, rows=None):
+    """Plan test pairs only after a fixed profile qualifies on validation quality and cost."""
+    plan = freeze(study, entries)
+    bindings = {}
+    for name in plan["profiles"]:
+        model = next(entries[n]["settings"] for n in entries[name]["components"] if entries[n]["category"] == "Model")
+        bindings[name] = {k: model[k] for k in ("model", "provider")}
+    if len({b["model"] for b in bindings.values()}) != 1 or any("unknown" in b.values() for b in bindings.values()):
+        raise ValueError("Specialization requires the same model and known providers across fixed profiles.")
+    offline = _offline_catalog(entries)
+    pairs = [_pair(study, offline, name, task) for name in plan["profiles"] for task in plan["validation"]]
+    validation = compare(study, plan, rows, bindings=bindings) if rows is not None else None
+    selected = validation["selected"] if validation else None
+    if selected:
+        pairs = [_pair(study, offline, selected, _task_input(t)) for t in study["tasks"] if t["split"] == "test"]
+    return {"trial": plan["trial"], "plannedPartition": "test" if selected else "validation",
+            "testEvaluated": False, "repeats": plan["repeats"], "bindings": bindings,
+            "validation": validation, "selected": selected, "pairs": pairs}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--study", type=Path, default=DEFAULT)
     parser.add_argument("--results", type=Path, help="JSON array of validation results")
+    parser.add_argument("--specialization", action="store_true",
+                        help="Plan fixed and minimal prompts on validation, or on test for a qualified fixed profile. "
+                             "Requires model and provider on each attempt in --results. No execution.")
     args = parser.parse_args()
     try:
         study = yaml.safe_load(args.study.read_text())
-        plan = freeze(study, catalog())
-        if args.results:
-            result = compare(study, plan, json.loads(args.results.read_text(), object_pairs_hook=_unique_keys))
+        entries = catalog()
+        rows = json.loads(args.results.read_text(), object_pairs_hook=_unique_keys) if args.results else None
+        if args.results and not isinstance(rows, list):
+            raise ValueError("Expected an array of validation results.")
+        if args.specialization:
+            result = specialization(study, entries, rows)
         else:
-            result = plan
+            plan = freeze(study, entries)
+            result = compare(study, plan, rows) if rows is not None else plan
     except (OSError, KeyError, ValueError, TypeError, yaml.YAMLError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2, sort_keys=True))

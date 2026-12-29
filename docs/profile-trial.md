@@ -49,3 +49,9 @@ The JSON names the `referenceProfile` and each profile's configuration digest. U
 | `pendingReview`, `newCheckFailures`, `newCriticalFailures` | A pending review on either side leaves the acceptance and cost-per-acceptance differences unresolved. Check failures and critical harm remain visible independently. |
 
 `selected` identifies a fixed comparison profile for later evaluation when the quality and completeness checks pass. The report marks `partition` as `validation`, with `testEvaluated` and `promotionEvaluated` both false. Evaluate the frozen choice separately on held-out work. Keep the direct agent, family policy and contextual choices with and without reviewed experience as distinct comparisons. A deployment decision still needs review of the exact revision and a way to restore the previous one. The bundled unit tests simulate prices and verdicts in memory.
+
+## Check the effect of selecting skills
+
+Run `python3 -B tools/profile_trial.py --specialization` before running any models. For each validation input, the two plans use the same executor, model, materials and capability. One plan requires all the fixed skills. The other lets the planner select skills from the same catalog. Inspect the selected revisions and prompt byte counts. This comparison uses a known task family and does not test classification. Smaller prompts alone tell us nothing about the billed tokens or the quality of the result.
+
+For a live comparison, pair the accepted and rejected attempts with their [cost records](delivery-cost.md). Track review and intervention time separately. Compare the total cost per accepted delivery and the rate of overlooked errors before choosing a configuration.
