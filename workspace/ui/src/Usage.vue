@@ -78,7 +78,7 @@ const overview = computed(() => {
     }
   }
   const models = Array.from(groups, ([key, runs]) => ({
-    key, provider: runs[0].provider, name: runs[0].model, runs: runs.length, ...totals(runs),
+    key, provider: runs[0].provider, name: runs[0].model, requested: runs.filter(run => run.modelSource === 'requested').length, runs: runs.length, ...totals(runs),
   })).sort((a, b) => (b.total ?? -1) - (a.total ?? -1))
   return {
     ...totals(receipts.value), counts, models, runsWithTools, events, evaluations,
@@ -164,6 +164,7 @@ function showRuns(selection = {}) {
             <span class="pair">
               <b>{{ apiLabel(row.provider) }}</b>
               <small>{{ row.name }}</small>
+              <small v-if="row.requested">{{ row.requested }} requested · routing unverified</small>
             </span>
             <span><small>Runs </small>{{ count(row.runs) }}</span>
             <span><small>Input </small>{{ count(row.input) }}</span>
@@ -272,7 +273,9 @@ function showRuns(selection = {}) {
                 <a :href="taskLink(run.task)" :title="run.task">{{ run.task }}</a>
                 <small>{{ run.agent }}</small>
               </th>
-              <td>{{ apiLabel(run.provider) }}<small>{{ run.model }}</small></td>
+              <td>{{ apiLabel(run.provider) }}<small>{{ run.model }}</small>
+                <small v-if="run.modelSource === 'requested'">Requested · routing unverified</small>
+              </td>
               <td :class="{ missing: run.inputTokens == null }">
                 <small>Input</small>{{ count(run.inputTokens) }}
                 <span v-if="run.cachedInputTokens != null" class="cache-count">{{ count(run.cachedInputTokens) }} cached</span>

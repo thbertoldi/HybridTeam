@@ -19,8 +19,9 @@ LAB = ("source_fixture.py", "rehearse-source.cjs", "evidence-lab.cjs", "runner-j
 INPUTS = (
     "workspace/ui",
     "workspace/hybridteam_workspace",
-    # Both Python modules are symlinks in the Studio package.
+    # These Python modules are symlinks in the Studio package.
     "charts/hybridteam-catalog/files/component_review.py",
+    "charts/hybridteam-catalog/files/task_scope.py",
     "tools/draft_case.py",
     *("workspace/lab/" + name for name in LAB),
 )

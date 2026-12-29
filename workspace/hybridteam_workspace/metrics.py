@@ -113,6 +113,9 @@ def usage_receipts(tasks):
             "durationMs": duration_ms,
             "evaluation": verdict,
         }
+        source = run.get("modelSource")
+        if type(source) is str and source == "requested" and row["model"] != "unknown":
+            row["modelSource"] = "requested"
         cached = cached_input_tokens(run)
         if cached is not None:
             row["cachedInputTokens"] = cached

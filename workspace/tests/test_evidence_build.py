@@ -61,7 +61,8 @@ class EvidenceBuildTest(unittest.TestCase):
                 git(ROOT, "cat-file", "blob", revision + ":workspace/lab/runner-job.cjs")
             ).hexdigest(),
         )
-        for path in ("tools/draft_case.py", "charts/hybridteam-catalog/files/component_review.py"):
+        for path in ("tools/draft_case.py", "charts/hybridteam-catalog/files/component_review.py",
+                     "charts/hybridteam-catalog/files/task_scope.py"):
             file = temp / "one/hybridteam_workspace" / Path(path).name
             self.assertFalse(file.is_symlink())
             self.assertEqual(file.read_bytes(), git(ROOT, "cat-file", "blob", revision + ":" + path))
