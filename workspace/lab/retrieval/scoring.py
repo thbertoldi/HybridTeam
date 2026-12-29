@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 HERE = Path(__file__).parent
 ARMS = ("current", "text", "vector", "hybrid")
+CHALLENGE_ARMS = (*ARMS, "fallback", "rerank")
 
 
 class Query(NamedTuple):
@@ -46,6 +47,32 @@ def fixtures():
             "Separate the target topics for calibration, evaluation and regression"
         )
     return library, requests
+
+
+def challenge(library, requests):
+    """Keep new requests and target revisions separate from all historical labels."""
+    additions = read_table("additions.tsv")
+    names = {item["name"] for item in additions}
+    if len(names) != len(additions) or names.intersection(r["name"] for r in library):
+        raise ValueError("Challenge revisions must be new and distinct")
+    rows = read_table("challenge.tsv")
+    seen = {q.text.casefold() for q in requests}
+    sizes = {"direct": 1, "paraphrase": 1, "pair": 2, "exception": 0, "unrelated": 0}
+    for row in rows:
+        labels = [] if row["expected"] == "-" else row["expected"].split(",")
+        key = row["request"].strip().casefold()
+        if (
+            not key
+            or key in seen
+            or row["language"] not in ("en", "pt")
+            or not set(labels) <= names
+            or len(labels) != len(set(labels))
+            or len(labels) != sizes.get(row["kind"])
+        ):
+            raise ValueError("Repeated request or invalid challenge target")
+        seen.add(key)
+        row["expected"] = sorted(labels)
+    return additions, rows
 
 
 def metrics(pairs):
@@ -101,3 +128,9 @@ def fuse(lexical, semantic):
         for position, name in enumerate(items, 1):
             scores[name] = scores.get(name, 0) + 1 / (60 + position)
     return sorted(scores, key=lambda name: (-scores[name], name))
+
+
+def rerank(fused, vector_candidates):
+    """Order the same union by raw cosine score, preserving fusion order for ties and absences."""
+    scores = dict(vector_candidates)
+    return sorted(fused, key=lambda key: -scores.get(key, -2.0))

@@ -20,7 +20,7 @@ from lab.pilot_project import PilotProject, worker
 from lab import pilot_memory as memory
 
 from .encoder import REVISION, Encoder
-from .scoring import ARMS, HERE, calibrate, fixtures, metrics
+from .scoring import ARMS, HERE, calibrate, challenge, fixtures, metrics
 from .search import PROJECT, Trial, project_index, seed, setup, timing
 
 SCOPE = HERE.parents[2] / "docs/examples/studio-codex.json"
@@ -32,7 +32,7 @@ def summary(rows):
     }
 
 
-def evaluate(trial, questions, repeats):
+def tune(trial, questions):
     # Tune on separate topics. The test and regression labels are never passed to a retriever.
     for mode in ("text", "vector"):
 
@@ -44,6 +44,10 @@ def evaluate(trial, questions, repeats):
         trial.gates[mode] = calibrate(
             (q.expected, rows(q)) for q in questions if q.split == "calibration"
         )
+
+
+def evaluate(trial, questions, repeats):
+    tune(trial, questions)
     results = [
         dict(
             split=q.split,
@@ -148,10 +152,7 @@ def plan_trial(trial, results):
     return output
 
 
-def governance(trial):
-    db, pg = trial.db, trial.pg
-    key = next(r.digest for r in trial.docs.values() if r.key == "usage")
-    query = "Report token usage by verdict."
+def seed_controls(pg, key):
     # Simulate stale index rows and a different tenant with identical text and embeddings.
     for tag, project, approved, current in (
         ("other", "elsewhere", True, True),
@@ -163,6 +164,13 @@ def governance(trial):
                       FROM ht_search WHERE digest=%s""",
             (project, tag, approved, current, key),
         )
+
+
+def governance(trial):
+    db, pg = trial.db, trial.pg
+    key = next(r.digest for r in trial.docs.values() if r.key == "usage")
+    query = "Report token usage by verdict."
+    seed_controls(pg, key)
     before = {arm: trial.retrieve(arm, query) for arm in ARMS}
     if any("usage" not in names for names in before.values()):
         raise RuntimeError("Withdrawal control requires an initial match in every arm")
@@ -231,7 +239,20 @@ def scale(trial, n):
     }
 
 
-def run(socket, model_dir, scale_count, *, delivery=False, execute=None, out=None):
+def run(
+    socket,
+    model_dir,
+    scale_count,
+    *,
+    delivery=False,
+    execute=None,
+    out=None,
+    concurrent=0,
+):
+    if concurrent and (delivery or scale_count or not 2 <= concurrent <= 8):
+        raise ValueError(
+            "Run --concurrent with 2 to 8 clients separately from --delivery or --scale"
+        )
     if bool(execute is not None) != bool(out is not None) or (
         (execute is not None and not delivery) or (delivery and scale_count)
     ):
@@ -239,6 +260,10 @@ def run(socket, model_dir, scale_count, *, delivery=False, execute=None, out=Non
             "Use --delivery alone to plan or add both --execute DIGEST and --out NEW_DIR"
         )
     corpus, questions = fixtures()
+    files = ["library.tsv", "queries.tsv"]
+    if concurrent:
+        additions, rows = challenge(corpus, questions)
+        files.extend(("additions.tsv", "challenge.tsv"))
     model = Encoder(model_dir)
     data = {
         "corpusSize": len(corpus),
@@ -247,7 +272,7 @@ def run(socket, model_dir, scale_count, *, delivery=False, execute=None, out=Non
         "coldMs": model.startup_ms,
         "hashes": {
             name: hashlib.sha256((HERE / name).read_bytes()).hexdigest()
-            for name in ("library.tsv", "queries.tsv")
+            for name in files
         },
     }
     with (
@@ -265,7 +290,13 @@ def run(socket, model_dir, scale_count, *, delivery=False, execute=None, out=Non
     ):
         if pg.execute("SHOW listen_addresses").fetchone()[0]:
             raise RuntimeError("This lab requires an isolated Unix socket")
-        setup(pg)
+        if concurrent and pg.execute("SHOW data_directory").fetchone()[0] != (
+            "/var/lib/postgresql/data/disposable"
+        ):
+            raise RuntimeError(
+                "Shared projections require the disposable database from run.sh"
+            )
+        setup(pg, shared=bool(concurrent))
         data["versions"] = pg.execute(
             "SELECT current_setting('server_version'),extversion FROM pg_extension WHERE extname='vector'"
         ).fetchone()
@@ -274,6 +305,22 @@ def run(socket, model_dir, scale_count, *, delivery=False, execute=None, out=Non
         with store.db(write=True) as db:
             records = seed(db, project, corpus)
         data["index"] = project_index(pg, records, model)
+        if concurrent:
+            from .load import compare
+
+            with store.db() as db:
+                trial = Trial(project, db, pg, model, records)
+                tune(trial, questions)
+                with store.db(write=True) as writer:
+                    extra = seed(writer, project, additions)
+                trial.docs.update({r.digest: r for r in extra})
+                data["extraBuild"] = project_index(pg, extra, model)
+                data.update(corpusSize=len(trial.docs), gates=trial.gates)
+                key = next(r.digest for r in records if r.key == "usage")
+                seed_controls(pg, key)
+                pg.commit()
+                data.update(compare(trial, rows, concurrent, socket, key))
+                return data
         with store.db() as db:
             db.execute("BEGIN")
             trial = Trial(project, db, pg, model, records)
@@ -294,6 +341,13 @@ if __name__ == "__main__":
     parser.add_argument("model_dir", type=Path)
     parser.add_argument("--scale", type=int, default=0)
     parser.add_argument(
+        "--concurrent",
+        type=int,
+        choices=range(2, 9),
+        default=0,
+        help="Run the bilingual challenge with one and then N clients in a disposable database",
+    )
+    parser.add_argument(
         "--delivery", action="store_true", help="Plan the nine single-file comparisons"
     )
     parser.add_argument(
@@ -313,6 +367,7 @@ if __name__ == "__main__":
                 delivery=args.delivery,
                 execute=args.execute,
                 out=args.out,
+                concurrent=args.concurrent,
             ),
             indent=2,
             ensure_ascii=False,

@@ -1,6 +1,6 @@
 # Finding useful project memory before a run
 
-**Recommendation for the next pilot.** Keep the local Studio lookup for exact names and familiar wording. When it returns nothing, test a multilingual search for optional references. Keep review and execution authority in the project. Decide how to store shared transactions separately from how to find related work.
+**Recommendation for the next pilot.** Keep the local Studio lookup. Test a multilingual fallback for optional references when it returns nothing. The [bilingual challenge](#bilingual-concurrency-challenge) found four additional relevant references this way, but every method returned suggestions for some explicitly excluded work. Check applicability with the project owner before use. Decide how to store shared transactions separately from how to find related work.
 
 In the December 24, 2026 local experiment, a multilingual encoder recovered eight Portuguese requests that the existing search missed. Both methods found all 15 literal targets and only one of 13 English paraphrases each. Combining the full-text and vector lists found the most relevant items but also offered an unrelated item on 15 of 63 requests. The current Studio behavior and its dependencies are unchanged.
 
@@ -41,7 +41,7 @@ Each correct request–revision pair counts once. Precision divides correct offe
 
 For “Comparar capturas de tela da interface antes e depois da alteração”, vector and hybrid offered the screenshot comparison Skill. For “Fix headers.py.”, vector found the right Skill and added an irrelevant Helm rollback. “Replace our sprint retrospective template.” incorrectly retrieved advice on preserving edits after an issue changes. The common English negation filter can also reject valid work such as preventing a job from being started twice.
 
-**Exploratory follow-up.** After inspecting the results, we replayed `row["current"] or row["vector"]` on the saved rankings. Current returned nothing 42 times. The fallback added nine correct offers and one wrong one, for 30/33 precision (90.9%) and 30/51 recall (58.8%). This is a hypothesis selected on the same sample. It has no independent score or measured latency. In particular, always paying for a linear scan first would retain its cost at scale.
+**Exploratory follow-up.** After inspecting the results, we replayed `row["current"] or row["vector"]` on the saved rankings. Current returned nothing 42 times. The fallback added nine correct offers and one wrong one, for 30/33 precision (90.9%) and 30/51 recall (58.8%). This hypothesis came from the same sample. The December 28 challenge below tests it on fresh requests. Paying for a linear scan first retains its cost at scale.
 
 ## Effect on the executor
 
@@ -49,7 +49,7 @@ All four approaches recovered the token-reporting example in the literal request
 
 For each of the three relevant requests, the harness called [Studio composition](../workspace/lab/pilot_project.py) twice with the [same scoped task](examples/studio-codex.json). One plan had no reference. The other explicitly selected the correct digest, even when the search had missed it. In all three pairs, the reference added 540 UTF-8 bytes and changed only `memoryReference`, `promptSha256` and `fingerprint`. The `codex-patch-author` profile and its five components stayed fixed. There was no change to grants or executable skills.
 
-With the index intentionally left stale, withdrawing the revision removed it from every suggestion list. A new attempt to compose the plan with that digest raised HTTP 409. Matching copies from another project, an unapproved revision and a superseded revision did not escape the SQL filters. This tests a local authorization check in one transaction. Concurrent revocation, tenant authentication, delivery-backed records and distributed caches still need separate tests.
+With the index intentionally left stale, withdrawing the revision removed it from every suggestion list. A new attempt to compose the plan with that digest raised HTTP 409. Matching copies from another project, an unapproved revision and a superseded revision did not escape the SQL filters. This tests a local authorization check in one transaction. The bilingual challenge below adds independent readers and a separate writer.
 
 No coding agent ran. No delivery was evaluated. These checks establish that the excerpt reaches the prepared prompt and that the fixed execution scope holds. They cannot establish an improvement in agent selection, patch quality, productivity or operating cost.
 
@@ -67,6 +67,38 @@ One local run used an Intel Core Ultra 7 165H, Python 3.12.8, PostgreSQL 16.14 a
 The paired probes cover token reporting, modal focus, database restore and pagination. The 4,974 added records are highly similar release policies. Their purpose is to exercise lookup work. They cannot represent the relevance distribution of a real organization. Each trial interleaves warm, sequential requests in a seeded order and rejects inconsistent repeat rankings. The times include local encoding when needed and the authoritative recheck. They exclude HTTP, response serialization, remote network latency and concurrent writers. Client CPU includes inference threads and excludes the PostgreSQL server. These are not transaction throughput or failover measurements.
 
 The two model artifacts occupy about 465 MiB. Verification and loading took 2.43 s. Encoding the added records took 28.96 s wall time and 80.26 s of process CPU. Loading them into SQL and analyzing the table took 1.03 s. The final PostgreSQL projection occupied 12,181,504 bytes including indexes, with 7,720,000 bytes of vector values and a 1,220,608-byte GIN index. At 5,000 records, generating one query vector averaged 6.93 ms of the vector path's 11.81 ms mean elapsed time. There was no hosted inference or API bill. Total server CPU, peak memory, network and production cost remain unmeasured.
+
+## Bilingual concurrency challenge
+
+On December 28, 2026, the [concurrent trial](../workspace/lab/retrieval/load.py) calibrated on the original 26 documents and 24 calibration requests. Both cutoffs matched the original run. It then added [eight new English revisions](../workspace/lab/retrieval/additions.tsv) and evaluated only [40 new requests](../workspace/lab/retrieval/challenge.tsv). Each of four task families has five requests in each language covering direct wording, a paraphrase, two valid references, an explicit exception and an unrelated request. These paired, synthetic labels have no independent review.
+
+**Fallback** calls vector search only after the current lookup returns nothing. **Rerank** reorders the gated hybrid union using cosine scores from the same top 20 vector candidates after exclusions. Ties retain fusion order, with missing scores last. This tests a second ordering rule without another encoder or service.
+
+| Method | Correct / offered | Precision | Recall / 32 | Hits PT / 16 | Hits EN / 16 | First / 24 | Unwanted / 16 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Current | 16 / 23 | 69.6% | 50.0% | 4 | 12 | 12 | 4 |
+| Text | 23 / 41 | 56.1% | 71.9% | 10 | 13 | 16 | 7 |
+| Vector | 22 / 30 | 73.3% | 68.8% | 10 | 12 | 16 | 4 |
+| Hybrid | 25 / 44 | 56.8% | 78.1% | 12 | 13 | 17 | 7 |
+| Fallback | 20 / 27 | 74.1% | 62.5% | 7 | 13 | 16 | 4 |
+| Rerank | 25 / 44 | 56.8% | 78.1% | 12 | 13 | 17 | 7 |
+
+All methods stayed silent on the eight unrelated requests. They failed on four or seven of the eight exceptions. For example, all six offered polling guidance when asked about mobile devices in Portuguese, despite an English exception for mobile devices. Fallback called vector search on 24 of 40 requests, gaining three Portuguese hits and one English hit without adding a wrong offer. Reranking changed two lists and left aggregate quality unchanged. No method recovered more than one of eight paraphrases.
+
+The table reports a local replay on 34 approved revisions. Each method ran in a separate batch of 120 warm lookups in a seeded order, with 60 in each language. One and four readers used separate connections to SQLite and PostgreSQL, sharing a single local encoder and an unlogged projection in the disposable database. Every repeat had to match the untimed rankings. p95 uses the nearest rank. Client CPU divides total process CPU time over the batch by the lookup count and excludes PostgreSQL, connection setup and model loading.
+
+| Method | p95 in ms, 1 reader | p95 in ms, 4 readers | PT / EN p95 in ms, 4 readers | Mean client CPU ms per lookup, 4 readers |
+| --- | ---: | ---: | ---: | ---: |
+| Current | 0.89 | 4.57 | 4.04 / 4.75 | 1.29 |
+| Text | 0.50 | 1.62 | 1.70 / 1.55 | 0.29 |
+| Vector | 12.60 | 21.53 | 22.94 / 20.69 | 24.06 |
+| Hybrid | 15.40 | 23.09 | 23.66 / 21.21 | 24.49 |
+| Fallback | 12.06 | 21.05 | 22.13 / 20.30 | 14.67 |
+| Rerank | 12.40 | 23.53 | 24.38 / 21.72 | 24.52 |
+
+Two runs agreed on all rankings and controls. Four-reader vector p95 varied from 21.53 to 27.32 ms. These small batches measure local lookup cost. They cannot predict production capacity or cost per accepted delivery. No hosted inference ran.
+
+**Withdrawal under load.** After timing, all four readers found the token-reporting reference by every method and paused with previously ranked vector digests. A separate SQLite writer committed a withdrawal while the shared SQL projection still marked the revision approved and current. Each reader rejected the held digest on recheck, omitted it on six fresh lookups and received HTTP 409 from the reference check. This tests reads after a committed withdrawal. Reads that keep an older snapshot, distributed caches, tenant authentication and races between final checks and dispatch remain untested.
 
 ## Reproduce locally
 
@@ -90,7 +122,15 @@ STUDIO_PYTHON="$trial/env/bin/python" bash workspace/lab/retrieval/run.sh "$tria
 echo "$trial/results.json"
 ```
 
-Omit `--scale 5000` to skip the optional load probe. Inspect `results` for each returned reference, `evaluation` and `groups` for [scoring](../workspace/lab/retrieval/scoring.py), `controls` for revocation, `plans` for paired prompts, and `latency` and `scale` for timings. The JSON includes input digests and the encoder revision. Remove the temporary environment and model after retaining the results.
+Omit `--scale 5000` to skip the optional load probe. Inspect `results` for each returned reference, `evaluation` and `groups` for [scoring](../workspace/lab/retrieval/scoring.py), `controls` for revocation, `plans` for paired prompts, and `latency` and `scale` for timings. The JSON includes input digests and the encoder revision.
+
+Run the bilingual comparison separately with 2 to 8 readers. This mode also measures one reader and checks withdrawal after all timed lookups.
+
+```bash
+STUDIO_PYTHON="$trial/env/bin/python" bash workspace/lab/retrieval/run.sh "$trial/model" --concurrent 4 > "$trial/concurrent.json"
+```
+
+Inspect `groups` by language, family and request kind, `latency` by reader count and method, and `controls.withdrawal` per reader. Remove the temporary environment and model after retaining the results.
 
 ## Next decision
 

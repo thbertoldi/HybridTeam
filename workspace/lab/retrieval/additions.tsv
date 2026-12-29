@@ -1,0 +1,9 @@
+name	kind	title	applies	exception	body
+optional-field	Knowledge	Optional API response fields	Review a JSON response field that can be omitted by an API and the impact on existing clients.	Request payloads.	Check both missing and explicit null values against the previous response contract.
+enum-value	Knowledge	API response enum compatibility	Review a new enum value in an API response consumed by strict clients.	Database enums.	Test a client that exhaustively lists the original response values.
+rounding	Skill	Decimal rounding tests	Design boundary tests for rounding monetary amounts to two decimal places.	Display formatting.	Include positive and negative halfway values and the agreed tie rule.
+empty-upload	Skill	Empty file upload tests	Design tests for accepting or rejecting an empty uploaded file.	Network interruptions.	Compare zero bytes with a valid file of one byte and a missing part.
+config-rename	Knowledge	Configuration key migration	Write a migration guide for a renamed YAML configuration key and its replacement.	Environment variables.	Show both names and document conflict behavior during transition.
+path-rename	Knowledge	Endpoint path migration	Write a migration guide for a renamed REST endpoint path in a client.	Query parameters.	Show an example request against the old path and the replacement path.
+outbox	Knowledge	Transactional outbox decision	Compare a transactional outbox and direct publication of events after a database write.	Email delivery.	State the risk of losing an event after a committed write and the cost of a relay.
+polling	Knowledge	Polling versus push notifications	Choose between polling and push notifications for live dashboard updates.	Mobile devices.	Compare acceptable staleness with the cost of maintaining open connections.

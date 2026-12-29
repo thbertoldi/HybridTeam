@@ -13,7 +13,7 @@ from lab.pilot_recall import NEGATED, terms
 from lab import pilot_memory as memory
 
 from .encoder import literal
-from .scoring import accepted, fuse
+from .scoring import accepted, fuse, rerank
 
 DEPTH = 20
 PROJECT = "synthetic"
@@ -114,11 +114,16 @@ def project_index(pg, records, model):
     return build
 
 
-def setup(pg):
+def setup(pg, *, shared=False):
     pg.execute("CREATE EXTENSION IF NOT EXISTS vector")
-    pg.execute("""CREATE TEMP TABLE ht_search(
+    # Only the multi-session trial shares the projection in the throwaway database.
+    create = "CREATE UNLOGGED TABLE" if shared else "CREATE TEMP TABLE"
+    pg.execute(
+        create
+        + """ ht_search(
             project text, digest text, approved boolean NOT NULL, is_current boolean NOT NULL,
-            search tsvector NOT NULL, embedding vector(384) NOT NULL, PRIMARY KEY(project,digest))""")
+            search tsvector NOT NULL, embedding vector(384) NOT NULL, PRIMARY KEY(project,digest))"""
+    )
     pg.execute("CREATE INDEX ht_terms ON ht_search USING gin(search)")
 
 
@@ -165,16 +170,25 @@ class Trial:
         return result
 
     def retrieve(self, arm, text):
+        if arm == "fallback":
+            return self.retrieve("current", text) or self.retrieve("vector", text)
         if arm == "current":
             response = memory.lookup(self.project, self.db, text)
             return [self.docs[offer["digest"]].key for offer in response["suggestions"]]
-        sources = ("text", "vector") if arm == "hybrid" else (arm,)
-        lists = [
-            accepted(self.candidates(source, text), self.gates[source])
-            for source in sources
-        ]
+        if arm in ("hybrid", "rerank"):
+            lexical = accepted(self.candidates("text", text), self.gates["text"])
+            semantic = self.candidates("vector", text)
+            ranked = fuse(lexical, accepted(semantic, self.gates["vector"]))
+            if arm == "rerank":
+                ranked = rerank(ranked, semantic)
+        else:
+            ranked = accepted(self.candidates(arm, text), self.gates[arm])
+        return self.resolve(ranked)
+
+    def resolve(self, ranked):
+        """Check current authority again even if these digests came from a stale ranking."""
         selected = []
-        for digest in fuse(*lists) if len(lists) == 2 else lists[0]:
+        for digest in ranked:
             if eligible(self.project, self.db, digest) is None:
                 continue
             selected.append(self.docs[digest].key)

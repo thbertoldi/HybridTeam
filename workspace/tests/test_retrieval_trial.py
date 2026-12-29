@@ -3,8 +3,18 @@
 import hashlib
 import unittest
 from collections import Counter
+from itertools import product
 
-from lab.retrieval.scoring import HERE, accepted, calibrate, fixtures, fuse, metrics
+from lab.retrieval.scoring import (
+    HERE,
+    accepted,
+    calibrate,
+    challenge,
+    fixtures,
+    fuse,
+    metrics,
+    rerank,
+)
 
 
 class RetrievalTest(unittest.TestCase):
@@ -17,6 +27,14 @@ class RetrievalTest(unittest.TestCase):
             (
                 "queries.tsv",
                 "af1f34450d2bddf03c83792e61e19b03a5e2d97f4272f9f2fdf15046e6193d10",
+            ),
+            (
+                "additions.tsv",
+                "90b0ec6d8e4eda6faa4108ce844615e75ab133a551164afe29842363d6250a45",
+            ),
+            (
+                "challenge.tsv",
+                "5041c455483a8394a726194be0d007d929f8b520579ed8eaca73ebf20270478d",
             ),
         ):
             self.assertEqual(
@@ -31,6 +49,47 @@ class RetrievalTest(unittest.TestCase):
         held_out = [q for q in requests if q.split == "evaluation"]
         self.assertEqual(sum(len(q.expected) for q in held_out), 51)
         self.assertEqual(sum(not q.expected for q in held_out), 16)
+
+    def test_bilingual_challenge_uses_fresh_targets_and_balanced_controls(self):
+        corpus, requests = fixtures()
+        additions, rows = challenge(corpus, requests)
+        self.assertEqual(len(additions), 8)
+        names = {item["name"] for item in additions}
+        self.assertTrue(names.isdisjoint(item["name"] for item in corpus))
+        self.assertTrue(
+            {q.text for q in requests}.isdisjoint(r["request"] for r in rows)
+        )
+        self.assertEqual(
+            Counter((r["language"], r["family"], r["kind"]) for r in rows),
+            Counter(
+                product(
+                    ("en", "pt"),
+                    (
+                        "api-review",
+                        "test-proposal",
+                        "migration-guide",
+                        "architecture-decision",
+                    ),
+                    ("direct", "paraphrase", "pair", "exception", "unrelated"),
+                )
+            ),
+        )
+        self.assertEqual(sum(not r["expected"] for r in rows), 16)
+        for language in ("pt", "en"):
+            targets = Counter(
+                name
+                for r in rows
+                if r["language"] == language
+                for name in r["expected"]
+            )
+            self.assertEqual(targets, {name: 2 for name in names})
+
+    def test_cosine_reranking_keeps_the_union_and_preserves_ties(self):
+        fused = ["x", "a", "p", "b", "q"]
+        vectors = [("outside", 0.97), ("b", 0.88), ("a", 0.81), ("x", 0.81)]
+        self.assertEqual(rerank(fused, vectors), ["b", "x", "a", "p", "q"])
+        self.assertEqual(rerank(fused, []), fused)
+        self.assertEqual(rerank([], vectors), [])
 
     def test_measures_pairs_and_first_choice_separately(self):
         seen = metrics(

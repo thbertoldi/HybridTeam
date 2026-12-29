@@ -1,0 +1,41 @@
+language	family	kind	expected	request
+en	api-review	direct	optional-field	Review optional API response fields in our JSON schema for client breakage.
+pt	api-review	direct	optional-field	Revisar campos opcionais na resposta JSON da API e seu impacto em clientes existentes.
+en	api-review	paraphrase	enum-value	The service will return an extra status. Could older consumers that exhaustively handle states break?
+pt	api-review	paraphrase	enum-value	Um estado novo virá nas respostas do serviço. Clientes antigos que listam todas as opções vão parar de funcionar?
+en	api-review	pair	optional-field,enum-value	Review API response compatibility with strict clients after a field becomes optional and an enum gains a value.
+pt	api-review	pair	optional-field,enum-value	Revisar a compatibilidade da resposta da API com clientes estritos após tornar um campo opcional e incluir um valor no enum.
+en	api-review	exception	-	Review optional fields in JSON request payloads sent to our API.
+pt	api-review	exception	-	Revisar campos opcionais no corpo da requisição JSON enviada à API.
+en	api-review	unrelated	-	Evaluate whether the public interface uses consistent spelling for British postal addresses.
+pt	api-review	unrelated	-	Avaliar se a interface pública usa uma grafia consistente nos endereços postais britânicos.
+en	test-proposal	direct	rounding	Design decimal rounding tests for monetary amounts with exactly two decimal places.
+pt	test-proposal	direct	rounding	Propor testes de arredondamento de valores monetários para duas casas decimais.
+en	test-proposal	paraphrase	empty-upload	Which cases distinguish a document containing zero bytes from an attachment the sender omitted?
+pt	test-proposal	paraphrase	empty-upload	Quais casos diferenciam o envio de um arquivo com zero bytes de um anexo ausente?
+en	test-proposal	pair	rounding,empty-upload	Propose tests for an empty file upload and for rounding the imported monetary amounts to two decimal places.
+pt	test-proposal	pair	rounding,empty-upload	Propor testes para o envio de arquivo vazio e para o arredondamento dos valores monetários importados.
+en	test-proposal	exception	-	Design file upload tests for network interruptions while transferring a large archive.
+pt	test-proposal	exception	-	Propor testes de envio de arquivo grande durante interrupções de rede.
+en	test-proposal	unrelated	-	Suggest cases for a solver that places queens on a chessboard.
+pt	test-proposal	unrelated	-	Propor casos para um algoritmo que posiciona rainhas no tabuleiro de xadrez.
+en	migration-guide	direct	config-rename	Prepare a migration guide for a renamed YAML configuration key in the service.
+pt	migration-guide	direct	config-rename	Preparar um guia de migração para uma chave renomeada na configuração YAML do serviço.
+en	migration-guide	paraphrase	path-rename	Our HTTP client must call /v2/teams instead of /v1/groups. Explain the switch to consumers.
+pt	migration-guide	paraphrase	path-rename	O cliente HTTP deve chamar /v2/teams em vez de /v1/groups. Explique a troca para quem consome o serviço.
+en	migration-guide	pair	config-rename,path-rename	Write a migration guide for the renamed REST endpoint path and the renamed YAML configuration key.
+pt	migration-guide	pair	config-rename,path-rename	Escrever um guia de migração para o novo caminho do endpoint REST e a chave de configuração YAML renomeada.
+en	migration-guide	exception	-	Write a migration guide for renamed query parameters on an unchanged REST endpoint path.
+pt	migration-guide	exception	-	Escrever um guia de migração para parâmetros de consulta renomeados mantendo o caminho do endpoint REST.
+en	migration-guide	unrelated	-	Document a move from a classroom to an online seminar.
+pt	migration-guide	unrelated	-	Documentar a passagem de aulas presenciais para um seminário virtual.
+en	architecture-decision	direct	outbox	Compare a transactional outbox with direct publication of events after database writes.
+pt	architecture-decision	direct	outbox	Comparar outbox transacional e publicação direta de eventos após a gravação no banco de dados.
+en	architecture-decision	paraphrase	polling	Should the browser periodically fetch fresh dashboard values or should the server announce each update?
+pt	architecture-decision	paraphrase	polling	É melhor o navegador consultar o painel periodicamente ou o servidor avisar a cada atualização?
+en	architecture-decision	pair	outbox,polling	Decide on transactional outbox versus direct event publication and polling versus push notifications for a live dashboard.
+pt	architecture-decision	pair	outbox,polling	Decidir entre outbox transacional e publicação direta de eventos e entre polling e notificações push para um painel ao vivo.
+en	architecture-decision	exception	-	Choose between polling and push notifications for mobile devices.
+pt	architecture-decision	exception	-	Escolher entre polling e notificações push para dispositivos móveis.
+en	architecture-decision	unrelated	-	Compare embedded fonts and system fonts for a printed magazine.
+pt	architecture-decision	unrelated	-	Comparar fontes incorporadas e fontes do sistema para uma revista impressa.
