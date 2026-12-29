@@ -120,7 +120,13 @@ def draft_case(task, *, opt_in, name, version, lesson, applicability, counterexa
             "Supply one exported EngineeringTask.")
     meta, spec, status = task["metadata"], task["spec"], task["status"]
     uid, execution = verify_run(meta, spec, status)
-    pins = verified_pins(status["plan"], status["run"])
+    plan = status["plan"]
+    pins = verified_pins(plan, status["run"])
+    # Bind the approved catalog revisions without publishing component UIDs.
+    revisions = {plan["agent"]: [plan["agentVersion"], plan["agentUID"], plan["agentGeneration"]]}
+    revisions.update({item["name"]: [item["version"], item["uid"], item["generation"]]
+                      for item in plan["components"]})
+    revision_digest = sha(json.dumps(revisions, sort_keys=True, separators=(",", ":")))
     namespace = public(meta["namespace"], LABEL)
     require(name not in pins, "Choose a Case name distinct from the selected components.")
     return {
@@ -133,6 +139,7 @@ def draft_case(task, *, opt_in, name, version, lesson, applicability, counterexa
             "components": list(pins), "componentVersions": pins,
             "settings": {"applicability": public(applicability, r".{1,240}"),
                          "counterexample": public(counterexample, r".{1,240}"),
+                         "componentRevisionDigest": revision_digest,
                          "taskUID": uid, "taskGeneration": str(meta["generation"]), "executionId": execution,
                          "ownerVerdict": status["evaluation"]["verdict"]},
         },

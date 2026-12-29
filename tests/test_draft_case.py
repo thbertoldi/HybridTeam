@@ -19,6 +19,7 @@ sys.path.insert(0, str(CHART / "files"))
 sys.path.insert(0, str(TOOL.parent))
 import draft_case
 from adaptation import engineering_plan
+from component_review import component_catalog
 from planner import digest
 from run_substrate import run_task
 
@@ -110,6 +111,11 @@ class DraftCaseTest(AcceptedRun):
         pins[plan["agent"]] = plan["agentVersion"]
         self.assertEqual(spec["componentVersions"], pins)
         self.assertCountEqual(spec["components"], pins)
+        revisions = {name: [version, self.entries[name]["metadata"]["uid"],
+                            self.entries[name]["metadata"]["generation"]] for name, version in pins.items()}
+        self.assertEqual(spec["settings"]["componentRevisionDigest"], digest(revisions))
+        for _, uid, _ in revisions.values():
+            self.assertNotIn(uid, result.stdout)
 
     def test_cli_fails_closed_without_echoing_input(self):
         for payload, opt_in in ((json.dumps(self.task), False), ('{"private-key":', True),
@@ -195,6 +201,68 @@ class DraftCaseTest(AcceptedRun):
         self.assertFalse(plan(revoked)["ready"])
         self.entries["review-change"]["spec"]["enabled"] = False
         self.assertFalse(plan()["ready"])
+
+    def test_reapproval_at_the_same_version_drops_the_case_but_keeps_the_catalog(self):
+        case = json.loads(self.cli("-", json.dumps(self.task)).stdout)
+        name = case["metadata"]["name"]
+        case["metadata"].update(uid="case-uid", generation=1)
+        case["spec"]["settings"].update(scopeRequiredTerms="retry count, review", scopeExcludedTerms="timeout")
+        case["status"] = {"decision": "Approved", "approvedBy": "fixture-reviewer", "observedGeneration": 1}
+        self.entries[name] = case
+        for component in case["spec"]["components"]:
+            self.entries[component]["spec"]["reviewRequired"] = True
+            self.entries[component]["status"] = deepcopy(case["status"])
+
+        def plan():
+            eligible = component_catalog(self.entries, case["metadata"]["namespace"], {}, True)
+            return engineering_plan(self.spec, self.fit, eligible, None, "enabled")
+
+        original = plan()
+        self.assertTrue(original["ready"])
+        self.assertEqual(original["adaptation"]["case"]["matchBasis"], "uid-generation")
+        self.assertIn("review-change", original["adaptation"]["retained"])
+        skill = self.entries["review-change"]
+        skill["metadata"]["generation"] += 1
+        skill["spec"]["settings"]["instructions"] = "Review changed retry semantics."
+        self.assertFalse(plan()["ready"])
+        skill["status"]["observedGeneration"] += 1
+        revised = plan()
+        self.assertTrue(revised["ready"])
+        self.assertIsNone(revised["adaptation"]["case"])
+        self.assertEqual(revised["adaptation"]["retained"], [])
+        self.assertIn("review-change", [item["name"] for item in revised["components"]])
+        del self.entries[name]
+        self.assertEqual(revised, plan())
+
+    def test_new_case_requires_every_recorded_revision_and_legacy_only_matches_versions(self):
+        entry = draft_case.draft_case(self.task, **CURATION)
+        entry["metadata"].update(uid="case-uid", generation=1)
+        entry["status"] = {"decision": "Approved", "approvedBy": "reviewer", "observedGeneration": 1}
+        spec = entry["spec"]
+        spec["settings"].update(scopeRequiredTerms="retry count, review", scopeExcludedTerms="timeout")
+        self.entries[entry["metadata"]["name"]] = entry
+
+        def adaptation():
+            plan = engineering_plan(self.spec, self.fit, self.entries, None, "enabled")
+            self.assertTrue(plan["ready"])
+            return plan["adaptation"]
+
+        spec["components"].reverse()  # The Kubernetes set can be reordered.
+        self.assertEqual(adaptation()["case"]["matchBasis"], "uid-generation")
+        for component in spec["components"]:
+            for change in ({"uid": "recreated"}, {"generation": 2}):
+                with self.subTest(component=component, change=change), patch.dict(self.entries[component]["metadata"], change):
+                    self.assertIsNone(adaptation()["case"])
+        for invalid in ("", "bad", "0" * 64, None):
+            with self.subTest(invalid=invalid), patch.dict(spec["settings"], componentRevisionDigest=invalid):
+                self.assertIsNone(adaptation()["case"])
+        with patch.dict(spec["componentVersions"], additional="1.0.0"):
+            self.assertIsNone(adaptation()["case"])
+        del spec["settings"]["componentRevisionDigest"]
+        self.entries["review-change"]["metadata"]["generation"] = 2
+        legacy = adaptation()
+        self.assertEqual(legacy["case"]["matchBasis"], "version-only")
+        self.assertIn("review-change", legacy["retained"])
 
     def test_catalog_schema(self):
         try:

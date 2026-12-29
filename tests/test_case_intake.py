@@ -70,6 +70,8 @@ class CaseIntakeTest(unittest.TestCase):
                 cls.guard[doc["kind"]] = doc
 
     def setUp(self):
+        # A controller test can import workflow first with a different project.
+        self.enterContext(patch.multiple(workflow, NAMESPACE="trial", API="/apis/hybridteam.local/v1alpha1/namespaces/trial"))
         self.cases = [reviewed_case()]
         self.policy = deepcopy(self.guard["ValidatingAdmissionPolicy"])
         self.binding = deepcopy(self.guard["ValidatingAdmissionPolicyBinding"])

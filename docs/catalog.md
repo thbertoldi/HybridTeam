@@ -16,7 +16,15 @@ For a profile that always prepares verification steps, pin a reviewed skill with
 
 In a project with the [public OBS pilot](obs-studio.md) enabled, open the reviewed Tool under **Agent catalog**. **Preview OBS read** shows the package, source revision, repository, architecture and destination. **Read build history** checks the project identity and [operation grant](operation-grants.md) again. The read returns a matching historical job or explains why it could not verify one. It does not start a build or confer any permission on an agent.
 
+## Trace a selected tool
+
+In a managed project's CI reader, the plan shows the selected operation, record, permission and MCP server. Current plans and receipts bind the resolved RemoteMCPServer by namespace, name, UID, generation and operation. A configuration check before dispatch establishes the server revision. A confirmed read also needs a matching observed operation and destination receipt. The available check covers `read_ci_report`. An older receipt can lack a server revision.
+
 ## Compose an executor from a prior Case
+
+New managed Case drafts from an execution include `settings.componentRevisionDigest` for the executor and every selected component. Each entry contributes its version, UID and generation. A mismatch removes the Case preference while leaving the current catalog available. Older Cases that only record names and versions still use version matching. Studio distinguishes the two bases. Project review applies to the full Case, including these settings.
+
+After an upgrade, recomputing a pending plan can expose a previously unrecorded server revision, Case match basis or additional deliverable. If the fingerprint changes, review the new configuration before dispatch. Historical receipts remain intact.
 
 A Case may also supply a [reviewed check during elicitation](elicitation.md#offer-an-acceptance-check-from-a-reviewed-case). A project can share a lesson even if the original executor is unavailable.
 

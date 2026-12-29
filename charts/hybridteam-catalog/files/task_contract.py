@@ -4,7 +4,6 @@ import re
 
 from planner import filled
 
-
 # Definitions match the confirmed outcome and capability fit. A required run
 # can also be stated in acceptance or constraints. Materials are always data.
 FAMILIES = {
@@ -88,7 +87,7 @@ def review_inputs(brief, requirements, definition):
             r" (?:is )?(?:missing|not supplied|not provided|unavailable)|"
             r"nenhum|não informado|não fornecido|em anexo|sem (?:o |a )?(?:contrato|contexto|material|dados)|"
             r".{0,40}(?:contrato|contexto|material|dados|código) não (?:foi )?(?:anexado|fornecido|informado|disponível))[.!]?",
-            context, re.I):
+            context, re.IGNORECASE):
         return ["Missing input: provide " + definition["input"] + "."]
     return []
 
@@ -98,8 +97,8 @@ def confirm_tests(brief, requirements, definition):
 
 
 def require_runner(brief, requirements, definition):
-    return ["An observed run requires an authorized runner outside the task. "
-            "This executor can only return an artifact. Confirm whether a proposal would suffice."]
+    return [("An observed run requires an authorized runner outside the task. "
+             "This executor can only return an artifact. Confirm whether a proposal would suffice.")]
 
 
 # Verifiers check feasibility at planning time. They cannot certify a future result.
@@ -109,23 +108,81 @@ VERIFIERS = {"owner-review": review_inputs, "confirm-test-scope": confirm_tests,
 RUN = re.compile(
     r"\b(?:run|re-?run|executar?|execute|executem|rodar?|rode|rodem)\s+"
     r"(?:(?:the|these|all|our|os|as|todos|estes|esses|unit|integration|regression|automated|existing)\s+){0,5}"
-    r"(?:(?P<tests>tests?|testes?|suite|suíte|pytest)|(?P<examples>examples?|exemplos?)|them|os mesmos)\b", re.I)
+    r"(?:(?P<tests>tests?|testes?|suite|suíte|pytest)|(?P<examples>examples?|exemplos?)|them|os mesmos)\b", re.IGNORECASE)
 INDIRECT = re.compile(
     r"\b(?:not|never|without|don't|avoid|how to|steps to|instructions to|command to|example of|can|may|"
-    r"não|nunca|sem|evite|como|passos para|instruções para|comando para|pode)\b", re.I)
+    r"não|nunca|sem|evite|como|passos para|instruções para|comando para|pode)\b", re.IGNORECASE)
+
+
+# Only the specialized outputs requested by the fit can be parts. Selecting a
+# supporting skill (including evidence preparation) never creates a deliverable.
+DELIVERABLES = {
+    "code.review": "Code review",
+    "code.revise": "Proposed code change",
+    "design.compare": "Design comparison",
+    "docs.write": "Technical documentation",
+    "tests.design": "Proposed tests",
+}
+WRITE = r"write|draft|create|prepare|escreva|escrever|redija|elabore|crie"
+REVIEW = r"review|audit|inspect|revise|revisar|avalie|analise"
+ARTICLE = r"(?:(?:a|an|the|o|os|as|um|uma)\s+)?"
+CONDITIONAL = re.compile(r"\b(?:if|unless|or|optional(?:ly)?|maybe|se|caso|ou|opcional(?:mente)?|talvez)\b",
+                         re.IGNORECASE)
+
+
+def request_pattern(action, target):
+    return re.compile(rf"(?:{action})\s+{ARTICLE}(?:{target})\b", re.IGNORECASE)
+
+
+# Match a direct request at the start of a separate clause. A topic or
+# capability label on its own cannot establish a distinct output.
+OUTPUT_REQUESTS = [
+    ("code.review", "API review", request_pattern(REVIEW, r"(?:contrato da )?(?:apis?|openapi|endpoints?|http contract)")),
+    ("code.review", None, request_pattern(REVIEW, r"code|change|patch|diff|código|alteração")),
+    ("code.revise", None, request_pattern(WRITE + r"|propose|proponha", r"patch|fix|correção|alteração de código")),
+    ("design.compare", None, request_pattern(r"compare|comparar", r"designs?|architectures?|arquiteturas?|alternativas de design")),
+    ("docs.write", "Migration guide", request_pattern(WRITE, r"migration guide|guia de migração")),
+    ("docs.write", None, request_pattern(WRITE, r"documentation|docs|readme|documentação")),
+    ("tests.design", None, request_pattern(WRITE + r"|design|propose|proponha|propor|sugira",
+                                          r"(?:regression |unit )?(?:tests?|testes?)")),
+]
+
+
+def proposed_parts(objective, capabilities):
+    """Describe possible outputs of this single plan without assigning criteria or execution."""
+    outputs = [cap for cap in DELIVERABLES if cap in capabilities]
+    if len(outputs) < 2:
+        return []
+    explicit = {}
+    for sentence in re.split(r"[.;!?\n]", objective):
+        if INDIRECT.search(sentence) or CONDITIONAL.search(sentence):
+            continue
+        for clause in re.split(r",|\b(?:and|then|e|depois)\b", sentence, flags=re.IGNORECASE):
+            for cap, title, pattern in OUTPUT_REQUESTS:
+                if cap in outputs and pattern.match(clause.strip()):
+                    explicit.setdefault(cap, title or DELIVERABLES[cap])
+                    break
+    # Multiple capabilities may support a single artifact. Only independent
+    # requests justify a split, and even those remain a proposal for review.
+    return [
+        {"id": "part-" + cap.replace(".", "-"), "capability": cap,
+         "deliverable": explicit.get(cap, DELIVERABLES[cap]),
+         "state": "proposed" if len(explicit) >= 2 and cap in explicit else "needs-confirmation"}
+        for cap in dict.fromkeys([*explicit, *outputs])
+    ]
 
 
 def requested_run(brief):
     """A direct requirement can exceed the fitted skill, even on a text-only profile."""
     for field in ("outcome", "acceptance", "constraints"):
-        for clause in re.split(r"[.;!?\n]|\b(?:but|however|mas|porém)\b", brief.get(field, ""), flags=re.I):
+        for clause in re.split(r"[.;!?\n]|\b(?:but|however|mas|porém)\b", brief.get(field, ""), flags=re.IGNORECASE):
             for match in RUN.finditer(clause):
                 if not INDIRECT.search(clause[:match.start()]):
                     if match["tests"] or match["examples"]:
                         return "tests" if match["tests"] else "examples"
-                    if re.search(r"\b(?:tests?|testes?)\b", brief.get("outcome", ""), re.I):
+                    if re.search(r"\b(?:tests?|testes?)\b", brief.get("outcome", ""), re.IGNORECASE):
                         return "tests"
-                    if re.search(r"\b(?:examples?|exemplos?)\b", brief.get("outcome", ""), re.I):
+                    if re.search(r"\b(?:examples?|exemplos?)\b", brief.get("outcome", ""), re.IGNORECASE):
                         return "examples"
     return ""
 
@@ -139,7 +196,7 @@ def delivery_contract(brief, requirements, capabilities, gaps=(), destination_op
     else:
         family = next((name for name, definition in FAMILIES.items()
                        if set(definition.get("capabilities", ())).intersection(capabilities)
-                       and re.search(definition["outcome"], objective, re.I)), "engineering")
+                       and re.search(definition["outcome"], objective, re.IGNORECASE)), "engineering")
     definition = FAMILIES[family]
     acceptance = brief.get("acceptance", "")
     criteria = [line.strip() for line in acceptance.splitlines() if line.strip()]
@@ -158,7 +215,7 @@ def delivery_contract(brief, requirements, capabilities, gaps=(), destination_op
         issues.extend(require_runner(brief, requirements, definition))
     if destination_operation:
         operation = destination_operation
-    return {
+    contract = {
         "version": "1", "family": family, "definitionVersion": definition["version"],
         "objective": objective, "inputs": inputs, "requiredInput": definition["input"],
         "constraints": brief.get("constraints", ""), "requestedOperation": operation,
@@ -167,3 +224,6 @@ def delivery_contract(brief, requirements, capabilities, gaps=(), destination_op
         "criterionIds": {f"C{i}": line for i, line in enumerate(criteria, 1)},
         "evidence": evidence, "gaps": list(dict.fromkeys(issues)),
     }
+    if parts := proposed_parts(objective, capabilities):
+        contract["workItems"] = parts
+    return contract

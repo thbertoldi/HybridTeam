@@ -55,6 +55,26 @@ def choices(entries):
     return {"agents": agents, "skills": skills}
 
 
+def current_revisions(data, profile, pool):
+    """Check the complete revision set captured by draft_case, including the executor."""
+    settings = data.get("settings", {})
+    if "componentRevisionDigest" not in settings:
+        return True  # Legacy Cases only recorded versions.
+    pins, names = data["componentVersions"], data["components"]
+    if len(names) != len(pins) or set(names) != pins.keys():
+        return False
+    meta = profile["metadata"]
+    revisions = {meta["name"]: [profile["spec"]["version"], meta.get("uid"), meta.get("generation")]}
+    for name in names:
+        if name == meta["name"]:
+            continue
+        item = pool.get(name)
+        if not item or item["version"] != pins[name]:
+            return False
+        revisions[name] = [item["version"], item["uid"], item["generation"]]
+    return digest(revisions) == settings["componentRevisionDigest"]
+
+
 def matching_cases(entries, profile, required, scope):
     """Group reviewed revisions by the pinned skills they can contribute to this profile."""
     found = {}
@@ -73,7 +93,7 @@ def matching_cases(entries, profile, required, scope):
                 or pins.get(meta["name"]) != profile["spec"]["version"]):
             continue
         hints = frozenset(n for n in data["components"] if n in skills and pins.get(n) == skills[n])
-        if hints and scope.applies(data.get("settings", {})):
+        if hints and scope.applies(data.get("settings", {})) and current_revisions(data, profile, pool):
             found.setdefault(hints, []).append(entry)
     return found
 
@@ -108,6 +128,7 @@ def adapted_candidates(ranked, forced, memory):
                             and c["version"] == pins[c["name"]]}
                 case = {"name": meta["name"], "version": data["version"], "uid": meta["uid"],
                         "generation": meta["generation"], "approvedBy": entry["status"]["approvedBy"],
+                        "matchBasis": "uid-generation" if "componentRevisionDigest" in data.get("settings", {}) else "version-only",
                         "reference": data["reference"],
                         "componentVersions": {n: pins[n] for n in sorted([plan["agent"], *baseline])}}
             adaptation = {

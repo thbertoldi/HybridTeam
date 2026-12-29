@@ -138,6 +138,8 @@ def resolve(configuration, namespace):
     classes = [c["name"] for c in worker["spec"].get("sandboxClasses", [])]
     require(classes == [runtime["sandboxClass"]] and runtime["sandboxClass"] == "gvisor",
             "The worker pool does not resolve exclusively to the selected gVisor sandbox.")
+    bindings = [{"kind": obj["kind"], "name": obj["metadata"]["name"], "uid": obj["metadata"]["uid"],
+                 "generation": obj["metadata"]["generation"]} for obj in (agent, template, model_config, harness_object, worker)]
     tools = template["spec"].get("tools", [])
     if source == "project":
         selected = component(configuration, "Tool")["settings"]
@@ -154,8 +156,13 @@ def resolve(configuration, namespace):
         require(server_ref.get("namespace", "kagent") == "kagent" and server_ref["kind"] == "RemoteMCPServer" and
                 server_ref["name"] == "hybridteam-ci-report", "The AgentTemplate references a different MCP destination.")
         server = runtime_object("remotemcpservers", server_ref["name"])
-        require(server["spec"]["url"] == f"http://hybridteam-ci-connector.{namespace}.svc.cluster.local:8080/mcp" and
+        meta = server["metadata"]
+        require(server["kind"] == server_ref["kind"] and meta["namespace"] == "kagent" and meta["name"] == server_ref["name"] and
+                server["spec"]["url"] == f"http://hybridteam-ci-connector.{namespace}.svc.cluster.local:8080/mcp" and
                 server["spec"]["protocol"] == "STREAMABLE_HTTP", "The live MCP service differs from the project connector.")
+        # A status refresh alone must not invalidate the plan fingerprint.
+        bindings.append({"kind": server["kind"], "namespace": meta["namespace"], "name": meta["name"],
+                         "uid": meta["uid"], "generation": meta["generation"], "operation": selected["operation"]})
     else:
         require(not tools and not any(c["category"] in ("Tool", "KnowledgeSource", "Permission")
                                       for c in configuration["components"]), "Supplied mode requires a tool-free template.")
@@ -164,14 +171,12 @@ def resolve(configuration, namespace):
     model_digest = next((m["digest"].removeprefix("sha256:") for m in tagged if m["name"] == model_spec["model"]), "")
     require(model_digest and model["reference"] == "ollama://" + model_spec["model"] + "@sha256:" + model_digest,
             "The served model digest differs from its catalog revision.")
-    objects = (agent, template, model_config, harness_object, worker)
     return {"agent": "kagent/" + name, "agentRevision": status["latestSuccessfulRevision"], "model": model_spec["model"],
             "modelProvider": model_spec["provider"], "modelDigest": model_digest, "modelConfig": "kagent/" + model_key,
             "modelEndpoint": model_host, "modelUpstream": base,
             "harness": "kagent/" + harness_key, "harnessImage": status.get("workloadImage", ""),
             "workerPool": "kagent/" + worker_key, "sandboxClass": runtime["sandboxClass"],
-            "bindings": [{"kind": obj["kind"], "name": obj["metadata"]["name"], "uid": obj["metadata"]["uid"],
-                          "generation": obj["metadata"]["generation"]} for obj in objects]}
+            "bindings": bindings}
 
 
 def prompt_for(task, configuration, execution_id):

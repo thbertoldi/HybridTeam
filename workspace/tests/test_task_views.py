@@ -119,8 +119,9 @@ class ProjectTaskViews(unittest.TestCase):
             "metadata": {"namespace": "engineering", "name": "one", "uid": "abc", "resourceVersion": "123"}
         }
         rule = {"scopeRequiredTerms": "retry count, Python", "scopeExcludedTerms": "duration, fraction"}
-        with patch("hybridteam_workspace.app.draft_case", return_value={"spec": {"settings": {}}}):
-            self.assertEqual(self.preview(**rule).json()["spec"]["settings"], rule)
+        revision = {"componentRevisionDigest": "a" * 64}
+        with patch("hybridteam_workspace.app.draft_case", return_value={"spec": {"settings": dict(revision)}}):
+            self.assertEqual(self.preview(**rule).json()["spec"]["settings"], {**revision, **rule})
             self.assertEqual(self.preview(scopeRequiredTerms="review").status_code, 422)
             self.assertEqual(self.preview(**{**rule, "scopeExcludedTerms": "password"}).status_code, 422)
         self.rancher.create.assert_not_called()
