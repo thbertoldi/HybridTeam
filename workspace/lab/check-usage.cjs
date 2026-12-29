@@ -20,9 +20,11 @@ const receipts = [
   finishedAt: new Date(Date.UTC(2026, 11, 14, 18, -i * 37)).toISOString(),
 }))
 
-async function studio(t, responses, reader = true) {
+async function studio(t, responses, reader = true, locale = 'en-US') {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, timezoneId: 'UTC' })
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 960 }, timezoneId: 'UTC', locale, offline: true, serviceWorkers: 'block',
+  })
   page.setDefaultTimeout(5000)
   const errors = []
   t.after(async () => {
@@ -53,7 +55,7 @@ async function studio(t, responses, reader = true) {
 }
 
 async function checkTargets(page) {
-  const targets = page.locator('.usage :is(a, button, input, select), a[href="#/usage"]:visible')
+  const targets = page.locator('.usage :is(a, button, input, select, summary):not(details:not([open]) a), a[href="#/usage"]:visible')
   const small = await targets.evaluateAll((controls) => {
     const minimum = innerWidth <= 960 ? 44 : 24
     return controls.filter((node) => {
@@ -64,13 +66,13 @@ async function checkTargets(page) {
   assert.deepEqual(small, [])
 }
 
-async function capture(page, name) {
+async function capture(page, name, fullPage = page.viewportSize().width < 1100) {
   await page.evaluate(() => document.fonts.ready)
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name)
   await checkTargets(page)
   if (process.env.HT_USAGE_SCREENSHOTS) {
-    await page.screenshot({ path: path.join(process.env.HT_USAGE_SCREENSHOTS, name + '.png'),
-      fullPage: page.viewportSize().width < 1100 })
+    if (fullPage) await page.evaluate(() => window.scrollTo(0, 0))
+    await page.screenshot({ path: path.join(process.env.HT_USAGE_SCREENSHOTS, name + '.png'), fullPage, animations: 'disabled' })
   }
 }
 
@@ -205,4 +207,156 @@ test('elapsed time and owner decisions remain distinct from successful execution
   await p.getByRole('button', { name: 'Refresh' }).click()
   await p.getByText('0 of 1 timed', {exact: false}).waitFor()
   assert.deepEqual(await times.allTextContents(), ['Unknown', 'Unknown'])
+})
+
+test('switching language keeps filters, receipt sources and independent learning calls without refetching', async t => {
+  const model = 'studio-assistant'
+  const sample = [
+    { ...receipts[0], task: 'release-notes', provider: 'Codex', model, modelSource: 'requested',
+      agent: 'document-author', inputTokens: 12250, cachedInputTokens: 8500, outputTokens: 750,
+      durationMs: 2450, evaluation: 'needs-work' },
+    { ...receipts[1], task: 'check-report', model: 'local/review:7b', inputTokens: 1000, outputTokens: 0,
+      cachedInputTokens: 0, durationMs: 11250, evaluation: 'accepted', tools: [{ name: 'read_ci_report', count: 2 }] },
+    { ...receipts[2], task: 'compare-snapshots', agent: 'report-reader', provider: 'Codex', model,
+      inputTokens: 40, outputTokens: null, durationMs: 3600 },
+  ]
+  const learning = [
+    { task: sample[0].task, delivery: 'document', deliveredAt: sample[0].finishedAt,
+      model, state: 'proposed', inputTokens: 2530, cachedInputTokens: 1030, outputTokens: 700 },
+    { task: sample[1].task, delivery: 'code', deliveredAt: sample[1].finishedAt,
+      model, state: 'abstained', inputTokens: 0, cachedInputTokens: 0 },
+  ]
+  const p = await studio(t, [{ json: { receipts: sample, learning } }], true, 'pt-BR')
+  await p.goto(origin + '/#/usage')
+  await p.getByRole('heading', { name: 'Consumo', exact: true }).waitFor()
+  await p.locator('tbody').waitFor()
+  assert.equal(await p.locator('.total').innerText(), '14.040')
+  assert.deepEqual(await p.locator('.legend b').allTextContents(), ['13.290', '750'])
+  assert.match(await p.locator('.tokens').innerText(), /Total parcial.*Cache na entrada.*8.500.*informado em 2 de 3 execuções.*Custo desconhecido/s)
+  assert.deepEqual(await p.locator('.coverage dd').allTextContents(), ['2', '1', '0'])
+  assert.deepEqual(await p.locator('.timing dd').allTextContents(), ['3,6 s', '11,25 s'])
+  assert.deepEqual(await p.locator('tbody .cache-count').allTextContents(), ['Cache 8.500', 'Cache 0', 'Cache sem dados'])
+  assert.match(await p.locator('tbody tr').first().innerText(), /Solicitado · rota não confirmada.*Ajustes solicitados.*dez.*Concluída/s)
+  assert.equal(await p.locator('tbody .requested').count(), 1)
+  assert.match(await p.locator('.model-row').first().innerText(), /Solicitado · rota não confirmada.*1 de 2/s)
+  assert.match(await p.locator('.model-row').last().innerText(), /API compatível com OpenAI/)
+  assert.equal(await p.getByRole('link', { name: 'Dados do Prometheus' }).getAttribute('href'), '/api/metrics')
+  await capture(p, 'consumo-projeto-pt', true)
+  await p.getByRole('button', { name: 'Fontes e cálculos' }).press('Enter')
+  const guide = p.locator('#usage-guide')
+  assert.match(await guide.innerText(), /cache já faz parte.*tarifas.*agente vem do plano.*P95/s)
+  await capture(p, 'consumo-fontes-pt')
+  await p.getByRole('button', { name: 'Fontes e cálculos' }).click()
+  const turns = p.locator('.learning')
+  await turns.locator('summary').press('Enter')
+  assert.match(await turns.innerText(), /Turnos de aprendizado.*Fora dos totais.*Prometheus.*Total parcial.*2.530.*1.030.*700.*rota e o custo são desconhecidos/s)
+  assert.match(await turns.locator('.turn').first().innerText(), /Documento.*release-notes.*dez.*Proposta pronta.*Solicitado.*studio-assistant/s)
+  assert.match(await turns.locator('.turn').last().innerText(), /Alteração de código.*Sem proposta.*Entrada\s*0.*Cache\s*0.*Saída\s*Ausente/s)
+  assert.equal(await turns.locator('a').first().getAttribute('href'), '#/task/release-notes')
+  assert.equal(await turns.locator('button').count(), 0)
+  await p.getByRole('button', { name: 'Ajustes solicitados 1' }).press('Enter')
+  await p.locator('#run-details:focus').waitFor()
+  await p.getByLabel('Buscar execuções').fill('release')
+  await p.getByLabel('Cobertura de tokens', { exact: true }).selectOption('Complete')
+  assert.equal(await p.locator('tbody tr').count(), 1)
+  assert.deepEqual(await p.locator('.selection b').allTextContents(), ['12.250', '750'])
+  assert.equal(await p.locator('.total').innerText(), '14.040')
+  await capture(p, 'consumo-selecao-pt', true)
+  await p.getByRole('button', { name: 'English' }).click()
+  assert.equal(await p.getByLabel('Owner evaluation', { exact: true }).inputValue(), 'needs-work')
+  assert.equal(await p.getByLabel('Search runs').inputValue(), 'release')
+  assert.equal(await p.getByLabel('Token coverage', { exact: true }).inputValue(), 'Complete')
+  assert.equal(await p.locator('tbody tr').count(), 1)
+  assert.equal(await p.locator('.total').innerText(), '14,040')
+  assert.match(await p.locator('tbody tr').innerText(), /Requested · routing unverified.*Cache 8,500.*2.45 s.*Needs work.*Dec.*Completed/s)
+  assert.match(await turns.innerText(), /Learning calls.*Outside executor totals.*2,530.*1,030.*Proposal ready.*No proposal/s)
+  assert.equal(await turns.locator('summary').evaluate(el => el.parentElement.open), true)
+  assert.deepEqual(await p.locator('.selection b').allTextContents(), ['12,250', '750'])
+  await p.getByRole('button', { name: 'Clear filters' }).click()
+  await p.getByLabel('Search runs').fill('compatible')
+  await p.getByRole('button', { name: 'Português' }).click()
+  assert.equal(await p.locator('tbody a').innerText(), 'check-report')
+  await p.getByRole('button', { name: 'Limpar filtros' }).click()
+  await p.getByRole('button', { name: 'English' }).click()
+  await p.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  await capture(p, 'consumo-aprendizado-en', true)
+  const contrast = await p.locator('.verdict').evaluateAll(buttons => {
+    const luminance = rgb => rgb.match(/\d+/g).reduce((sum, v, i) => {
+      const c = Number(v) / 255
+      return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+    }, 0)
+    return buttons.map(el => {
+      const style = getComputedStyle(el)
+      return (luminance(style.color) + 0.05) / (luminance(style.backgroundColor) + 0.05)
+    })
+  })
+  assert.ok(contrast.every(ratio => ratio >= 4.5))
+  await p.getByRole('button', { name: 'Português' }).click()
+  await p.setViewportSize({ width: 390, height: 844 })
+  await capture(p, 'consumo-celular-pt')
+})
+
+test('unknown identities, invalid counts and a failed refresh do not produce zero usage or fabricated links', async t => {
+  const gap = { ...receipts[0], task: 'unknown', agent: 'unknown', model: 'unknown', provider: 'unknown',
+    inputTokens: null, outputTokens: -1, cachedInputTokens: 1, phase: 'Failed', finishedAt: null }
+  const p = await studio(t, [{ json: { receipts: [gap], learning: [] } },
+    { status: 503, json: { detail: 'Internal detail.' } }, { json: { receipts: [], learning: [
+      { task: 'doc/test', delivery: 'document', state: 'failed', model: 'test-model' },
+      { task: 'review', delivery: 'code', state: 'saved', model: 'test-model', inputTokens: 1, cachedInputTokens: 2 },
+      { task: 'pending', delivery: 'code', state: 'running', model: 'test-model' },
+    ] } }], true, 'pt-BR')
+  await p.goto(origin + '/#/usage')
+  await p.locator('tbody').waitFor()
+  assert.equal(await p.locator('.total').innerText(), 'Sem dados')
+  assert.equal(await p.locator('tbody a').count(), 0)
+  assert.match(await p.locator('tbody').innerText(), /Tarefa desconhecida.*Desconhecido.*Ausente.*Cache sem dados.*Sem registro.*Falhou/s)
+  await p.locator('.learning summary').click()
+  await p.getByText('Ainda não há turnos de aprendizado verificáveis.').waitFor()
+  await p.getByRole('button', { name: 'Atualizar', exact: true }).click()
+  const alert = p.getByRole('alert')
+  await alert.waitFor()
+  assert.match(await alert.innerText(), /última consulta bem-sucedida/)
+  assert.doesNotMatch(await alert.innerText(), /Internal detail/)
+  await p.getByRole('button', { name: 'English' }).click()
+  assert.match(await alert.innerText(), /last successful snapshot/)
+  await p.getByRole('button', { name: 'Try again' }).click()
+  await p.getByText('No executor receipts yet').waitFor()
+  assert.equal(await p.locator('.total').count(), 0)
+  assert.equal(await p.locator('.learning a').first().getAttribute('href'), '#/task/doc%2Ftest')
+  assert.match(await p.locator('.learning').innerText(), /Cache in input Missing.*Failed.*Draft saved.*Running/s)
+})
+
+test('dense receipts preserve full names, large counts, keyboard access and tool filters on narrow screens', async t => {
+  const sample = receipts.slice(0, 5).map((r, i) => ({
+    ...r, task: 'analysis-of-release-report-' + 'x'.repeat(34) + i,
+    agent: 'report-auditor-' + 'a'.repeat(32), model: 'local/' + 'v'.repeat(43) + ':' + i,
+    inputTokens: 123456789, cachedInputTokens: i ? 0 : 98765432, outputTokens: 12345678,
+    durationMs: 1432210, modelSource: 'requested', evaluation: 'needs-work',
+    tools: [{ name: 'validate_release_report_' + 'b'.repeat(35) + i, count: 1337 - i }],
+  }))
+  const p = await studio(t, [{ json: { receipts: sample } }], true, 'pt-BR')
+  await p.goto(origin + '/#/usage')
+  await p.locator('tbody').waitFor()
+  assert.equal(await p.locator('.learning').count(), 0)
+  await p.getByRole('button', { name: 'Todos os modelos (5)' }).press('Enter')
+  await p.getByRole('button', { name: 'Todas as ferramentas (5)' }).press('Enter')
+  assert.equal(await p.locator('.model-row').count(), 5)
+  assert.equal(await p.locator('.events .tool').count(), 5)
+  for (const width of [320, 390, 720, 768, 960, 1024, 1280, 1440]) {
+    await p.setViewportSize({ width, height: 900 })
+    await p.evaluate(() => document.fonts.ready)
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width))
+    const overflow = await p.locator('.usage :is(.panel, button, td, th, tbody a, .total, .pair):visible')
+      .evaluateAll(els => els.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName))
+    assert.deepEqual(overflow, [], 'No clipping at ' + width)
+    await checkTargets(p)
+  }
+  assert.equal(await p.locator('tbody a').first().innerText(), sample[0].task)
+  await p.locator('.events .tool').last().press('Enter')
+  await p.locator('#run-details:focus').waitFor()
+  assert.equal(await p.getByLabel('Ferramenta', { exact: true }).inputValue(), sample[4].tools[0].name)
+  assert.equal(await p.locator('tbody a').innerText(), sample[4].task)
+  await p.getByRole('button', { name: 'Mostrar menos modelos' }).click()
+  await p.getByRole('button', { name: 'Mostrar menos ferramentas' }).click()
+  await capture(p, 'consumo-denso-pt', true)
 })

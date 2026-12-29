@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { t } from './locale.js'
 import { Download } from 'lucide-vue-next'
 import { api, useAction } from './shared.js'
 
@@ -26,25 +27,25 @@ function preview() {
 
 <template>
   <section class="panel case-draft">
-    <h2>Share a lesson</h2>
-    <p>Prepare an unsigned Case with the agent and component versions used for this delivery.
-      The task text, output and review comments stay out of the draft.</p>
+    <h2>{{ t('Share a lesson','Compartilhar uma lição') }}</h2>
+    <p>{{ t('Prepare an unsigned Case with the agent and component versions used for this delivery. The task text, output and review comments stay out of the draft.',
+        'Crie um caso com o agente e as versões dos componentes desta entrega. O pedido, o resultado e o parecer ficam fora do rascunho.') }}</p>
     <details>
-      <summary>Prepare a Case draft</summary>
+      <summary>{{ t('Prepare a Case draft','Preparar um caso para revisão') }}</summary>
       <form @submit.prevent="preview" @input="invalidate">
         <fieldset class="stack-form" :disabled="busy">
-          <legend>Use only text safe to share with the project.</legend>
+          <legend>{{ t('Use only text safe to share with the project.','Use apenas informações que o projeto possa compartilhar.') }}</legend>
           <div class="names">
-            <label>Case name<input v-model.trim="fields.name" type="text" required maxlength="63"
+            <label>{{ t('Case name','Identificador do caso') }}<input v-model.trim="fields.name" type="text" required maxlength="63"
               pattern="[a-z0-9]([-a-z0-9]*[a-z0-9])?" placeholder="check-retry-counts" /></label>
-            <label>Version<input v-model.trim="fields.version" required maxlength="64" /></label>
+            <label>{{ t('Version','Versão') }}<input v-model.trim="fields.version" required maxlength="64" /></label>
           </div>
-          <label>Lesson<input v-model.trim="fields.lesson" required maxlength="240"
-            placeholder="Test zero and Boolean values separately." /></label>
-          <label>When does it apply?<input v-model.trim="fields.applicability" required maxlength="240"
-            placeholder="When validating an integer count in Python." /></label>
-          <label>When would this be wrong?<input v-model.trim="fields.counterexample" required maxlength="240"
-            placeholder="A timeout may accept fractions." /></label>
+          <label>{{ t('Lesson','Lição') }}<input v-model.trim="fields.lesson" required maxlength="240"
+            :placeholder="t('Test zero and Boolean values separately.','Teste zero e valores booleanos separadamente.')" /></label>
+          <label>{{ t('When does it apply?','Quando aplicar?') }}<input v-model.trim="fields.applicability" required maxlength="240"
+            :placeholder="t('When validating an integer count in Python.','Ao validar uma contagem inteira em Python.')" /></label>
+          <label>{{ t('When would this be wrong?','Quando evitar?') }}<input v-model.trim="fields.counterexample" required maxlength="240"
+            :placeholder="t('A timeout may accept fractions.','Um tempo limite pode aceitar frações.')" /></label>
           <details v-if="managed">
             <summary>When may this Case influence agent selection?</summary>
             <p>Without a matching rule this draft stays available for reading. Use two or more phrases
@@ -57,19 +58,19 @@ function preview() {
             <p>Separate phrases with commas. Exclusions also apply to constraints, checks and supplied materials.</p>
           </details>
           <label class="inline"><input v-model="fields.optIn" type="checkbox" required />
-            Use this accepted delivery for one draft.</label>
-          <button class="btn" :disabled="busy || !fields.optIn">Preview Case</button>
+            {{ t('Use this accepted delivery for one draft.','Usar esta entrega aceita para gerar um rascunho.') }}</label>
+          <button class="btn" :disabled="busy || !fields.optIn">{{ t('Preview Case','Conferir rascunho') }}</button>
         </fieldset>
       </form>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <div v-if="draft" class="preview">
-        <p role="status">Draft ready for review. Nothing has been added to the catalog.</p>
+        <p role="status">{{ t('Draft ready for review. Nothing has been added to the catalog.','Rascunho pronto para revisão. O catálogo segue inalterado.') }}</p>
         <pre tabindex="0" aria-label="Unsigned Case JSON">{{ json }}</pre>
         <a class="btn" :download="draft.metadata.name + '.json'"
           :href="'data:application/json;charset=utf-8,' + encodeURIComponent(json)">
-          <Download :size="15" />Download draft
+          <Download :size="15" />{{ t('Download draft','Baixar rascunho') }}
         </a>
-        <p>After submission to the project catalog, an authorized person must approve the exact revision before reuse.</p>
+        <p>{{ t('After submission to the project catalog, an authorized person must approve the exact revision before reuse.','Após o envio ao catálogo, uma pessoa autorizada precisa aprovar esta revisão antes do reuso.') }}</p>
       </div>
     </details>
   </section>

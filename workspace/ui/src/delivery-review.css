@@ -38,27 +38,40 @@
 }
 .ev-guidance span { flex: 1 1 300px }
 .ev-question {
-  margin: 8px 0;
+  margin: 12px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  line-height: 1.5;
 }
-.ev-question label { display: flex; flex-wrap: wrap; align-items: center; gap: 12px }
-.ev-question select {
-  min-height: 42px;
-  max-width: 100%;
-  background: var(--surface);
-  color: var(--ink);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 8px 12px;
-  font-weight: 500;
+.ev-question:focus-visible { outline-offset: 5px; border-radius: 6px }
+.ev-selected, .ev-expected, .ev-expected span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
 }
-.ev-question p { margin: 6px 0 0; white-space: pre-wrap }
+.ev-selected strong { flex: 1 1 280px; font-size: 1.04rem }
+.ev-selected button {
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 6px 0;
+  font-size: .9rem;
+  font-weight: 650;
+}
+.ev-selected button:hover:not(:disabled) { text-decoration: underline }
+.ev-expected { font-size: .91rem; color: var(--muted) }
+.ev-selected + .ev-expected { margin-top: 6px }
+.ev-expected span { gap: 7px; font-weight: 650; color: var(--accent) }
+.ev-question p { margin: 7px 0 0; white-space: pre-wrap; font-size: .91rem }
+.ev-question svg { flex: none }
+.ev-passage .ev-document { max-width: 72ch; line-height: 1.6; margin: 14px 0 }
 .delivery small, .ev-muted, .attachment-form p {
   display: block;
   color: var(--muted);
   font-size: .86rem;
   margin: 5px 0;
 }
-.ev-question small, .ev-question label { font-weight: 700; color: var(--accent); margin-top: 0 }
 .ev-nav { gap: 5px; padding: 5px; background: var(--subtle); border-radius: 11px; margin: 12px 0 19px }
 .ev-nav button {
   background: none;
@@ -134,28 +147,35 @@
   .ev-flow { flex-direction: column }
   .ev-flow li { flex: none }
   .ev-flow li + li::before { content: '↓'; top: -26px; left: 50% }
-  .ev-nav { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px }
-  .ev-nav button { font-size: .84rem; gap: 4px; padding: 5px }
-  .ev-nav svg { display: none }
   .ev-card, .attachment-form { padding: 12px }
-  .ev-question select { width: 100% }
+  .ev-selected button { min-height: 40px }
+}
+@container (max-width: 840px) {
+  .ev-nav { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 3px }
+  .ev-nav .view-support, .ev-nav .view-passage { grid-column: span 2 }
+  .ev-nav.has-passage .view-support { grid-column: 1 / -1 }
+  .ev-nav button { font-size: .86rem; gap: 4px; padding: 5px }
+}
+@container (max-width: 500px) {
+  .ev-nav svg { display: none }
+  .ev-nav button { font-size: .84rem; gap: 3px; padding: 4px 2px }
+  .ev-nav span { padding-inline: 3px }
 }
 
 /* Keep the criterion, observations and exceptions visible when a review has many inputs. */
-.delivery { --muted: #484e68 }
-@media (prefers-color-scheme: dark) { .delivery { --muted: #c6cbe1 } }
 .ev-context { display: flex; gap: 5px 14px; align-items: center; font-size: .91rem; line-height: 1.45; flex-wrap: wrap }
 .ev-context > span { flex: 1 1 280px; color: var(--muted) }
 .ev-context button, .ev-inspect, .ev-signal { display: inline-flex; align-items: center; gap: 6px; font-weight: 680 }
 .ev-context button { border: none; padding: 5px 0; min-width: 134px; min-height: 36px; background: none; color: var(--accent) }
 .ev-context button:hover { text-decoration: underline }
 .ev-runtime-failure { color: var(--danger) }
-.ev-priorities { list-style: none; margin: 10px 0; padding: 0; border-block: 1px solid var(--line) }
-.ev-priorities li + li { border-top: 1px solid var(--line) }
+.delivery .ev-criteria-title { margin: 14px 0 10px }
+.ev-priorities { list-style: none; padding: 0; margin: 0 0 12px }
+.ev-priorities li + li { margin-top: 7px }
 .ev-priorities button {
   display: grid;
   width: 100%;
-  grid-template-columns: minmax(142px, 19%) 1fr auto;
+  grid-template-columns: minmax(0,1fr) auto minmax(130px,14%);
   gap: 7px 12px;
   text-align: left;
   color: var(--ink);
@@ -164,32 +184,35 @@
   align-items: baseline;
   font-size: .94rem;
   line-height: 1.45;
-  border: none;
-  border-left: 3px solid transparent;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
-.ev-priorities button.current { border-left-color: var(--accent); background: var(--paper) }
-.ev-priorities button:hover:not(:disabled) { background: var(--accent-soft) }
+.ev-priorities button.current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.ev-priorities button:hover:not(:disabled) { border-color: var(--accent) }
+.ev-priorities button:hover:not(:disabled) .ev-inspect { text-decoration: underline }
 .ev-priorities svg { flex-shrink: 0 }
 .ev-signal { font-size: .82rem; align-self: start; border-radius: 6px; padding: 4px 7px; justify-self: start }
 .ev-signal.priority-0 { background: var(--danger-soft); color: var(--danger) }
 .ev-signal.priority-1 { background: var(--warning-soft); color: var(--warning) }
 .ev-signal.priority-2 { background: var(--info-soft); color: var(--info) }
-.ev-inspect { color: var(--accent); font-size: .86rem }
+.ev-inspect { justify-self: end; color: var(--accent); font-size: .86rem }
 .ev-comparison { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--muted); font-size: .88rem; margin-top: 5px }
 .ev-comparison b { font-weight: 600; margin-right: 4px }
 .ev-excerpt { white-space: break-spaces }
 .ev-excerpt mark { background: var(--warning-soft); color: var(--ink); font-weight: 650; text-decoration: underline }
-.ev-nav, .ev-card { scroll-margin-block-start: 14px }
+.ev-question, .ev-nav, .ev-card { scroll-margin-block-start: 14px }
 .ev-nav:focus, .ev-card:focus { outline: 2px solid var(--focus); outline-offset: 4px }
 .ev-contract { margin-top: 12px; padding-block: 8px; font-size: .92rem }
 .ev-contract summary { color: var(--accent); font-weight: 680 }
 .ev-contract dd { white-space: pre-wrap }
 .ev-help { margin-top: 10px; color: var(--muted); font-size: .9rem }
-.ev-help summary { display: inline-flex; gap: 5px; align-items: center; min-height: 30px; color: var(--accent) }
-.ev-help[open] svg { transform: rotate(180deg) }
-.ev-question label { color: var(--ink); font-size: .85rem }
-.ev-question select { min-width: 0; max-width: min(100%,420px) }
+.ev-help summary { min-height: 30px; color: var(--accent); font-weight: 680 }
 .ev-outcome { font-size: 1.16rem; line-height: 1.4; font-weight: 740 }
 .ev-question .ev-missing { display: flex; align-items: center; gap: 7px; font-weight: 700; color: var(--warning) }
 .ev-nav button[aria-pressed="true"] { background: var(--accent); color: var(--surface) }
@@ -209,22 +232,24 @@
 .ev-pr { display: inline-block; margin: 7px 0; text-decoration: underline; font-weight: 680 }
 .ev-pr span { font-weight: 450; color: var(--muted) }
 @container (max-width: 650px) {
- .ev-priorities button { grid-template-columns: 1fr auto; gap: 7px; padding: 12px 8px }
- .ev-priorities button > span:nth-child(2) { grid-column: 1 / -1; grid-row: 2 }
- .ev-inspect { justify-self: end }
+ .ev-priorities button { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 12px }
+ .ev-criterion { width: 100% }
+ .ev-inspect { margin-left: auto }
  .ev-context button { min-width: 0; min-height: 40px }
  .ev-context { margin-top: 5px; gap: 0 10px }
  .ev-facts { gap: 5px; margin-bottom: 10px; grid-template-columns: repeat(3,minmax(0,1fr)) }
  .ev-facts .lab-fact { margin: 0; padding: 7px }
  .lab-fact strong { font-size: 1rem; flex-wrap: wrap }
  .lab-fact strong svg { display: none }
- .ev-question select { max-width: 100%; min-height: 44px }
  .ev-help summary { min-height: 44px }
 }
 @container (max-width: 415px) {
  .ev-facts { grid-template-columns: minmax(0,1fr) }
  .ev-facts .lab-fact { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap }
  .lab-fact strong svg { display: block }
+}
+@container (max-width: 310px) {
+  .ev-inspect { margin-left: 0 }
 }
 
 .ev-outcome-line { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-bottom: 8px; line-height: 1.45 }

@@ -59,3 +59,37 @@
     flex-wrap: wrap;
   }
 }
+.studio-grid{gap:22px}
+.studio-grid.overview .project-tasks{margin-top:0}
+.overview .project-tasks{border-radius:var(--radius);border:1px solid var(--line);background:var(--surface);padding:22px;box-shadow:var(--shadow)}
+.project-tasks .section-header{flex-wrap:wrap}
+.project-tasks .task-row{padding-block:20px;gap:14px}
+.project-tasks .task-row:last-child{border-bottom:0}
+.project-tasks .task-row:hover .row-body strong{text-decoration:none}
+.project-tasks .row-body strong{display:block;font-size:1rem}
+.project-tasks .row-body small{margin-top:5px}
+.task-glyph,.choice-icon{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:14px;background:var(--subtle);color:var(--muted)}
+.task-glyph.actionable{background:var(--accent-soft);color:var(--accent)}
+.pending-review{color:var(--warning);background:var(--warning-soft);gap:6px}
+.approved{color:var(--success);background:var(--success-soft)}
+.task-state .next-action{font-size:.88rem}
+.entry-points{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:22px}
+.entry-points>:is(a,button){border:1px solid var(--line);background:var(--surface);padding:22px;display:flex;align-items:flex-start;gap:15px;text-align:left;border-radius:var(--radius);box-shadow:var(--shadow);color:var(--ink)}
+.entry-points>:is(a,button):hover{border-color:var(--accent);text-decoration:none}
+.entry-points b{font-size:1.08rem;letter-spacing:-.02em;display:flex;align-items:center;gap:9px}
+.entry-points small{display:block;margin-top:4px;line-height:1.45;color:var(--muted);font-size:.93rem}
+.entry-points .plan-only{color:var(--warning);font-size:.85rem}
+.entry-points .choice-icon{color:var(--accent);background:var(--accent-soft)}
+.entry-points button .choice-icon{color:var(--success);background:var(--success-soft)}
+.composer-bottom button{margin-left:auto}
+@media(max-width:940px){.entry-points{grid-template-columns:1fr}}
+@media(max-width:720px){.overview .project-tasks{padding:16px}.project-tasks .section-header{gap:8px}.project-tasks h2{width:100%}.project-tasks .search{flex:1;min-width:0;margin:0}.task-glyph{width:36px;height:36px}.studio-title{gap:8px;flex-wrap:wrap}}
+@media(max-width:720px){
+  .overview .project-tasks .section-header .search{order:0}
+  .overview .project-tasks .section-header .icon{order:1}
+}
+@container(max-width:420px){
+  .project-tasks .task-row{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:start}
+  .task-row .task-state{grid-column:1/-1}
+  .task-row .row-arrow{display:none}
+}

@@ -1,0 +1,82 @@
+/* The rail sits on a tinted canvas. Reading and form surfaces stay opaque. */
+:root {
+  --ink:#13243b; --muted:#4b6077; --line:#dce4ec; --border:#8193a7;
+  --paper:#f3f7fa; --subtle:#eff4f8; --surface:#fff;
+  --accent:#334abe; --accent-soft:#e9efff; --focus:#3152cc;
+  --primary:#334bc8; --primary-hover:#233aaa; --success:#006652;
+  --mist:rgb(255 255 255 / .6); --tint:#e3e7fa; --aqua:#dbf3ef;
+  --shadow:0 2px 3px #253c5c05,0 10px 35px -18px #243e6c26;
+  --gutter:clamp(24px,3vw,58px); --radius:18px;
+}
+@media(prefers-color-scheme:dark){
+  :root { --ink:#f0f4fc;--muted:#b6c5d8;--line:#33455b;--border:#899cb3;
+    --paper:#101828;--subtle:#22334a;--surface:#182536;--accent:#a7bcff;--accent-soft:#273b64;
+    --focus:#98c1ff;--primary:#415bd6;--primary-hover:#364bc8;--success:#81ecd0;
+    --mist:rgb(18 30 48 / .73);--tint:#1e2b53;--aqua:#10353a;--shadow:0 8px 20px -10px #0006 }
+}
+.shell { background:radial-gradient(ellipse 60% 36rem at 88% -10%,var(--aqua),transparent),
+  radial-gradient(ellipse 60% 37rem at 12% -10%,var(--tint),transparent),var(--paper);
+  background-attachment:fixed; grid-template-columns:244px minmax(0,1fr) }
+.shell .sidebar,.shell .mobile-top {
+  color-scheme:inherit;color:var(--ink);background:var(--mist);backdrop-filter:blur(28px);
+  border-inline-end:1px solid color-mix(in srgb,var(--border) 22%,transparent);--focus:var(--accent)
+}
+.shell .sidebar{padding:23px 15px 16px;z-index:4}
+.brand-bar{display:flex;align-items:center;justify-content:space-between}
+.shell .brand {color:var(--ink);font-size:1.26rem;letter-spacing:-.045em;gap:9px}
+.shell .brand img{width:32px;height:32px}
+.shell .brand-link{padding-inline:7px}
+.shell :is(.sidebar,.mobile-top) .icon,.shell .project-label svg {color:var(--muted)}
+.shell .sidebar .icon:hover,.shell .mobile-top .icon:hover {color:var(--accent);background:var(--subtle)}
+.shell .project-label{border:1px solid var(--line);background:var(--surface);border-radius:11px;margin:26px 2px 0;padding:12px 14px;box-shadow:var(--shadow)}
+.shell .nav-group{color:var(--muted);text-transform:none;font-size:.8rem;letter-spacing:0;margin:25px 13px 6px}
+.shell .sidebar nav a,.shell .sidebar-foot>a,.language{
+  font-weight:550;font-size:.95rem;border-radius:11px;color:var(--muted);gap:13px;letter-spacing:-.012em
+}
+.shell .sidebar nav a:hover,.shell .sidebar-foot>a:hover,.language:hover{background:var(--surface);color:var(--ink)}
+.shell .sidebar nav a.active{color:var(--accent);font-weight:710;background:var(--accent-soft)}
+.shell .sidebar nav a.active svg{color:var(--accent)}
+.shell .sidebar nav a svg{width:20px;height:20px;stroke-width:1.8}
+.shell .sidebar .identity{border-top:1px solid var(--line);margin-top:12px;padding:16px 6px 4px}
+.shell .identity small{color:var(--muted)}
+.shell .identity .avatar{background:var(--success-soft);color:var(--success);border-radius:12px}
+.language{display:flex;background:none;align-items:center;min-height:41px;padding:6px 12px;border:0}
+.login-form .language{justify-self:start;color:var(--accent);padding-left:0}
+.shell .page-title h1{font-size:clamp(1.6rem,2.15vw,2.1rem);line-height:1.2;letter-spacing:-.045em}
+.shell .content{padding-block:32px 64px}
+.shell .btn{border-radius:11px;min-height:42px;padding-inline:16px;gap:8px;font-weight:635}
+.shell .btn.primary{box-shadow:inset 0 1px 0 #ffffff40,0 3px 9px -3px #3455c880}
+.shell .btn.primary:disabled{box-shadow:none}
+.shell textarea {overflow:auto;scrollbar-width:thin;resize:vertical;line-height:1.55}
+.shell :is(button, a, input, textarea, select, summary):focus-visible,
+.login-form :is(button, input):focus-visible {outline:3px solid var(--focus);outline-offset:3px}
+.shell .skip-link{z-index:10}
+@media(min-width:721px){
+  .shell.compact{grid-template-columns:80px minmax(0,1fr)}
+  .compact .sidebar{padding-inline:12px}
+  .compact .brand-bar,.compact .identity{flex-direction:column;gap:12px}
+  .compact .brand::after{display:none}
+  .compact .brand{font-size:0;gap:0}
+  .compact .sidebar :is(.project-label,.nav-group,.sidebar-foot>a,nav a span,.identity div,.language span){display:none}
+  .compact .sidebar nav{margin-top:28px;gap:8px}
+  .compact .sidebar nav a,.compact .sidebar-foot>button{justify-content:center;width:100%}
+  .compact .sidebar .identity .icon{margin:auto}
+}
+@media(min-width:721px) and (max-width:1120px){.shell:not(.compact){grid-template-columns:218px minmax(0,1fr)}.shell .sidebar{padding-inline:10px}}
+@media(max-width:720px){
+  :root{--gutter:16px}
+  .shell .sidebar{background:var(--surface)}
+  .shell .collapse{display:none}
+  .shell .content{padding-top:19px}
+  .shell .mobile-project{border-left-color:var(--line);color:var(--muted)}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .shell :is(button, a, input, textarea, select) {transition:background-color .14s,color .14s,box-shadow .18s,transform .16s,border-color .16s}
+  .shell .btn:active:not(:disabled) {transform:scale(.975)}
+  .shell .btn.primary:hover:not(:disabled) {transform:translateY(-1px)}
+  @keyframes ht-reveal {from{opacity:0;transform:translateY(4px)} to{opacity:1;transform:translateY(0)}}
+  .shell .content>:is(.studio-title,.curation,.catalog-grid,.detail-title,.review-desk) {animation:ht-reveal .22s ease-out}
+}
+.shell .brand{white-space:nowrap;font-size:1.07rem;gap:6px}
+@media (min-width:721px) and (max-width:1120px){.shell .brand-link{padding-inline:0}.shell .brand{font-size:1rem}}
+@media(min-width:721px){.shell.compact .brand{font-size:0;gap:0}}

@@ -151,6 +151,9 @@ async function checkContrast(button) {
 test('the operator reviews an import and a fingerprint before the single synthetic dispatch', async t => {
   const { page, posts, state, button } = await studio(t)
   state.session.codexRunEnabled = true
+  state.session.codexScope = { kind: item.kind, key: item.source_key, project: item.project }
+  state.items = [{ ...item, site: 'github', connection: 'source' }]
+  state.connections.connections = [{ id: 'source', site: 'github', catalogRevision: { name: 'github-hybridteam' } }]
   await page.getByText(/local operator account/).waitFor()
   await page.getByLabel('Username').fill('operator')
   await page.getByLabel('Password').fill('test')
@@ -159,7 +162,7 @@ test('the operator reviews an import and a fingerprint before the single synthet
   await open.waitFor()
   assert.equal(await page.locator('form.composer, a[href="#/automations"], a[href="#/permissions"]').count(), 0)
   assert.deepEqual(await page.locator('nav a').allTextContents(),
-    ['Task studio', 'Agent catalog', 'Activity', 'Usage metrics', 'Connections'])
+    ['Task studio', 'Catalog', 'Activity', 'Usage metrics', 'Connections'])
   await layout(page, 320, 'studio')
   await open.press('Enter')
   await page.getByRole('link', { name: 'Draft task' }).press('Enter')
@@ -212,16 +215,18 @@ test('the operator reviews an import and a fingerprint before the single synthet
   assert.deepEqual(posts[4].body, { action: 'run', uid: 'fixture', revision: '3', planDigest: plan.fingerprint })
   assert.equal(await dispatch.count(), 0)
   state.task = detail('Succeeded', 5)
-  await button('Owner evaluation').waitFor({ timeout: 10000 })
-  await page.getByRole('button', { name: /Supporting evidence/ }).click()
+  await button('Review delivery').waitFor({ timeout: 10000 })
+  await page.getByText('Proposed change', { exact: true }).waitFor()
   assert.equal(await button('Add evidence').count(), 0)
-  await button('Owner evaluation').click()
-  await page.locator('#owner-evaluation:focus').waitFor()
+  assert.equal(await page.getByText(/Learning proposal/).count(), 0)
   await layout(page, 320, 'delivery')
-  assert.equal(await page.getByLabel('Decision').inputValue(), '')
+  await button('Review delivery').click()
+  await page.locator('dialog[open] :focus').waitFor()
+  await layout(page, 320, 'decision')
+  assert.equal(await page.locator('.decision-choices [aria-pressed=true]').count(), 0)
   assert.ok(await button('Save evaluation').isDisabled())
   assert.equal(posts.length, 5)
-  await page.getByLabel('Decision').selectOption('needs-work')
+  await button('Request changes').click()
   await page.getByLabel('Assessment').fill('Review the zero case.')
   await button('Save evaluation').click()
   await page.getByText('Review the zero case.', { exact: true }).waitFor()
@@ -248,7 +253,9 @@ test('a stale plan is refreshed without a second dispatch and incomplete receipt
     state.task = detail(phase, 4)
     if (phase === 'Succeeded') delete state.task.deliveryReview.digest
     await page.reload()
-    await page.getByRole('heading', { name: 'Execution result' }).waitFor()
+    await page.getByRole('heading', { name: 'Proposed change' }).waitFor()
+    await page.getByText(phase === 'Failed' ? 'Execution failed' : 'Review unavailable').waitFor()
+    assert.equal(await button('Review delivery').count(), 0)
     assert.equal(await button('Save evaluation').count(), 0)
   }
   await page.goto(origin + '/#/catalog/codex-model')
@@ -266,30 +273,48 @@ test('only the configured import offers a draft and plan-only mode keeps the sou
   const { page, state, button, posts } = await studio(t, detail('Planned', 3))
   Object.assign(state.session, { codexScope: { project: item.project, kind: item.kind, key: item.source_key },
     codexRunEnabled: false, curate: true })
+  const local = { ...item, site: 'github', connection: 'pilot' }
   state.items = [
-    { ...item, id: '1'.repeat(32), title: 'Other repository', project: 'other/repository' },
-    { ...item, id: '2'.repeat(32), title: 'Different kind', kind: 'issue' },
-    { ...item, id: '3'.repeat(32), title: 'Other commit', source_key: '3'.repeat(40) },
-    { ...item, body: 'X'.repeat(1600), localTasks: [{ name: 'usage', phase: 'Planned', current: false }] },
+    { ...local, id: '1'.repeat(32), title: 'Other repository', project: 'other/repository' },
+    { ...local, id: '2'.repeat(32), title: 'Different kind', kind: 'issue' },
+    { ...local, id: '3'.repeat(32), title: 'Other commit', source_key: '3'.repeat(40) },
+    { ...item, id: '4'.repeat(32), title: 'Same commit on a public branch', site: 'public-github', connection: 'public' },
+    { ...local, body: 'X'.repeat(1600), localTasks: [{ name: 'usage', phase: 'Planned', current: false }] },
   ]
-  state.connections.sites = [{ id: 'github', name: 'GitHub', kind: 'github', projects: [] }]
+  state.connections.sites = [{ id: 'github', name: 'GitHub', kind: 'github', projects: [item.project] }]
   state.connections.integrations = [{ site: 'github', project: item.project, ref: 'main',
-    displayName: 'Local repository', catalogRevision: { name: 'github-hybridteam', version: '1.0', generation: 1 } }]
+    displayName: 'Local repository', catalogRevision: { name: 'github-hybridteam', uid: 'fixture', version: '1.0', generation: 1 } }]
   await page.reload()
   await page.getByText(/no available run allowance/).waitFor()
   assert.equal(await button('Run with Codex').count(), 0)
   await page.goto(origin + '/#/connections')
-  await button('Add connection').click()
-  await page.getByText('Inspect revision').waitFor()
+  const github = page.getByRole('group', { name: 'Providers' }).getByRole('button', { name: /^GitHub\b/ })
+  await github.waitFor()
+  assert.equal(await page.getByLabel('Connection name').count(), 0)
+  await github.click()
+  const panel = page.getByRole('region', { name: 'Connect to GitHub' })
+  await panel.getByText(item.project, { exact: true }).waitFor()
+  await panel.getByText('main', { exact: true }).waitFor()
+  assert.equal(await panel.getByRole('link', { name: 'Inspect revision' }).getAttribute('href'), '#/catalog/github-hybridteam')
   assert.doesNotMatch(await page.locator('body').innerText(), /approved/i)
   await layout(page, 320, 'connections')
+  await button('Cancel').click()
+  assert.equal(await panel.count(), 0)
+  state.connections.sites.push({ id: 'public-github', name: 'GitHub', kind: 'github', publicReadOnly: true, projects: [] })
+  state.connections.connections = [
+    { ...state.connections.integrations[0], id: local.connection, name: item.connection_name, enabled: true },
+    { site: 'public-github', id: 'public', name: 'Public branch', project: item.project, ref: 'next', enabled: true, catalogRevision: null },
+  ]
   await page.goto(origin + '/#/activity')
   const draft = page.getByRole('link', { name: 'Draft task' })
   await draft.waitFor()
   assert.equal(await draft.count(), 1)
   assert.equal(await page.getByRole('link', { name: 'Local task · Planned' }).getAttribute('href'), '#/task/usage')
   await page.getByText('Earlier import revision').waitFor()
-  assert.equal(await page.locator('.activity-row').count(), 4)
+  assert.equal(await page.locator('.activity-row').count(), 5)
+  const publicRow = page.getByRole('article').filter({ hasText: 'Same commit on a public branch' })
+  assert.equal(await publicRow.count(), 1)
+  assert.equal(await publicRow.getByRole('link', { name: 'Draft task' }).count(), 0)
   assert.equal(await page.locator('.activity-row h2').first().innerText(), item.title)
   assert.equal(await draft.getAttribute('href'), '#/studio?source=' + item.id)
   await layout(page, 320, 'activity')
@@ -330,22 +355,33 @@ test('local curation keeps drafts separate from the catalog, task and other sess
   state.session.proposeCases = true
   await page.reload()
   await page.getByText('Skills & knowledge', { exact: true }).waitFor()
-  const name = page.getByLabel('Draft ID')
+  await button('Templates').click()
+  await page.getByRole('button', { name: /Use template · Reconcile usage reports/ }).click()
+  await button('Create draft').click()
+  const name = page.getByLabel('Name', { exact: true })
   const skill = page.getByLabel('Instructions for the agent')
   const original = await skill.inputValue()
   assert.equal(await skill.getAttribute('maxlength'), null)
-  assert.equal(await name.inputValue(), 'reconcile-usage-reports')
+  assert.equal(await name.inputValue(), 'Reconcile usage reports')
+  assert.equal(await page.getByLabel('Draft ID').count(), 0)
   for (const width of [1366, 1024, 390, 320]) await layout(page, width, 'curation')
   await page.setViewportSize({ width: 1366, height: 860 })
   await skill.fill('Inspect <b>literal</b> evidence before concluding.')
+  await button('Back').click()
+  await button('Profile skills').click()
   await page.locator('.profile-link[href="#/catalog/revise-code"]').click()
   await page.getByRole('heading', { name: 'Skill instructions' }).waitFor()
-  assert.equal(await page.locator('.instruction-panel pre').first().innerText(), 'Keep the public API.')
+  const instructions = page.getByRole('region', { name: 'Skill instructions' })
+  assert.equal((await instructions.innerText()).trim(), 'Keep the public API.')
+  await button('Original').click()
+  assert.equal(await instructions.locator('pre').innerText(), 'Keep the public API.')
   await page.getByRole('link', { name: 'Curation', exact: true }).click()
+  await button('Drafts').click()
+  await page.getByRole('button', { name: /Reconcile usage reports/ }).click()
   assert.match(await skill.inputValue(), /literal/)
-  await name.fill('not safe')
+  await name.fill('---')
   assert.ok(await button('Preview draft').isDisabled())
-  await name.fill('check-draft')
+  await name.fill('Check draft')
   const large = 'Inspect <b>literal</b> evidence.\n' + ('Revisão ∆. '.repeat(10) + '\n').repeat(500) + '  Preserve the final line.  \n'
   await skill.fill('é'.repeat(131073))
   await page.getByText(/exceed the 256 KiB inline limit/).waitFor()
@@ -369,19 +405,34 @@ test('local curation keeps drafts separate from the catalog, task and other sess
   assert.equal(entry.status, undefined)
   assert.equal(entry.spec.settings.instructions, await download('Download SKILL.md'))
   assert.ok(entry.spec.settings.instructions.includes(large))
+  await button('Back to Drafts').click()
+  await button('Templates').click()
   await page.getByRole('button', { name: /How delivery tokens/ }).click()
+  await button('Create draft').click()
   await page.getByLabel('What should the team know?').fill('Document fixture. Never send this draft.')
   await button('Preview draft').click()
   assert.match(await download('Download note'), /Document fixture/)
   assert.equal(await page.locator('a[download="SKILL.md"]').count(), 0)
-  await button('Skill').click()
+  await button('Back to Drafts').click()
+  await button('New draft').click()
+  assert.ok(await button('Create draft').isDisabled())
+  await name.fill('Check a release')
+  await button('Create draft').click()
   assert.ok(await button('Preview draft').isDisabled())
   assert.equal(await skill.inputValue(), '')
   await page.reload()
+  await button('Drafts').click()
+  await page.getByText('No drafts in progress').waitFor()
+  await button('Templates').click()
+  await page.getByRole('button', { name: /Use template · Reconcile usage reports/ }).click()
+  await button('Create draft').click()
   assert.equal(await skill.inputValue(), original)
-  await button('Adapt a copy of Revise code').click()
+  await button('Back').click()
+  await button('Profile skills').click()
+  await button('Copy Revise code').click()
+  await button('Create draft').click()
   assert.equal(await skill.inputValue(), 'Keep the public API.')
-  assert.equal(await name.inputValue(), 'revise-code-variant')
+  assert.equal(await name.inputValue(), 'Copy of Revise code')
   assert.match(await page.getByLabel('Source and revision').inputValue(), /revise-code at version 1.0/)
   await name.fill('revise-code')
   await page.getByLabel('When should the agent use this skill?').fill('When revising an API.')
@@ -435,7 +486,9 @@ test('only an explicitly chosen reviewed revision travels from memory to the nex
     return route.fulfill({ json: row })
   })
   await page.reload()
-  await page.getByRole('link', { name: 'Review memory suggestions' }).click()
+  await page.getByRole('heading', { name: item.title, exact: true }).waitFor()
+  assert.equal(await page.getByRole('link', { name: 'Review memory suggestions' }).count(), 0)
+  await page.goto(origin + '/#/curation?task=usage')
   const approve = button('Approve for local use')
   await approve.waitFor()
   assert.ok(await approve.isDisabled())
@@ -497,6 +550,8 @@ test('compare an existing item from the same check and preserve edits across a c
   })
   await page.goto(origin + '/#/curation')
   await page.reload()
+  await button('Drafts').click()
+  await page.getByRole('button', { name: /Zero counts/ }).click()
   await page.getByText('Compare an existing item from this check').click()
   await page.getByText('Exception · Invoices.').waitFor()
   await button('Open existing item').click()
@@ -554,6 +609,9 @@ test('withdraw the published revision with a draft open and restore only into a 
   })
   await page.goto(origin + '/#/curation')
   await page.reload()
+  await page.getByRole('button', { name: /Count zeros/ }).click()
+  await page.getByText('Keep measured zeros.', { exact: true }).waitFor()
+  await button('Open latest draft').click()
   await page.getByText('Published locally · R1 · Available for selection').waitFor()
   await page.getByText('Latest revision 2 · Pending review').waitFor()
   await page.getByText('Compare published R1 with R2').click()
@@ -677,9 +735,10 @@ test('engineering templates export intact disabled drafts and preserve local edi
   await page.goto(origin + '/#/curation')
   await page.reload()
   for (const [i, [id, capability]] of skillTemplates.entries()) {
-    await page.getByLabel('Engineering templates').selectOption({ index: i })
-    await button('Create skill draft').click()
-    assert.equal(await page.getByLabel('Draft ID').inputValue(), id)
+    await button('Templates').click()
+    await page.getByRole('button', { name: /Use template/ }).nth(i).click()
+    await button('Create draft').click()
+    assert.equal(await page.getByLabel('Name', { exact: true }).inputValue(), templateText(id).match(/^# (.*)$/m)[1])
     await button('Preview draft').click()
     const [download] = await Promise.all([
       page.waitForEvent('download'),
@@ -692,14 +751,22 @@ test('engineering templates export intact disabled drafts and preserve local edi
     assert.equal(entry.spec.enabled, false)
     assert.equal(entry.spec.reviewRequired, true)
     assert.equal(entry.status, undefined)
+    await button('Back to Drafts').click()
   }
-  await button('Create skill draft').click()
-  assert.equal(await page.getByLabel('Draft ID').inputValue(), 'ibs-build-plan-copy-2')
-  await page.getByLabel('Title', { exact: true }).fill('Edited draft')
-  await button('Create skill draft').click()
+  await button('Templates').click()
+  await page.getByRole('button', { name: /Use template/ }).nth(3).click()
+  assert.ok(await button('Create draft').isDisabled())
+  await page.getByText('This name and version already exist.', { exact: false }).waitFor()
+  await page.getByLabel('Name', { exact: true }).fill('Edited draft')
+  await button('Create draft').click()
+  await page.getByLabel('Instructions for the agent').fill('Keep this instruction.')
+  await button('Back').click()
   await page.getByRole('button', { name: /Edited draft/ }).click()
-  assert.equal(await page.getByLabel('Title', { exact: true }).inputValue(), 'Edited draft')
-  await page.getByText('Inspect instructions and limits').click()
+  assert.equal(await page.getByLabel('Name', { exact: true }).inputValue(), 'Edited draft')
+  assert.equal(await page.getByLabel('Instructions for the agent').inputValue(), 'Keep this instruction.')
+  await button('Back').click()
+  await button('Templates').click()
+  await page.getByText('Inspect instructions and limits').first().click()
   await layout(page, 320, 'skill-template')
   assert.deepEqual(posts, [])
 })
@@ -806,11 +873,90 @@ test('a document task can find related work and be reviewed without opening a re
   const overview = page.getByRole('region', { name: 'Review by criterion' })
   assert.match(await overview.innerText(), /Both methods abstained/)
   assert.match(await overview.innerText(), /Format and inputs were checked/)
-  assert.match(await overview.innerText(), /routing unverified/)
-  await overview.getByRole('button', { name: /Read document/ }).click()
+  await button('Agent').click()
+  await page.getByText(/routing unverified/).waitFor()
+  await button('Result').click()
+  await overview.getByRole('button', { name: 'Document', exact: true }).click()
   await page.getByRole('heading', { name: 'Comparison' }).waitFor()
   assert.equal(await page.locator('.ev-diff, .ev-patch').count(), 0)
-  assert.equal(await page.getByRole('combobox', { name: 'Decision' }).inputValue(), '')
   await layout(page, 360, 'document review')
+  await button('Review delivery').click()
+  assert.equal(await page.locator('.decision-choices [aria-pressed=true]').count(), 0)
+  assert.ok(await button('Save evaluation').isDisabled())
+  await page.keyboard.press('Escape')
   assert.equal(posts.length, 1)
+})
+
+test('one delivery shows the passage for each criterion, preserves missing evidence and keeps reuse out of the decision', async t => {
+  const task = detail('Succeeded', 5)
+  Object.assign(task.status, { classification: 'document' })
+  delete task.status.run.codeChange
+  task.status.run.document = { summary: 'Two findings.', artifact: 'A distinct section. Another result.',
+    reviewCriteria: ['Check the source.'], limits: ['Source unavailable.'] }
+  task.status.plan.agent = 'codex-document-author'
+  const criteria = task.deliveryReview.criteria = [
+    { id: 'C1', text: 'Compare the baseline.', expected: ['document'], passage: { source: 'agent', text: 'A distinct section.' } },
+    { id: 'C2', text: 'Measure latency.', expected: ['measurement'], passage: { source: 'agent', text: 'Another result.' } },
+    { id: 'C3', text: 'Read the whole document. '.repeat(16), expected: ['document'] },
+  ]
+  const { page, posts, button } = await studio(t, task)
+  const evidence = page.locator('.desk-view')
+  await evidence.getByText('A distinct section.').waitFor()
+  assert.doesNotMatch(await evidence.innerText(), /Another result/)
+  await button('C2').press('Enter')
+  await evidence.getByText('Another result.').waitFor()
+  assert.doesNotMatch(await evidence.innerText(), /A distinct section/)
+  await page.getByText('Comparable measurements · Not verified').waitFor()
+  await button('Next criterion').press('Enter')
+  await evidence.getByText(/No unique passage for C3/).waitFor()
+  await button('Read full criterion').press('Enter')
+  assert.equal(await page.locator('.criterion-copy').textContent(), criteria[2].text)
+  await button('Português').click()
+  await button('Critério anterior').click()
+  await evidence.getByText('Another result.').waitFor()
+  await page.getByText('Medições comparáveis · Sem comprovação').waitFor()
+  assert.doesNotMatch(await page.locator('.review-desk').innerText(), /Learning proposal|Proposta de aprendizado|SHA-256|run-1/)
+  for (const width of [320, 390, 960, 1440]) await layout(page, width, 'review by criterion')
+  await button('Avaliar entrega').press('Enter')
+  assert.equal(await page.locator('.decision-choices [aria-pressed=true]').count(), 0)
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('dialog[open]').count(), 0)
+  assert.equal(posts.length, 0)
+})
+
+test('changing the brief updates only its evidence preview and ignores out-of-order responses', async t => {
+  const task = detail('AwaitingConfirmation', 2)
+  task.status.classification = 'document'
+  task.status.suggestedRequirements = { source: 'brief', requiredSkills: [], preferredAgent: 'codex-document-author' }
+  const { page, posts, state } = await studio(t, task)
+  Object.assign(state.session, { reviewPreview: true, documentTasks: true })
+  const readings = []
+  let release
+  const hold = new Promise(resolve => { release = resolve })
+  await page.route(origin + '/api/tasks/usage/review-preview', async route => {
+    const { acceptance, report } = route.request().postDataJSON()
+    readings.push({ acceptance, report })
+    if (acceptance === 'Old criterion') await hold
+    const expected = acceptance === 'Measure latency' ? ['measurement'] : ['screenshots']
+    return route.fulfill({ json: { type: 'docs', expected: ['document'], criteria: [{ id:'C1', text:acceptance, expected }] } })
+  })
+  await page.reload()
+  const preview = page.locator('.expectations')
+  const criterion = page.getByLabel('Acceptance criteria', { exact: true })
+  await preview.getByText('Before and after images').waitFor()
+  const pending = page.waitForRequest(r => r.url().endsWith('/review-preview'))
+  await criterion.fill('Old criterion')
+  await pending
+  const stale = page.waitForResponse(r => r.url().endsWith('/review-preview') &&
+    r.request().postDataJSON().acceptance === 'Old criterion')
+  await criterion.fill('Measure latency')
+  await preview.getByText('Comparable measurements').waitFor()
+  release()
+  await stale
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await criterion.inputValue(), 'Measure latency')
+  assert.match(await preview.innerText(), /Comparable measurements/)
+  assert.doesNotMatch(await preview.innerText(), /Before and after images/)
+  assert.deepEqual(readings.at(-1), { acceptance: 'Measure latency', report: false })
+  assert.equal(posts.length, 0)
 })

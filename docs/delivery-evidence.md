@@ -1,6 +1,8 @@
 # Review a delivery in Task Studio
 
-Open a project task. **Evidence to look for** explains how to check the planned work. After a run, **Execution result** shows the delivery alongside the confirmed acceptance criteria. Put one criterion on each line when confirming a task. Studio numbers the nonempty lines in order.
+For the [local Codex pilot](studio-codex.md), open **Result**. A code task compares the original and proposed file on the same test. A document task offers its sources, the full text and, where available, a passage for the selected criterion. The task owner can request changes or accept the delivery. Project memory has a separate review in **Curation**.
+
+For a managed run, open a project task. **Evidence to look for** explains how to check the planned work. After a run, **Execution result** shows the delivery alongside the confirmed acceptance criteria. Put one criterion on each line when confirming a task. Studio numbers the nonempty lines in order.
 
 For example, a change to an issue importer can have three criteria. Compare the screens before and after a source change. Check that a stale draft receives HTTP 409. Measure p95 latency under the same load. Each benefits from a different kind of evidence, even within one task.
 
@@ -26,8 +28,8 @@ On a planned task, **Delivery contract** describes the expected artifact and [ho
 
 Studio uses the committed plan's capabilities and selected skills. English and Portuguese terms in the confirmed outcome and acceptance criteria add hints for interfaces, infrastructure, design, performance and regression tests. These rules can miss synonyms or match a negated phrase. They affect presentation only. The selected criterion suggests an attachment type, which the owner can change. Other work keeps the general review view.
 
-1. **Delivery** presents the whole executor response. The [Substrate adapter](../charts/hybridteam-catalog/files/run_substrate.py) suggests formats when compatible with the request. A proposed test or diagram remains a claim.
-2. **Supporting evidence** filters runner observations and owner attachments by criterion. **Add evidence** accepts two screenshots, a flow, a before/after measurement with a unit, an expected/observed test report, a [GitHub or GitLab link](#link-an-external-result) or a [local lab result](evidence-lab.md). Record the source, revisions and conditions. Remove sensitive content and embedded metadata before sharing. Every authorized task reader can inspect the attachments.
+1. **Result** presents the whole executor response. The [Substrate adapter](../charts/hybridteam-catalog/files/run_substrate.py) suggests formats when compatible with the request. A proposed test or diagram remains a claim.
+2. **Criterion attachments** filters runner observations and owner attachments by criterion. **Add evidence** accepts two screenshots, a flow, a before/after measurement with a unit, an expected/observed test report, a [GitHub or GitLab link](#link-an-external-result) or a [local lab result](evidence-lab.md). Record the source, revisions and conditions. Remove sensitive content and embedded metadata before sharing. Every authorized task reader can inspect the attachments.
 3. **Inputs** connects the task to the current import and catalog entries. Expand snapshots to read the request, confirmed brief, materials and recorded skill instructions. Compare the recorded versions with the current records before drawing conclusions.
 4. **Run checks** lists observations from the runtime for the whole task. A successful dispatch or a returned artifact alone cannot establish that a criterion was met.
 5. **Sources** retains the original result and receipt, execution ID, plan fingerprint, source revision when present, attachment references and review digests. A missing comparison is visible. Studio never fills it with an inferred observation.
@@ -43,7 +45,7 @@ The [Evidence Runner](evidence-runner.md) can attach observations automatically 
 
 ## Link an external result
 
-Choose the criterion, open **Supporting evidence → Add evidence** and select a type under **External links**. Paste the page URL and enter a title. In **Source and conditions**, explain what to inspect and which revision it concerns. For example, link a pull request and the Actions run for its head commit separately so reviewers can compare the revisions.
+Choose the criterion, open **Criterion attachments → Add evidence** and select a type under **External links**. Paste the page URL and enter a title. In **Source and conditions**, explain what to inspect and which revision it concerns. For example, link a pull request and the Actions run for its head commit separately so reviewers can compare the revisions.
 
 | Evidence type | API `content.kind` | Example `content.url` |
 | --- | --- | --- |

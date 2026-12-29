@@ -1,4 +1,4 @@
-# HybridTeam workspace
+# Clear to Humans Studio
 
 The standalone client gives developers a place to describe a task, answer the elicitor, confirm the brief, inspect the proposed agent and evaluate a managed run. Open **Task studio** on the lab workstation and sign in with a local Rancher project account. The same task opens in the Rancher extension through **Open in Rancher**. The extension provides **Open in Task Studio** when its configured cluster and namespace match the selected project. [Task studio](http://127.0.0.1:18471/#/studio) · [Architecture and execution](../docs/architecture.md)
 
@@ -13,7 +13,7 @@ For a local package with the compiled UI and API, see [Run the Studio package](.
 
 ### Review a delivery
 
-Open a completed task and select an acceptance criterion. **Delivery** shows the agent's work. **Supporting evidence** holds screenshots, flows, test observations or measurements from the owner. **Run checks** and **Sources** expose the runtime's observations and the original receipt. Read [Review a delivery in Task Studio](../docs/delivery-evidence.md) for the supported formats, a disposable local project and the review permissions.
+Open a completed task and select an acceptance criterion. **Result** shows the agent's work. **Criterion attachments** holds screenshots, flows, test observations or measurements from the owner. **Run checks** and **Sources** expose the runtime's observations and the original receipt. Read [Review a delivery in Task Studio](../docs/delivery-evidence.md) for the supported formats, a disposable local project and the review permissions.
 
 ## Components and trust boundaries
 
@@ -45,7 +45,7 @@ A line such as `HybridTeam-Run: ht-…` supplies an explicit reference. A match 
 
 1. A deployment operator registers the trusted site alias and its permitted projects. The **Project provider** in the catalog editor lists the aliases available to this workspace. A private Jira connection can use the site configuration below.
 2. In **Catalog → Register component**, choose **Activity source**. For the example below, choose site `engineering-jira`, project `ENG` and an empty branch. Save the versioned component and have an authorized human review the exact generation.
-3. In **Connections → Add connection**, select the approved source and give the connection a name. The site, project and branch come from the revision. Choose **Sync now**, open an issue in **Activity** and select **Draft task**. The developer can edit the imported title and description before submitting. If the item changes, compare both imports and select **Use current revision** to keep your edits. If the connection is paused, select **Refresh source** after it resumes. [Source review, retries and the local browser rehearsal](../docs/task-inputs-check.md)
+3. In **Connections**, choose the provider, select the approved source and give the connection a name. The site, project and branch come from the revision. Choose **Sync now**, open an issue in **Activity** and select **Draft task**. The developer can edit the imported title and description before submitting. If the item changes, compare both imports and select **Use current revision** to keep your edits. If the connection is paused, select **Refresh source** after it resumes. [Source review, retries and the local browser rehearsal](../docs/task-inputs-check.md)
 4. If the integration changes, review its new generation. On the connection, select **Use** for that revision to authorize future syncs against the same destination. A schedule captures the revision authorized by its owner. To use a different revision on a timer, create a schedule for the newly bound connection.
 
 The connection records the catalog name, UID, generation and version. Sync checks the enforcing review policy, human approval and destination scope before calling the provider and checks the revision again before storing results. Disabling, rejecting or replacing a bound entry blocks new imports. Already imported activities retain their identity. Existing connections created before catalog binding and operator-provisioned local Git checkouts remain usable. A manager can adopt a matching reviewed integration on an existing connection. New remote connections require a reviewed source. [Connector](hybridteam_workspace/sources.py) · [Jira source integration tests](tests/test_catalog_sources.py)

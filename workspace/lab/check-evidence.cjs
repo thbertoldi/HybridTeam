@@ -75,7 +75,7 @@ test('compare the same documentation and test deliveries before deciding', async
     await page.setViewportSize({ width: 390, height: 850 })
     await capture(name + '-mobile')
     await page.setViewportSize({ width: 1440, height: 1000 })
-    await review.getByRole('button', { name: 'Delivery', exact: true }).click()
+    await review.getByRole('button', { name: 'Result', exact: true }).click()
     assert.match(await review.innerText(), /Author agent:/)
     assert.match(await review.innerText(), /Reviewer agent:/)
     assert.equal(await page.getByRole('combobox', { name: 'Decision' }).inputValue(), '')
@@ -135,6 +135,75 @@ test('inspect contrary evidence, uncovered criteria, unverified claims and plann
   assert.deepEqual(errors, [])
 })
 
+test('read only the linked passage for each criterion and keep the full result available', async (t) => {
+  const { page, review, origin, capture, open, errors } = await setup(t)
+  const url = origin + '/api/tasks/guide'
+  const task = await (await page.request.get(url)).json()
+  const first = 'Save a copy of the draft before fetching the latest revision.'
+  const second = 'Compare the updated issue with your copy before resubmitting.'
+  const long = 'Explain how to preserve every unsaved field when a newer revision arrives while the author is editing an issue, including the exact point at which to save a copy.'
+  // The managed read model supplies the association. The order of document paragraphs is independent.
+  task.status.run.document = {
+    artifact: '# Recover a draft\n' + second + '\n\n' + first,
+    summary: 'A recovery guide for conflicting edits.', reviewCriteria: [], limits: [],
+  }
+  task.status.run.checks = ['Confirmed inputs', 'Document format', 'Saved proposal'].map(label => ({ label, passed: true }))
+  const base = task.deliveryReview.criteria[0]
+  task.deliveryReview.criteria = [
+    { ...base, id: 'C1', text: long, passage: { source: 'agent', text: first } },
+    { ...base, id: 'C2', text: 'Explain when to compare the two versions.', passage: { source: 'agent', text: second } },
+    { ...base, id: 'C3', text: 'Describe the fallback if the issue is deleted.' },
+  ]
+  await page.route(url, route => route.fulfill({ json: task }))
+  await open('guide')
+  const criteria = review.getByRole('list', { name: 'Evidence by criterion' })
+  const passage = review.getByRole('article', { name: /^Passage for/ })
+  const selection = review.getByRole('group', { name: 'Selected criterion' })
+  await selection.getByText('Delivered text', { exact: true }).waitFor()
+  await passage.getByText(first).waitFor()
+  await passage.getByRole('heading', { name: 'Exact passage suggested by the agent' }).waitFor()
+  assert.doesNotMatch(await passage.innerText(), /Compare the updated issue/)
+  await capture('passage')
+  await page.setViewportSize({ width: 320, height: 800 })
+  const sentence = criteria.getByText('C1 · ' + long, { exact: true })
+  assert.ok(await sentence.evaluate(el => {
+    const button = el.closest('button')
+    return el.getClientRects().length > 1 && button.scrollHeight <= button.clientHeight &&
+      button.scrollWidth <= button.clientWidth && el.getBoundingClientRect().bottom <= button.getBoundingClientRect().bottom
+  }))
+  await criteria.getByRole('button', { name: /C2 · Explain when/ }).press('Enter')
+  await passage.getByText(second).waitFor()
+  assert.equal(await passage.getByText(first).count(), 0)
+  assert.equal(await review.getByRole('button', { name: 'Passage · C2' }).getAttribute('aria-pressed'), 'true')
+  await capture('passage-mobile')
+  await review.getByRole('button', { name: 'Read full result' }).click()
+  await review.getByRole('heading', { name: 'Recover a draft' }).waitFor()
+  await review.getByText(first).waitFor()
+  await criteria.getByRole('button', { name: /C3 · Describe the fallback/ }).click()
+  await review.getByText('No unique passage for C3. Showing the full document.').waitFor()
+  assert.equal(await review.getByRole('button', { name: /^Passage ·/ }).count(), 0)
+  assert.equal(await passage.count(), 0)
+
+  const section = '## C1 · Preserve local changes\n' + first
+  task.status.run.document.artifact = section + '\n## Compare versions\n' + second
+  task.deliveryReview.criteria[0].passage = { source: 'heading', text: section }
+  delete task.deliveryReview.criteria[1].passage
+  await page.setViewportSize({ width: 768, height: 960 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.reload()
+  await passage.getByRole('heading', { name: 'Section marked by the author' }).waitFor()
+  await passage.getByText(first).waitFor()
+  assert.equal(await passage.getByText(second).count(), 0)
+  await capture('section-dark')
+
+  task.deliveryReview.digest = null
+  task.deliveryReview.unavailable = true
+  await page.reload()
+  await review.getByRole('alert').filter({ hasText: /Some evidence is unavailable/ }).waitFor()
+  assert.equal(await review.getByRole('button', { name: /^Passage ·|Read passage/ }).count(), 0)
+  assert.deepEqual(errors, [])
+})
+
 test('show a late discrepancy in a long report before opening the source', async (t) => {
   const { page, review, origin, capture, errors } = await setup(t)
   const url = origin + '/api/tasks/draft'
@@ -180,7 +249,7 @@ test('inspect a delivery, attach two captures, change criterion and request rewo
   await review.getByText('Review guide').click()
   assert.equal(await page.getByRole('combobox', { name: 'Decision' }).inputValue(), '')
   assert.ok(await button('Save evaluation').isDisabled())
-  await button(/Supporting evidence/).click()
+  await button(/^Criterion attachments/).click()
   await button('Add evidence').click()
   assert.equal(await page.getByLabel('Evidence type').inputValue(), 'screenshots')
   await page.getByLabel('Title', { exact: true }).fill('Review a changed issue before submitting')
@@ -208,14 +277,28 @@ test('inspect a delivery, attach two captures, change criterion and request rewo
   assert.ok(await button(/Enlarge after/).evaluate(el => document.activeElement === el))
   await page.setViewportSize({ width: 390, height: 850 })
   await capture('mobile')
-  await page.getByLabel('Acceptance criterion', { exact: false }).selectOption('C3')
-  await button(/Supporting evidence/).click()
+  const criteria = review.getByRole('list', { name: 'Evidence by criterion' })
+  const selected = review.getByRole('group', { name: 'Selected criterion' })
+  const images = criteria.getByRole('button', { name: /C1 · Compare UI screenshots before and after the change/ })
+  const latency = criteria.getByRole('button', { name: /C3 · Measure p95 latency for a changed issue/ })
+  await selected.getByText('Before and after images', { exact: true }).waitFor()
+  await latency.click()
+  assert.equal(await latency.getAttribute('aria-current'), 'true')
+  await selected.getByText('Comparable measurements', { exact: true }).waitFor()
+  assert.equal(await review.locator('.ev-shot').count(), 0)
+  assert.equal(await button(/^Criterion attachments 0$/).getAttribute('aria-pressed'), 'true')
   await button('Add evidence').click()
   assert.equal(await page.getByLabel('Evidence type').inputValue(), 'measurement')
   assert.ok(await button('Owner evaluation').isDisabled())
   await button('Cancel').click()
-  await page.getByLabel('Acceptance criterion', { exact: false }).selectOption('C2')
-  await button(/Supporting evidence/).click()
+  await button('Change criterion').click()
+  assert.ok(await latency.evaluate(el => el === document.activeElement))
+  await images.click()
+  assert.equal(await button(/^Criterion attachments 1$/).getAttribute('aria-pressed'), 'true')
+  assert.equal(await review.locator('.ev-shot').count(), 2)
+  await criteria.getByRole('button', { name: /C2 · Show the regression check for retaining edits after a pause/ }).click()
+  await selected.getByText('Test results', { exact: true }).waitFor()
+  await review.getByRole('heading', { name: 'Evidence for C2' }).waitFor()
   await text('No supporting material attached to this criterion.').waitFor()
   await button('Add evidence').click()
   assert.equal(await page.getByLabel('Evidence type').inputValue(), 'test')
@@ -246,6 +329,8 @@ test('inspect a delivery, attach two captures, change criterion and request rewo
   await page.setViewportSize({ width: 1280, height: 900 })
   await open('design')
   await text('Proposed tests · not run').waitFor()
+  await selected.getByText('Flow diagram', { exact: true }).waitFor()
+  await selected.getByText('Test results', { exact: true }).waitFor()
   await page.locator('.ev-flow li').filter({hasText: 'Compare revisions'}).waitFor()
   assert.doesNotMatch(await review.innerText(), /```flow/)
   await capture('design')
@@ -255,7 +340,7 @@ test('inspect a delivery, attach two captures, change criterion and request rewo
   assert.equal(await review.locator('ul li').count(), 3)
   await capture('guide')
   assert.equal(await button('Owner evaluation').count(), 0)
-  await button(/Supporting evidence/).click()
+  await button(/^Criterion attachments/).click()
   assert.equal(await button('Add evidence').count(), 0)
   await open('change')
   await review.locator('.ev-diff .added').first().waitFor()
@@ -301,7 +386,7 @@ test('inspect a delivery, attach two captures, change criterion and request rewo
   await text('PATCH dry-run · HTTP 403 · Denied').waitFor()
   await capture('ci')
   await open('speed')
-  await button(/Supporting evidence/).click()
+  await button(/^Criterion attachments/).click()
   await button('Add evidence').click()
   await page.getByLabel('Title', { exact: true }).fill('Latency at p95')
   await page.getByLabel('Before', { exact: true }).fill('100')
@@ -348,7 +433,7 @@ test('inspect inputs, run a local feature check and review the imported result',
   page.on('request', req => {
     if (req.url().endsWith('/evidence') && req.method() === 'POST') uploads.push(req.url())
   })
-  await button(/Supporting evidence/).click()
+  await button(/^Criterion attachments/).click()
   await button('Add evidence').click()
   await page.getByLabel('Evidence type').selectOption('lab')
   await page.getByLabel('Title', { exact: true }).fill('Issue changed during editing')
@@ -474,7 +559,7 @@ test('validate and display typed owner links without fetching the destination', 
     if (req.url() === endpoint + '/evidence' && req.method() === 'POST') uploads.push(req.url())
   })
   await page.setViewportSize({ width: 390, height: 850 })
-  await button(/Supporting evidence/).click()
+  await button(/^Criterion attachments/).click()
   const links = [
     ['github-actions-run', 'GitHub Actions run', 'https://github.com/example/project/actions/runs/12345678901'],
     ['github-issue', 'GitHub issue', 'https://github.com/example/project/issues/72'],

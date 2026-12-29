@@ -1,5 +1,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 
+import { t } from './locale.js'
+
 export async function api(path, body) {
   const options = { headers: { Accept: 'application/json' }, cache: 'no-store' }
   if (body !== undefined) {
@@ -87,7 +89,7 @@ export const duration = {
 }
 export const when = (value) =>
   value
-    ? new Intl.DateTimeFormat('en', {
+    ? new Intl.DateTimeFormat(t('en', 'pt-BR'), {
         month: 'short',
         day: 'numeric',
         hour: 'numeric',

@@ -4,7 +4,7 @@ The [local Studio pilot](../workspace/lab/codex_pilot.py) can turn a reviewed pr
 
 1. Enable lesson export with `--lessons` before confirming the plan. The setting is off by default and does not authorize a model call. Plans made with memory disabled stay ineligible.
 2. Inspect the successful delivery, including the selected source revision, proposed diff, original assertion failure and passing candidate check. Only an **accepted** evaluation by the local operator on that exact evidence permits a draft.
-3. Choose **Share a lesson → Prepare a Case draft**. Supply a new name, version and three short public statements covering the lesson, applicability and a counterexample. Opt in for this draft and select **Preview Case**.
+3. In **Curation → Deliveries**, open the accepted task and choose **Share a lesson → Prepare a Case draft**. Supply a new name, version and three short public statements covering the lesson, applicability and a counterexample. Opt in for this draft and select **Preview Case**.
 4. Inspect the JSON before choosing **Download draft**. Each public statement can contain up to 240 characters on one line. Keep private details out of these fields.
 
 The [exporter](../workspace/lab/pilot_lesson.py) compares the plan fingerprint, execution ID, input digests, skill instructions, checks and displayed patch with the recorded delivery. It recomputes Studio's evidence digest and rejects attachment references. Draft creation makes no network request, runs no code from the proposal and writes nothing to the catalog.

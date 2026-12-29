@@ -14,10 +14,15 @@ import {
   RotateCw,
   Search,
   SquarePen,
-  Timer,
+  Plus,
+  X,
+  GitPullRequest,
+  ClipboardCheck,
 } from 'lucide-vue-next'
 import { api, useAction, when, taskTitle, taskLink, catalogLink, label, validSourceRevision } from './shared.js'
 import Status from './Status.vue'
+import { t as tr } from './locale.js'
+import { workType } from './taskTypes.js'
 import DraftSource from './DraftSource.vue'
 
 const props = defineProps({ session: Object, source: String })
@@ -34,6 +39,15 @@ const tasks = ref([]),
   action = ref('')
 const { busy, error, act } = useAction()
 const key = crypto.randomUUID()
+const composing = ref(false)
+const showNew = computed(() => documents.value && !!props.session.codexScope && props.session.author)
+const showComposer = computed(() => !showNew.value || composing.value)
+const filters = computed(() => ({ All: tr('All','Todas'), Mine: tr('Mine','Minhas'), 'My actions': tr('My actions','A fazer') }))
+const nextLabel = computed(() => ({
+  answer: tr(actions.answer,'Responder'), confirm: tr(actions.confirm,'Revisar pedido'),
+  block: tr(actions.block,'Ver bloqueio'), plan: tr(actions.plan,'Revisar plano'),
+  evaluate: tr(actions.evaluate,'Avaliar entrega'),
+}))
 const title = (task) => taskTitle(task.request) || task.name
 const hasOwner = computed(() => typeof props.session.owner === 'string' && !!props.session.owner.trim())
 const mine = (task) => hasOwner.value && task.owner === props.session.owner
@@ -90,6 +104,8 @@ const canStart = computed(() => props.session.author && !busy.value && !tooLong.
   (!props.source || (sourceReady.value && !needsReview.value)))
 
 function profileIcon(spec) {
+  if (spec.capabilities?.includes('code.revise')) return CodeXml
+  if (spec.capabilities?.includes('docs.write')) return FileText
   if (spec.settings?.role === 'Elicitation') return MessageSquareText
   if (spec.capabilities?.includes('engineering.deliver')) return CodeXml
   if (spec.capabilities?.includes('ci.read-report')) return ChartNoAxesColumn
@@ -109,10 +125,10 @@ async function readSource() {
   currentSource.value = null
   const activity = await api('activity?item=' + encodeURIComponent(props.source))
   const item = activity.find((e) => e.id === props.source)
-  if (!item) throw Error('This source item is unavailable.')
+  if (!item) throw Error(tr('This source item is unavailable.','A atividade não está disponível.'))
   const scope = props.session.codexPilot && props.session.codexScope
   if (scope && (item.kind !== scope.kind || item.source_key !== scope.key || item.project !== scope.project))
-    throw Error('Choose the selected pilot item in Activity.')
+    throw Error(tr('Choose the selected pilot item in Activity.','Escolha a atividade autorizada na aba Atividades.'))
   currentSource.value = item
   // Only the first import seeds the editor. A refreshed item is a comparison, even after a pause.
   if (!draftSource.value) {
@@ -157,12 +173,31 @@ function start() {
 </script>
 <template>
   <header class="page-title studio-title">
-    <h1>Task studio</h1>
-    <a v-if="session.readTasks !== false" class="text-link" href="#/usage">
-      <ChartNoAxesColumn :size="17" />Usage metrics<ArrowRight :size="14" />
+    <h1>{{ tr('Task studio','Tarefas') }}</h1>
+    <button v-if="showNew" type="button" class="btn" :class="{primary:!composing}" @click="composing=!composing"
+      :aria-expanded="composing" aria-controls="task-choices">
+      <component :is="composing?X:Plus" :size="18" />{{ composing ? tr('Close','Fechar') : request.trim() ? tr('Resume draft','Retomar rascunho') : tr('New task','Nova tarefa') }}
+    </button>
+    <a v-else-if="session.readTasks !== false" class="text-link" href="#/usage">
+      <ChartNoAxesColumn :size="17" />{{ tr('Usage metrics','Consumo') }}<ArrowRight :size="14" />
     </a>
   </header>
-  <div class="studio-grid">
+  <div v-if="showNew" id="task-choices" class="entry-points" v-show="composing">
+    <a href="#/activity">
+      <span class="choice-icon"><GitPullRequest :size="23" /></span><span>
+        <b>{{ tr('Code change','Alteração de código') }} <ArrowRight :size="16" /></b>
+        <small>{{ tr('Choose a repository activity. Compare the patch and the test result.', 'Escolha uma atividade do repositório. Compare a alteração e o resultado do teste.') }}</small>
+        <small v-if="session.codexRunEnabled===false" class="plan-only">{{ tr('Planning only · the run was used','Somente planejamento · execução já utilizada') }}</small>
+      </span>
+    </a>
+    <button type="button" @click="editor?.focus()">
+      <span class="choice-icon"><FileText :size="23" /></span><span>
+        <b>{{ tr('Document or analysis','Documento ou análise') }} <ArrowRight :size="16" /></b>
+        <small>{{ tr('Use the request below. Compare the resulting text with the supplied materials.', 'Descreva o pedido abaixo. Confira o texto entregue com os materiais fornecidos.') }}</small>
+      </span>
+    </button>
+  </div>
+  <div class="studio-grid" :class="{overview: showNew && !composing}">
     <div>
       <section v-if="session.localCodexReview" class="composer batch-overview">
         <h2>Local Codex batch</h2>
@@ -175,16 +210,16 @@ function start() {
         <p v-if="session.codexRunEnabled === false" class="notice">Plan only · No Codex run is available in this session.</p>
         <a class="btn primary" href="#/activity">Open activity <ArrowRight :size="16" aria-hidden="true" /></a>
       </section>
-      <form v-else class="composer" @submit.prevent="start">
+      <form v-else v-show="showComposer" class="composer" @submit.prevent="start">
         <label class="composer-title" for="task-request">
-          <SquarePen :size="20" />What needs doing?
+          <SquarePen :size="20" />{{ documents ? tr('What should the document cover?','O que o documento precisa abordar?') : tr('What needs doing?','O que precisa ser feito?') }}
         </label>
         <DraftSource v-if="draftSource" :draft="draftSource" :current="currentSource"
           :busy="busy" :ready="sourceReady" :review="needsReview"
           @refresh="act(readSource)" @use-current="useCurrentRevision" />
-        <p v-if="documents" class="meta">Ask for a document, analysis or procedure. Define how to check it, then review the plan before sending it to Codex.</p>
-        <p v-else-if="session.codexPilot" class="meta">Starting a task opens a conversation. Review the plan before sending anything to Codex.</p>
-        <span v-if="draftSource" class="draft-label">Your draft</span>
+        <p v-if="documents && !showNew" class="meta">{{ tr('Ask for a document, analysis or procedure. Define how to check it, then review the plan before sending it to Codex.','Peça um documento, uma análise ou um procedimento. Defina como conferir o resultado e revise o plano antes da execução.') }}</p>
+        <p v-else-if="session.codexPilot && !documents" class="meta">{{ tr('Starting a task opens a conversation. Review the plan before sending anything to Codex.','Ao criar a tarefa, você poderá esclarecer o pedido e revisar o plano antes de executar.') }}</p>
+        <span v-if="draftSource" class="draft-label">{{ tr('Your draft','Seu pedido') }}</span>
         <textarea
           id="task-request"
           ref="editor"
@@ -193,20 +228,20 @@ function start() {
           v-model="request"
           :maxlength="requestLimit"
           :rows="draftSource ? 5 : 3"
-          placeholder="Describe the outcome and how to verify it…"
+          :placeholder="tr('Describe the outcome and how to verify it…','Descreva o resultado e como conferi-lo…')"
           :disabled="!session.author || missingSource"
           aria-keyshortcuts="Control+Enter Meta+Enter"
           required
           @keydown.ctrl.enter.prevent="start"
           @keydown.meta.enter.prevent="start"
         ></textarea>
-        <p v-if="tooLong" role="alert" id="request-length" class="error">Shorten the imported text to 1,500 characters to start.</p>
+        <p v-if="tooLong" role="alert" id="request-length" class="error">{{ tr('Shorten the imported text to 1,500 characters to start.','Resuma o texto importado em até 1.500 caracteres.') }}</p>
         <div class="composer-bottom">
-          <a v-if="!source && (!session.codexPilot || session.codexScope !== null)" href="#/activity"><Paperclip :size="16" /> Import activity</a>
+          <a v-if="!showNew && !source && (!session.codexPilot || session.codexScope !== null)" href="#/activity"><Paperclip :size="16" /> {{ tr('Import activity','Importar atividade') }}</a>
           <small v-if="request.length >= requestLimit * .9">{{ request.length }} / {{ requestLimit }}</small>
           <small v-else class="shortcut">Ctrl or ⌘ + Enter</small>
-          <button class="btn primary" :disabled="!canStart" title="Start a task (Ctrl or ⌘ + Enter)">
-            Start a task <ArrowRight :size="16" />
+          <button class="btn primary" :disabled="!canStart" :title="tr('Start a task (Ctrl or ⌘ + Enter)','Criar tarefa (Ctrl ou ⌘ + Enter)')">
+            {{ tr('Start a task','Criar tarefa') }} <ArrowRight :size="16" />
           </button>
         </div>
         <ExperienceSearch v-if="session.experienceSearch" :request="request" :local="session.codexPilot" />
@@ -214,66 +249,69 @@ function start() {
           You can’t create tasks in this project. <a v-if="!session.codexPilot" href="#/permissions">Check project access</a>
         </p>
       </form>
-      <p v-if="busy && missingSource" class="notice" role="status">Loading activity…</p>
+      <p v-if="busy && missingSource" class="notice" role="status">{{ tr('Loading activity…','Carregando atividade…') }}</p>
       <p v-if="error" class="error" role="alert">
         {{ error }}
-        <button v-if="!loaded || missingSource" class="text-btn" @click="act(refresh)">Try again</button>
-        <a v-if="missingSource" href="#/activity">View activity</a>
+        <button v-if="!loaded || missingSource" class="text-btn" @click="act(refresh)">{{ tr('Try again','Tentar novamente') }}</button>
+        <a v-if="missingSource" href="#/activity">{{ tr('View activity','Ver atividade') }}</a>
       </p>
       <section class="section project-tasks" aria-labelledby="project-tasks">
         <div class="section-header">
-          <h2 id="project-tasks">Project tasks</h2>
+          <h2 id="project-tasks">{{ tr('Project tasks', 'Neste projeto') }}</h2>
           <label class="search">
             <Search :size="16" />
-            <input v-model="query" aria-label="Search tasks" type="search" placeholder="Search tasks" />
+            <input v-model="query" :aria-label="tr('Search tasks','Buscar tarefas')" type="search" :placeholder="tr('Search tasks','Buscar tarefas')" />
           </label>
-          <button class="icon" aria-label="Refresh tasks" title="Refresh tasks" :disabled="busy" @click="act(refresh)">
+          <button class="icon" :aria-label="tr('Refresh tasks','Atualizar tarefas')" :title="tr('Refresh tasks','Atualizar tarefas')" :disabled="busy" @click="act(refresh)">
             <RotateCw :size="16" />
           </button>
         </div>
-        <div class="filters" role="group" aria-label="Filter tasks">
+        <div class="filters" role="group" :aria-label="tr('Filter tasks','Filtrar tarefas')">
           <button
             v-for="(items, name) in groups.views"
             :key="name"
             :aria-pressed="filter === name"
             @click="selectView(name)"
           >
-            {{ name }}
+            {{ filters[name] }}
             <span v-if="loaded" class="count" :class="{ pending: name === 'My actions' && items.length }">
               {{ items.length }}
             </span>
           </button>
-          <select v-if="inQueue" v-model="action" aria-label="Filter by action">
-            <option value="">All actions</option>
+          <select v-if="inQueue" v-model="action" :aria-label="tr('Filter by action','Filtrar por ação')">
+            <option value="">{{ tr('All actions','Todas as ações') }}</option>
             <option v-for="(text, key) in actions" :key="key" :value="key">
-              {{ text }} ({{ groups.queue[key].length }})
+              {{ nextLabel[key] }} ({{ groups.queue[key].length }})
             </option>
           </select>
         </div>
         <div class="task-list">
-          <p v-if="!loaded" role="status">{{ busy ? 'Loading tasks…' : 'Tasks unavailable.' }}</p>
+          <p v-if="!loaded" role="status">{{ busy ? tr('Loading tasks…','Buscando tarefas…') : tr('Tasks unavailable.','Tarefas indisponíveis.') }}</p>
           <p v-else-if="!visible.length" class="empty" role="status">
-            <template v-if="query.trim()">No matching tasks in this view.</template>
-            <template v-else-if="inQueue">{{ action ? 'No tasks need this action.' : 'No tasks need your attention.' }}</template>
-            <template v-else>No tasks in this view.</template>
+            <template v-if="query.trim()">{{ tr('No matching tasks in this view.','Nenhuma tarefa encontrada.') }}</template>
+            <template v-else-if="inQueue">{{ action ? tr('No tasks need this action.','Nenhuma tarefa requer essa ação.') : tr('No tasks need your attention.','Tudo em dia.') }}</template>
+            <template v-else>{{ tr('No tasks in this view.','Nenhuma tarefa aqui.') }}</template>
             <button v-if="query || filter !== 'All'" class="text-btn" @click="clearFilters">
-              Clear filters
+              {{ tr('Clear filters','Limpar filtros') }}
             </button>
           </p>
           <a v-for="{ task: t, next } in visible" :key="t.name" :href="taskLink(t.name)" class="task-row">
-            <component :is="t.scheduled ? Timer : t.origin ? Paperclip : FileText" :size="18" class="task-icon" />
+            <span class="task-glyph" :class="{actionable:next}"><component :is="workType(t).icon" :size="22" /></span>
             <span class="row-body">
               <strong>{{ title(t) }}</strong>
               <small>
-                {{ mine(t) && !session.codexPilot ? 'You' : t.owner }} · {{ when(t.created) }}
-                <template v-if="t.scheduled"> · Scheduled</template>
+                {{ workType(t).label }} · {{ mine(t) ? tr('You','Você') : t.owner }} · {{ when(t.created) }}
+                <template v-if="t.scheduled"> · {{ tr('Scheduled','Agendada') }}</template>
               </small>
             </span>
             <span class="task-state">
-              <span v-if="t.phase === 'Planned' && t.planReady !== true" class="status">Planned</span>
-              <span v-else-if="t.phase === 'Succeeded' && t.hasRun && t.accepted == null" class="status">Awaiting review</span>
+              <span v-if="t.phase === 'Planned' && t.planReady !== true" class="status">{{ tr('Planned','Planejada') }}</span>
+              <span v-else-if="t.phase === 'Succeeded' && t.hasRun && t.accepted == null" class="status pending-review"><ClipboardCheck :size="15" />{{ tr('Awaiting review','Aguardando avaliação') }}</span>
+              <span class="status" v-else-if="t.accepted" :class="{approved:t.accepted==='accepted'}">
+                {{ t.accepted==='accepted' ? tr('Accepted','Aceita') : tr('Changes requested','Ajustes solicitados') }}
+              </span>
               <Status v-else :value="t.phase" />
-              <span v-if="next" class="next-action">{{ actions[next] }}</span>
+              <span v-if="next" class="next-action">{{ nextLabel[next] }}</span>
             </span>
             <ChevronRight :size="16" class="row-arrow" />
           </a>
@@ -282,23 +320,23 @@ function start() {
     </div>
     <aside class="profile-panel" aria-labelledby="agents-heading">
       <div class="section-header">
-        <h2 id="agents-heading">{{ session.localCodexReview ? 'Batch agents' : session.codexPilot ? 'Local profiles' : 'Project agents' }}</h2>
+        <h2 id="agents-heading">{{ session.localCodexReview ? tr('Batch agents','Agentes do lote') : session.codexPilot ? tr('Local profiles','Agentes disponíveis') : tr('Project agents','Agentes do projeto') }}</h2>
         <span v-if="loaded" class="count">{{ profiles.length }}</span>
       </div>
-      <p v-if="!loaded" role="status">{{ busy ? 'Loading agents…' : 'Agents unavailable.' }}</p>
-      <p v-else-if="!profiles.length">No enabled agents in this project.</p>
+      <p v-if="!loaded" role="status">{{ busy ? tr('Loading agents…','Buscando agentes…') : tr('Agents unavailable.','Agentes indisponíveis.') }}</p>
+      <p v-else-if="!profiles.length">{{ tr('No enabled agents in this project.','Nenhum agente habilitado neste projeto.') }}</p>
       <a v-for="e in profiles" :key="e.name" class="profile-link" :href="catalogLink(e.name)">
         <span class="agent-icon"><component :is="profileIcon(e.spec)" :size="19" /></span>
         <span>
-          <strong>{{ label(e) }}</strong>
+          <strong>{{ e.name==='codex-patch-author'?tr(label(e),'Agente de código'):e.name==='codex-document-author'?tr(label(e),'Autor de documentos'):label(e) }}</strong>
           <small>
-            {{ e.spec.settings?.role || e.spec.category }}
+            {{ e.spec.category==='Agent' && !e.spec.settings?.role ? tr('Agent','Agente') : e.spec.settings?.role || e.spec.category }}
             <template v-if="e.spec.version"> · {{ e.spec.version }}</template>
           </small>
         </span>
         <ChevronRight :size="15" />
       </a>
-      <a class="text-link" href="#/catalog">Explore catalog <ArrowRight :size="16" /></a>
+      <a class="text-link" href="#/catalog">{{ tr('Explore catalog','Explorar catálogo') }} <ArrowRight :size="16" /></a>
     </aside>
   </div>
 </template>

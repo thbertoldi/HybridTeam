@@ -1,8 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
-  <path fill="#A698FF" d="M2 10Q2 8 4 7l7-4q2-1 2 1.5v13.3l6-3.47v12.5L4 35.5q-2 1.15-2-1.15Z"/>
-  <path fill="#6F5CDB" d="M2 24.15 13 10v7.8Z"/>
-  <g transform="rotate(180 20 20)">
-    <path fill="#5CE2C8" d="M2 10Q2 8 4 7l7-4q2-1 2 1.5v13.3l6-3.47v12.5L4 35.5q-2 1.15-2-1.15Z"/>
-    <path fill="#30AB9A" d="M2 24.15 13 10v7.8Z"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <linearGradient id="a" x1="6" y1="8" x2="43" y2="39" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#42dbc0"/><stop offset=".48" stop-color="#169cbb"/><stop offset="1" stop-color="#4754fc"/>
+    </linearGradient>
+    <linearGradient id="b" x1="2" y1="10" x2="30" y2="42" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#529ffe"/><stop offset="1" stop-color="#373acc"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M44 11.5a21 21 0 1 0 0 25l-8.2-6a10.8 10.8 0 1 1 0-13z"/>
+  <path fill="url(#b)" d="M23.5 4.6C12 6.2 3 16.2 3 27a17 17 0 0 0 17 17c7.8 0 13-5.2 17.5-12.2L29 26.3c-3 5.5-6.6 8.6-10.4 7.6-9.6-2.5-9.2-17.5 4.9-29.3Z"/>
+  <circle cx="29" cy="22" r="5.5" fill="#28beaa"/>
 </svg>

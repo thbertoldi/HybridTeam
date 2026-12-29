@@ -1,8 +1,10 @@
-# HybridTeam product roadmap
+# Clear to Humans product roadmap
 
 **A developer describes the outcome once. The team can reuse what it learned, and the project controls who may act on that knowledge.** The long-term goal is a human-confirmed brief followed by autonomous planning, execution, verification and curation wherever the project allows it. An operator can inspect, stop or revoke that delegation.
 
 HybridTeam can coordinate two local Codex proposals for its own code. The [next implementation guide](next-steps.md) proposes a bounded tool call and a separate test of whether a reviewed lesson helps someone deliver a change to HybridTeam. In parallel, evaluate a deployment that can operate without Rancher. The first participating team can come from any organization. [Current capabilities](capabilities.md) and [architecture](architecture.md) describe what runs today.
+
+The current product question is whether the owner can assess an agent's delivery with [less active supervision at comparable quality](product.md#how-we-assess-a-product-change). The Studio pilot pairs one code change with its regression result and lets a reviewer follow a document criterion to an exact excerpt. These are starting points for that comparison. Defer multi-agent decomposition until a task needs a different execution environment, authority or independent check. Keep the owner's request and final decision intact when splitting work.
 
 | Order | Outcome | Evidence that unlocks the next step |
 | --- | --- | --- |

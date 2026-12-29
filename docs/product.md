@@ -1,10 +1,16 @@
-# HybridTeam and the execution platform
+# Clear to Humans and the execution platform
 
-HybridTeam aims to let an organization complete more work without a proportional increase in human supervision. The unit of work is a task. The owner specifies the outcome, agrees on evidence and authorizes an agent configuration. The review starts with what the agent delivered, what an independent source confirms and which claims still need a decision. A reviewer can open the underlying document, test, patch or runtime record when needed.
+Clear to Humans aims to let an organization complete more work without a proportional increase in human supervision. The unit of work is a task. The owner specifies the outcome, agrees on evidence and authorizes an agent configuration. The review starts with what the agent delivered, what an independent source confirms and which claims still need a decision. A reviewer can open the underlying document, test, patch or runtime record when needed.
 
 For example, an author summarized a bilingual search comparison in the local Studio. Its first guide attributed an irrelevant suggestion to a request that should have received no result. The underlying records showed a correct result accompanied by an irrelevant second suggestion. Both methods had stayed silent on all eight requests without targets. The distinction changes what a team should fix. A second task corrected the guide using the supplied records. A [learning proposal](codex-learning.md) turned this observation into a draft procedure for scoring expected matches, extra suggestions and silence separately.
 
 The author and learning turns ran through the [local pilot](studio-codex.md). A reviewer found the error by reading the original evidence. A separate decision on the delivery and on the proposed revision still determines eligibility for reuse. Measure [active review time and total cost per accepted delivery](delivery-cost.md), including rework and missed errors, to test the benefit.
+
+## How we assess a product change
+
+Follow one task from its source to the owner's decision. A product change should let the owner answer three questions in their own words. What changed? Which observation supports the claim? What remains uncertain? The person responsible for the overall change reviews the integrated experience, including error recovery and a narrow screen. Design and engineering can work in parallel on the same task.
+
+For a test of supervision, compare equivalent tasks with the current workflow and with Studio. Counterbalance the order. Record active review time, rework and known defects missed in each condition. A faster decision that overlooks more defects is a reason to revisit the design. Record whether the next task actually used a reviewed lesson separately.
 
 ## A task from the developer's perspective
 

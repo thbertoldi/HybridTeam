@@ -1,9 +1,9 @@
 <script setup>
 import { computed } from 'vue'
-import { ArrowDown, CircleAlert, Files, Search } from 'lucide-vue-next'
+import { CircleAlert, Files, Search } from 'lucide-vue-next'
 
 const props = defineProps({
-  task: Object, selected: String, disabled: Boolean, regression: Object,
+  task: Object, selected: String, disabled: Boolean, regression: Object, matchedDocument: Boolean,
 })
 defineEmits(['inspect'])
 const report = computed(() => props.task.deliveryReview)
@@ -12,7 +12,7 @@ const contract = computed(() => props.task.status.plan?.deliveryContract)
 const outcome = computed(() => contract.value?.objective || props.task.spec.brief?.outcome)
 const model = computed(() => props.task.status.plan?.components?.find(c => c.category === 'Model'))
 const original = computed(() => run.value?.checks?.find(c => c.label === 'Original · ' + props.task.status.plan?.check?.module))
-const documentChecked = computed(() => report.value.digest && run.value?.document?.artifact &&
+const documentChecked = computed(() => props.matchedDocument &&
   ['Confirmed inputs', 'Document format', 'Saved proposal'].every(label =>
     run.value?.checks?.some(c => c.label === label && c.passed === true)))
 const failed = computed(() => run.value?.checks?.filter(check => check.passed === false) || [])
@@ -23,11 +23,12 @@ const verifiers = {
 }
 const rows = computed(() => report.value.criteria.map(criterion => {
   const signal = criterion.signal || { kind: 'unavailable' }
-  const item = report.value.items.find(entry => entry.id === signal.item)
+  const item = report.value.items.find(entry => entry.criterion === criterion.id && entry.id === signal.item)
   const kind = signal.kind === 'missing' && props.regression ? 'regression'
     : signal.kind === 'missing' && documentChecked.value ? 'document' : signal.kind
   const comparison = item?.content.kind === 'test' ? excerpts(item.content) : null
-  return { criterion, item, kind, comparison, rank: states[kind][0] }
+  const [view, source] = inspection(criterion, kind, item)
+  return { criterion, item, kind, view, source, comparison, rank: states[kind][0] }
 }).sort((a, b) => a.rank - b.rank))
 
 // Order exceptions first while keeping the original criterion numbers for cross-reference.
@@ -66,21 +67,19 @@ function excerpts({ expected, observed }) {
   }
   return [part('Expected', a), part('Observed', b)]
 }
-function source(row) {
-  if (row.kind === 'document') return 'Read document'
-  if (row.kind === 'regression') return 'Runtime'
-  if (row.kind === 'unavailable') return 'Receipt'
-  if (!row.item) return 'Inspect gap'
-  if (row.item.runner) return 'Evidence Runner'
-  if (row.item.content.kind === 'lab') return 'Owner import'
-  if (row.item.content.kind === 'test') return 'Owner report'
-  return 'Owner attachment'
-}
-function target(row) {
-  if (row.kind === 'document') return 'result'
-  if (row.kind === 'regression') return 'checks'
-  if (row.kind === 'unavailable') return 'source'
-  return 'support'
+function inspection(criterion, kind, item) {
+  if (kind === 'unavailable') return ['source', 'Receipt']
+  if (kind === 'regression') return ['checks', 'Runtime']
+  if (!item) {
+    if (props.matchedDocument && criterion.passage?.text) return ['passage', 'Read passage']
+    if (kind === 'document' || (props.matchedDocument && criterion.expected?.includes('document')))
+      return ['result', 'Read document']
+    return ['support', 'Inspect gap']
+  }
+  if (item.runner) return ['support', 'Evidence Runner']
+  if (item.content.kind === 'lab') return ['support', 'Owner import']
+  if (item.content.kind === 'test') return ['support', 'Owner report']
+  return ['support', 'Owner attachment']
 }
 </script>
 
@@ -92,7 +91,7 @@ function target(row) {
     </div>
     <div class="ev-context">
       <button type="button" :disabled="disabled" @click="$emit('inspect', 'result')">
-        Agent claims <ArrowDown :size="15" aria-hidden="true" />
+        Agent claims
       </button>
       <span v-if="run.missingInput">The agent requested more input.</span>
       <span v-else-if="run.document?.summary">{{ run.document.summary }}</span>
@@ -101,7 +100,7 @@ function target(row) {
     </div>
     <div v-if="regression || documentChecked" class="ev-context">
       <button type="button" :disabled="disabled" @click="$emit('inspect', 'checks')">
-        Verification <ArrowDown :size="15" aria-hidden="true" />
+        Verification
       </button>
       <span v-if="documentChecked">The returned text matches the saved copy. Format and inputs were checked. The content still needs independent review.</span>
       <span v-else-if="original?.passed === true && original.observed === 'Assertion failed' && regression.passed === true">
@@ -110,11 +109,11 @@ function target(row) {
       <span v-else>Candidate check · {{ regression.passed === true ? 'Passed' : regression.passed === false ? 'Failed' : 'Unknown' }}. Check the baseline before judging the change.</span>
     </div>
     <div v-if="run.document?.limits?.length" class="ev-context">
-      <button type="button" :disabled="disabled" @click="$emit('inspect', 'result')">Limits <ArrowDown :size="15" aria-hidden="true" /></button>
+      <button type="button" :disabled="disabled" @click="$emit('inspect', 'result')">Limits</button>
       <span>{{ run.document.limits[0] }}</span>
     </div>
     <div v-if="run.model" class="ev-context">
-      <button type="button" :disabled="disabled" @click="$emit('inspect', 'source')">Execution <ArrowDown :size="15" aria-hidden="true" /></button>
+      <button type="button" :disabled="disabled" @click="$emit('inspect', 'source')">Execution</button>
       <span>{{ run.agent || task.status.plan?.agent }} · {{ run.modelProvider || 'Provider unknown' }} · {{ run.model }}
         <template v-if="model?.settings?.effort"> · {{ model.settings.effort }} effort</template>
         <template v-if="run.modelSource === 'requested'"> · Requested model, provider routing unverified</template>
@@ -122,7 +121,7 @@ function target(row) {
     </div>
     <div v-if="failed.length || responses.length" class="ev-context">
       <button type="button" :disabled="disabled" @click="$emit('inspect', 'checks')">
-        Runtime <ArrowDown :size="15" aria-hidden="true" />
+        Runtime
       </button>
       <span>
         <strong v-if="failed.length" class="ev-runtime-failure">Failed check · {{ failed[0].label }}{{ failed.length > 1 ? ' (+' + (failed.length - 1) + ')' : '' }}</strong>
@@ -131,21 +130,19 @@ function target(row) {
     </div>
     <div v-if="mismatch" class="ev-context">
       <button type="button" :disabled="disabled" @click="$emit('inspect', 'inputs')">
-        Inspect input <ArrowDown :size="15" aria-hidden="true" />
+        Inspect input
       </button>
       <strong class="ev-runtime-failure">An input differs from the execution receipt.</strong>
     </div>
+    <h3 v-if="rows.length" class="ev-criteria-title">{{ rows.length > 1 ? 'Choose a criterion' : 'Acceptance criterion' }}</h3>
     <ol v-if="rows.length" class="ev-priorities" aria-label="Evidence by criterion">
       <li v-for="row in rows" :key="row.criterion.id">
-        <button type="button" :disabled="disabled" :aria-current="selected === row.criterion.id ? 'true' : undefined"
+        <button :id="'review-criterion-' + row.criterion.id" type="button" :disabled="disabled"
+          :aria-current="selected === row.criterion.id ? 'true' : undefined"
           :class="{ current: selected === row.criterion.id }"
-          @click="$emit('inspect', target(row), row.criterion.id, row.item?.id)">
-          <span class="ev-signal" :class="['priority-' + row.rank]">
-            <component :is="row.rank === 0 ? CircleAlert : row.rank === 1 ? Search : Files" :size="16" aria-hidden="true" />
-            {{ states[row.kind][1] }}
-          </span>
-          <span>
-            <strong>{{ row.criterion.id }} · {{ row.criterion.text }}</strong>
+          @click="$emit('inspect', row.view, row.criterion.id, row.item?.id)">
+          <span class="ev-criterion">
+            <strong :id="'review-text-' + row.criterion.id">{{ row.criterion.id }} · {{ row.criterion.text }}</strong>
             <span v-if="row.comparison" class="ev-comparison">
               <span v-for="part in row.comparison" :key="part.label">
                 <b>{{ part.label }}</b> <span class="ev-excerpt">{{ part.prefix }}<mark v-if="part.difference">{{ part.difference }}</mark>{{ part.suffix }}</span>
@@ -159,12 +156,16 @@ function target(row) {
             <span v-else-if="row.kind === 'links-only'" class="ev-comparison">Open the source to check the result.</span>
             <span v-else-if="row.item" class="ev-comparison">Attached · {{ row.item.title }}</span>
           </span>
-          <span class="ev-inspect">{{ source(row) }} <ArrowDown :size="15" aria-hidden="true" /></span>
+          <span class="ev-signal" :class="['priority-' + row.rank]">
+            <component :is="row.rank === 0 ? CircleAlert : row.rank === 1 ? Search : Files" :size="16" aria-hidden="true" />
+            {{ states[row.kind][1] }}
+          </span>
+          <span class="ev-inspect">{{ row.source }}</span>
         </button>
       </li>
     </ol>
     <p v-if="task.status.evaluation" class="ev-muted">Owner decision · {{ task.status.evaluation.verdict }} · {{ task.status.evaluation.by }}</p>
-    <p v-else class="ev-muted">Owner decision pending. Compare the sources and decide whether to accept the delivery or request changes. Reuse requires a separate review.</p>
+    <p v-else class="ev-muted">Owner decision pending. Compare the sources before accepting or requesting changes. Reuse requires a separate review.</p>
   </section>
 
   <details v-if="contract" class="ev-contract" :open="!run">

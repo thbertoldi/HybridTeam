@@ -1,0 +1,152 @@
+.curation {
+  --cur-line: color-mix(in srgb, var(--border) 46%, var(--line));
+  container-type: inline-size;
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.cur-header, .cur-section, .cur-tabs, .cur-row, .cur-footer, .cur-icon, .cur-status, .cur-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.cur-header { flex-wrap: wrap; gap: 10px; margin-bottom: 24px }
+.cur-header h1 { font-size: clamp(1.6rem, 2.15vw, 2.1rem); line-height: 1.2 }
+.cur-header:focus { outline: none }
+.cur-header h1, .cur-header .text-btn { margin-right: auto }
+.cur-header .text-btn { padding-inline-start: 0 }
+.cur-header .refresh { color: var(--muted); background: var(--surface); border: 1px solid var(--cur-line); border-radius: 12px; width: 44px; height: 44px }
+.cur-header .refresh:hover { color: var(--accent); background: var(--accent-soft) }
+.curation .btn { min-height: 44px; border-radius: 12px; line-height: 1.35; white-space: normal }
+.curation :is(.btn, .cur-row, .cur-tabs button, .kind-select label) { transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s }
+.cur-tabs {
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 5px;
+  border-radius: 16px;
+  border: 1px solid var(--cur-line);
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  box-shadow: var(--shadow);
+}
+.cur-tabs button {
+  flex: 1 1 auto;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 9px 12px;
+  min-height: 44px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 640;
+  font-size: .915rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.cur-tabs button:hover { color: var(--ink); background: var(--subtle) }
+.cur-tabs button[aria-current] {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.cur-tabs button span { padding: 2px 7px; font-size: .78rem; border-radius: 9px; font-variant-numeric: tabular-nums; background: var(--subtle) }
+.cur-tabs button[aria-current] span { color: white; background: var(--primary) }
+.cur-section { justify-content: space-between; flex-wrap: wrap; min-height: 42px; margin: 26px 0 12px }
+.cur-section h2 { font-size: clamp(1.2rem, 2.2vw, 1.45rem); letter-spacing: -.035em }
+.cur-intro, .cur-hint { font-size: .925rem; color: var(--muted); line-height: 1.55 }
+.cur-intro { margin: -6px 0 18px }
+.cur-search { padding: 9px 13px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: 12px; max-width: 100% }
+.cur-search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px }
+.cur-search input { border: 0; outline: none; font-size: .95rem; background: transparent; min-width: 0; color: var(--ink) }
+.cur-sheet {
+  min-width: 0;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid var(--cur-line);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+}
+.cur-row {
+  width: 100%;
+  border: 0;
+  text-align: left;
+  background: transparent;
+  line-height: 1.42;
+  gap: 16px;
+  padding: 19px 22px;
+  color: var(--ink);
+}
+.cur-row + .cur-row { border-top: 1px solid var(--cur-line) }
+.cur-row:first-child { border-top-left-radius: 17px; border-top-right-radius: 17px }
+.cur-row:last-child { border-bottom-left-radius: 17px; border-bottom-right-radius: 17px }
+:is(a,button).cur-row:hover { background: color-mix(in srgb, var(--accent-soft) 60%, var(--surface)); text-decoration: none }
+.cur-row > svg:last-child { color: var(--muted) }
+.cur-icon { border-radius: 13px; flex: 0 0 44px; height: 44px; justify-content: center; color: var(--accent); background: var(--accent-soft) }
+.cur-icon.note { color: var(--success); background: var(--success-soft) }
+.cur-info { flex: 1; min-width: 0; display: grid; gap: 4px }
+.cur-info strong, .cur-info .profile-link { display: inline; padding: 0; font-weight: 660; letter-spacing: -.016em; font-size: 1.02rem; color: var(--ink) }
+.cur-info .profile-link:hover, .cur-info .profile-link svg { color: var(--accent) }
+.cur-info small, .cur-row > small { color: var(--muted); font-size: .86rem; font-weight: 500 }
+.cur-status {
+  max-width: 100%; width: fit-content; gap: 6px; font-size: .815rem; font-weight: 640; border-radius: 9px;
+  color: var(--warning); background: var(--warning-soft); padding: 6px 10px;
+}
+.cur-status.available { color: var(--success); background: var(--success-soft) }
+.cur-empty {
+  display: grid; justify-items: center; align-content: center; gap: 12px;
+  padding: clamp(26px, 5vw, 62px) 20px;
+  background: radial-gradient(ellipse at 50% 0, color-mix(in srgb, var(--accent-soft) 75%, transparent), transparent 65%);
+  text-align: center; border-radius: 17px;
+}
+.cur-emblem {
+  display: grid; place-items: center; width: 68px; height: 64px; border-radius: 18px; margin-bottom: 6px;
+  color: var(--accent); background: var(--surface); border: 1px solid var(--cur-line);
+  box-shadow: 0 6px 15px color-mix(in srgb, var(--accent) 10%, transparent), -6px -5px var(--success-soft);
+}
+.cur-empty h3 { font-size: 1.16rem; letter-spacing: -.025em }
+.cur-empty p { color: var(--muted); font-size: .94rem; margin: -6px 0 7px }
+.cur-extra { margin-top: 14px; border-bottom: 1px solid var(--cur-line); line-height: 1.55; font-size: .915rem }
+.cur-extra summary { padding: 11px 0 16px; cursor: pointer; font-weight: 640; color: var(--accent) }
+.cur-extra summary svg { margin-inline: 5px }
+.cur-extra[open] { padding-bottom: 18px }
+.cur-extra .stack-form { margin-bottom: 14px }
+.curation .create { max-width: 710px; margin-inline: auto; gap: 24px; padding: clamp(18px, 3vw, 34px) }
+.curation .create h1 { font-size: 1.6rem; margin-bottom: 6px; letter-spacing: -.033em }
+.curation .kind-select { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 0; padding: 0; margin: 0; gap: 14px }
+.curation .kind-select legend { padding: 0 0 10px; font-size: .95rem }
+.curation .kind-select label:not(.inline) {
+  position: relative; display: grid; align-content: start; gap: 7px; padding: 18px;
+  border: 1px solid var(--border); border-radius: 14px; font-size: 1rem; cursor: pointer;
+}
+.curation .kind-select label:hover { background: var(--subtle) }
+.curation .kind-select label.picked { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
+.kind-select input { position: absolute; right: 12px; top: 12px; width: 17px; height: 17px; accent-color: var(--primary) }
+.kind-select span { color: var(--muted); font-size: .875rem; font-weight: 500 }
+.cur-fields { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) minmax(105px, 22%) }
+.curation .stack-form input:not([type='radio']), .curation .stack-form textarea { border-radius: 12px; min-height: 44px }
+.curation .cur-fields label { font-size: .925rem; min-width: 0 }
+.cur-footer { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--cur-line); padding-top: 20px }
+.cur-footer .text-btn { margin-right: auto; color: var(--danger) }
+.cur-warning { font-size: .925rem; padding: 12px 16px; color: var(--warning); background: var(--warning-soft); border-radius: 12px }
+@container (max-width: 775px) {
+  .cur-tabs button { flex: 1 1 28%; font-size: .885rem; padding-inline: 8px }
+}
+@container (max-width: 590px) {
+  .cur-tabs button { flex: 1 1 44%; padding-inline: 4px; gap: 6px }
+  .cur-section { margin-top: 18px }
+  .cur-search, .cur-search input { width: 100% }
+  .cur-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; padding: 15px 13px; gap: 10px }
+  .cur-row .cur-info { grid-column: 2 }
+  .cur-row .cur-status, .cur-row .btn, .cur-row > small { grid-row: 2; grid-column: 2 / -1; justify-self: start }
+  .cur-row > svg:last-child { grid-column: 3; grid-row: 1 }
+  .cur-icon { width: 36px; height: 36px; border-radius: 11px }
+  .cur-fields, .curation .kind-select { grid-template-columns: minmax(0, 1fr) }
+  .curation .kind-select label:not(.inline) { padding: 14px }
+  .cur-footer > .btn { flex: 1 1 auto }
+}
+@container (max-width: 354px) {
+  .cur-tabs button { font-size: .83rem }
+  .cur-tabs button span { display: none }
+}
+@media (prefers-reduced-motion: reduce) {
+  .curation :is(.btn, .cur-row, .cur-tabs button, .kind-select label) { transition: none }
+}

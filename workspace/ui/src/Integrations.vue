@@ -1,350 +1,248 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
-import {
-  GitCommitHorizontal,
-  GitPullRequest,
-  Cable,
-  RefreshCw,
-  Plus,
-  ArrowUpRight,
-  ArrowRight,
-  ListTodo,
-  Search,
-} from 'lucide-vue-next'
-import { api, useAction, when, taskLink, catalogLink } from './shared.js'
+import { ref, computed, onMounted, nextTick } from 'vue'
+import { Activity, ArrowRight, CheckCircle2, ChevronRight, CirclePause, Eye, GitBranch,
+  GitCommitHorizontal, GitPullRequest, ListTodo, Pause, Play, RefreshCw } from 'lucide-vue-next'
+import { api, useAction, when, catalogLink } from './shared.js'
+import { pt, t } from './locale.js'
+import ConnectionIcon from './ConnectionIcon.vue'
+import ConnectionPanel from './ConnectionPanel.vue'
+import ConnectionActivity from './ConnectionActivity.vue'
+import './Connection.css'
+
 const props = defineProps({ page: String, session: Object, selected: String })
 const { busy, error, act } = useAction()
-const sites = ref([]),
-  integrations = ref([]),
-  connections = ref([]),
-  activity = ref([]),
-  loaded = ref(false),
-  show = ref(false),
-  notice = ref(''),
-  site = ref(''),
-  project = ref(''),
-  name = ref(''),
-  branch = ref(''),
-  filter = ref('All'),
-  reference = ref(''),
-  choices = ref([]),
-  query = ref('')
-const integration = computed(() =>
-  integrations.value.find((e) => 'catalog:' + e.catalogRevision.name === site.value)
-)
-const localSites = computed(() => sites.value.filter((s) => s.kind === 'git'))
-const provider = computed(() => sites.value.find((s) => s.id === (integration.value?.site || site.value)))
-const siteName = (id) => sites.value.find((s) => s.id === id)?.name || id
-const forgeNames = { gitea: 'Gitea', forgejo: 'Forgejo' }
-const projects = computed(() => new Map(connections.value.map((c) => [c.id, c.project])))
-const sourceProject = (item) => item.project || projects.value.get(item.connection)
-const sourceKey = (item) => item.kind === 'commit' ? item.source_key.slice(0, 12) : item.source_key
-const revisionLabel = (r) => r.version + ' · revision ' + r.generation
-const matches = (c) =>
-  integrations.value.filter(
-    (e) =>
-      e.site === c.site &&
-      e.project === c.project &&
-      e.ref === c.ref &&
-      (!c.catalogRevision || c.catalogRevision.name === e.catalogRevision.name)
-  )
-const current = (c, e) =>
-  c.catalogRevision?.uid === e.catalogRevision.uid &&
-  c.catalogRevision?.generation === e.catalogRevision.generation
-const needsReview = (c) => c.catalogRevision && !matches(c).some((e) => current(c, e))
-const scope = computed(() => props.session.codexPilot && props.session.codexScope)
-const inScope = item => item.project === scope.value.project &&
-  item.kind === scope.value.kind && item.source_key === scope.value.key
-const filtered = computed(() => {
-  const rows = activity.value.filter(
-    (e) =>
-      (!props.selected || props.selected === e.id) &&
-      (filter.value === 'All' ||
-        (filter.value === 'Linked to a run' ? e.refs.some((r) => r.task) : e.kind === filter.value)) &&
-      [e.title, e.connection_name, e.source_key, sourceProject(e)]
-        .join(' ').toLowerCase().includes(query.value.toLowerCase())
-  )
-  if (scope.value) rows.sort((a, b) => Number(inScope(b)) - Number(inScope(a)))
-  return rows
+const sources = ref({ sites: [], integrations: [], connections: [] })
+const loaded = ref(false)
+const editing = ref('')
+const pending = ref('')
+const notice = ref('')
+const target = ref('')
+const titles = { github: 'GitHub', gitlab: 'GitLab', git: 'Git', gitea: 'Gitea', forgejo: 'Forgejo', jira: 'Jira' }
+const siteFor = id => sources.value.sites.find(s => s.id === id)
+const kindFor = c => siteFor(c.site)?.kind || (props.session.codexPilot ? c.site.replace(/^public-/, '') : '')
+const connectionLabel = c => c.name === 'HybridTeam on GitHub · local scope' && c.site === 'github'
+  ? t('GitHub · authorized repository','GitHub · repositório autorizado') : c.name
+const generatedName = c => c.name === (titles[kindFor(c)] + ' · ' + c.project + (c.ref ? ' · ' + c.ref : '')).slice(0, 90)
+const saved = computed(() => sources.value.connections)
+const providers = computed(() => Object.entries(titles).map(([kind, name]) => {
+  const sites = sources.value.sites.filter(s => s.kind === kind)
+  const choices = sites.flatMap(site => {
+    const entries = sources.value.integrations.filter(e => e.site === site.id).map(entry => ({ entry, site }))
+    if (site.publicReadOnly && props.session.codexPilot) return [{ site }]
+    if (kind === 'git') return [...entries, ...site.projects.map(repo => ({ site, repo }))]
+    return entries
+  })
+  const rows = saved.value.filter(c => kindFor(c) === kind)
+  return { kind, name, choices, rows, configured: sites.length > 0 }
+}))
+const provider = computed(() => {
+  const p = providers.value.find(p => p.kind === editing.value)
+  return p && { ...p, choices: p.choices.filter(o => availableChoice(p, o)) }
 })
-watch(site, () => {
-  project.value = integration.value?.project || provider.value?.projects[0] || ''
-  branch.value = integration.value?.ref || ''
+const suggested = computed(() => props.session.codexPilot && sources.value.integrations[0])
+const publicEnabled = computed(() => sources.value.sites.some(s => s.publicReadOnly))
+const matches = c => sources.value.integrations.filter(e =>
+  e.site === c.site && e.project === c.project && e.ref === c.ref &&
+  (!c.catalogRevision || c.catalogRevision.name === e.catalogRevision.name))
+const current = (c, e) => ['name', 'uid', 'version', 'generation'].every(k => c.catalogRevision?.[k] === e.catalogRevision[k])
+const needsReview = c => !siteFor(c.site)?.publicReadOnly && (c.catalogRevision || kindFor(c) !== 'git') &&
+  !matches(c).some(e => current(c, e))
+const availableChoice = (p, o) => !o.entry || !p.rows.some(c => matches(c).includes(o.entry))
+const canAdd = p => props.session.curate && p.choices.some(o => availableChoice(p, o))
+const revisionLabel = r => r.version + ' · ' + t('revision ', 'revisão ') + r.generation
+const message = computed(() => {
+  if (!error.value || !pt.value) return error.value
+  const m = error.value
+  if (/name or repository/.test(m)) return 'Nome ou repositório já conectado. Confira a branch e as conexões salvas.'
+  if (/local GitHub source/.test(m)) return 'Use a origem do piloto para conectar esse repositório e essa branch.'
+  if (/scope changed|outside the local/.test(m)) return 'O escopo do piloto mudou. Confira a origem com o operador.'
+  if (/catalog revision|approved activity/.test(m)) return 'Confira a revisão da integração no catálogo antes de sincronizar.'
+  if (/changed|Refresh this connection/.test(m)) return 'A conexão mudou. Atualize a página e confira a configuração.'
+  if (/provider|could not read/i.test(m)) return 'O provedor não respondeu como esperado. Confira o acesso e tente novamente.'
+  if (/repository|branch|project/.test(m)) return 'Confira o caminho, a visibilidade do repositório e a branch.'
+  return 'Não foi possível concluir a ação. Confira a conexão e tente novamente.'
 })
+
 async function load() {
-  const data = await api('connections')
-  sites.value = data.sites
-  integrations.value = data.integrations
-  connections.value = data.connections
-  if (!provider.value)
-    site.value = integrations.value.length
-      ? 'catalog:' + integrations.value[0].catalogRevision.name
-      : localSites.value[0]?.id || ''
-  if (props.page === 'activity')
-    activity.value = await api('activity' + (props.selected ? '?item=' + encodeURIComponent(props.selected) : ''))
+  sources.value = await api('connections')
+  loaded.value = true
 }
-watch(() => props.selected, () => act(load))
-function draftFromReference() {
-  act(async () => {
-    choices.value = []
-    const input = reference.value.trim().split(/[?#]/, 1)[0]
-    if (input.includes('@')) throw new Error('Paste a source link without credentials.')
-    const matches = await api('activity/resolve', { reference: input })
-    if (matches.length === 1) location.hash = '#/studio?source=' + matches[0].id
-    else choices.value = matches
-  })
+onMounted(() => { if (props.page === 'connections') act(load) })
+function reset() {
+  notice.value = error.value = target.value = ''
 }
-onMounted(() =>
+async function focus(id) {
+  await nextTick()
+  const element = document.getElementById(id)
+  element?.focus({ preventScroll: true })
+  element?.scrollIntoView({ block: 'nearest' })
+}
+function edit(p) {
+  reset()
+  editing.value = p.kind
+  focus('cx-title')
+}
+function cancel() {
+  const kind = editing.value
+  editing.value = ''
+  reset()
+  focus('cx-' + kind)
+}
+function showConnection(c) {
+  editing.value = ''
+  error.value = ''
+  target.value = c.id
+  focus('cx-row-' + c.id)
+}
+function choose(p) {
+  reset()
+  if (p.rows.length) showConnection(p.rows[0])
+  else edit(p)
+}
+function save(body) {
   act(async () => {
+    let c
     try {
-      await load()
-    } finally {
-      loaded.value = true
+      c = await api('connections', body)
+    } catch (reason) {
+      if (reason.status === 409) {
+        await load()
+        const match = saved.value.find(row => row.site === body.site && row.project.toLowerCase() === body.project.toLowerCase()
+          && (!body.ref || row.ref === body.ref))
+        if (match) return showConnection(match)
+      }
+      throw reason
     }
-  })
-)
-function add() {
-  act(async () => {
-    await api('connections', {
-      name: name.value,
-      site: provider.value.id,
-      project: integration.value?.project || project.value,
-      ref: integration.value?.ref ?? branch.value,
-      catalogRevision: integration.value?.catalogRevision || null,
-    })
-    name.value = ''
-    show.value = false
-    notice.value = 'Connection saved. Sync to import activity.'
-    await load()
+    sources.value.connections.unshift(c)
+    notice.value = t('Saved. Sync now to import activity.', 'Conexão salva. Sincronize para importar as atividades.')
+    showConnection(c)
   })
 }
-function adopt(c, e) {
+function change(c, action, option) {
   act(async () => {
-    await api('connections/' + c.id + '/revision', {
-      revision: c.revision,
-      catalogRevision: e.catalogRevision,
-    })
-    notice.value = 'Connection bound to ' + e.displayName + ' · ' + revisionLabel(e.catalogRevision) + '.'
-    await load()
-  })
-}
-function sync(c) {
-  act(async () => {
-    const receipt = await api('connections/' + c.id + '/sync', {})
-    notice.value = 'Read ' + receipt.read + ' activities from ' + c.name + '.'
-    await load()
-  })
-}
-function state(c) {
-  act(async () => {
-    await api('connections/' + c.id + '/state', { enabled: !c.enabled, revision: c.revision })
-    notice.value = c.enabled ? 'Connection paused.' : 'Connection resumed.'
-    await load()
+    reset()
+    target.value = c.id
+    pending.value = action
+    try {
+      const payload = action === 'sync' ? {} : action === 'state' ?
+        { enabled: !c.enabled, revision: c.revision } : { revision: c.revision, catalogRevision: option.catalogRevision }
+      const receipt = await api('connections/' + c.id + '/' + action, payload)
+      if (action === 'sync') {
+        notice.value = t('Items read', 'Itens lidos') + ' · ' + receipt.read
+      } else if (action === 'state') {
+        notice.value = c.enabled ? t('Connection paused.', 'Conexão pausada.') : t('Connection resumed.', 'Conexão retomada.')
+      } else notice.value = t('Revision updated.', 'Revisão atualizada.')
+      await load()
+    } finally { pending.value = '' }
   })
 }
 </script>
+
 <template>
-  <header class="page-title">
-    <h1 v-if="page === 'connections'">Project <em>connections</em></h1>
-    <h1 v-else>Activity <em>inbox</em></h1>
-    <p v-if="session.codexPilot && page === 'connections'">Sync the GitHub repository selected by the local operator.</p>
-    <p v-else-if="scope">Only the selected {{ scope.kind }} can start a task. You can inspect other imports here.</p>
-    <p v-else>
-      {{
-        page === 'connections'
-          ? 'Connect repositories and issue trackers to this project.'
-          : 'Draft a task from a commit or work item. An explicit run reference can link it to an execution recorded in this project.'
-      }}
-    </p>
-  </header>
-  <p v-if="error" class="error" role="alert">{{ error }}</p>
-  <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-  <template v-if="page === 'connections'"
-    ><div class="section-header">
-      <h2>Connected sources</h2>
-      <button v-if="session.curate" class="btn primary" @click="show = !show">
-        <Plus :size="16" />{{ show ? 'Close form' : 'Add connection' }}
-      </button>
+  <ConnectionActivity v-if="page === 'activity'" :session="session" :selected="selected" />
+  <div v-else class="cx">
+    <header class="page-title cx-line">
+      <div>
+        <h1>{{ t('Connections', 'Conexões') }}</h1>
+        <p>{{ t('Import commits, issues and code reviews.', 'Importe commits, issues e revisões de código.') }}</p>
+      </div>
+      <a class="btn" href="#/activity"><Activity :size="18" />{{ t('View activity', 'Ver atividades') }}</a>
+    </header>
+    <div v-if="!loaded && !error" role="status">{{ t('Loading providers…', 'Carregando provedores…') }}</div>
+    <div v-else-if="!loaded" class="cx-line">
+      <p role="alert" class="cx-problem">{{ message }}</p>
+      <button class="btn" @click="act(load)">{{ t('Try again', 'Tentar novamente') }}</button>
     </div>
-    <p v-if="!session.curate" class="notice">A project connection manager can add, sync or pause a source.</p>
-    <form v-if="show" class="panel stack-form form-block" @submit.prevent="add">
-      <h2>New connection</h2>
-      <label
-        >Connection name<input v-model="name" placeholder="Engineering handoff" required maxlength="90"
-      /></label>
-      <label
-        >Provider<select v-model="site" aria-label="Provider">
-          <optgroup v-if="integrations.length" :label="session.codexPilot ? 'Local pilot sources' : 'Approved activity sources'">
-            <option
-              v-for="e in integrations"
-              :key="e.catalogRevision.name"
-              :value="'catalog:' + e.catalogRevision.name"
-            >
-              {{ e.displayName }} · {{ revisionLabel(e.catalogRevision) }}
-            </option>
-          </optgroup>
-          <optgroup v-if="localSites.length" label="Operator-provisioned Git">
-            <option v-for="s in localSites" :key="s.id" :value="s.id">{{ s.name }}</option>
-          </optgroup>
-        </select></label
-      >
-      <p v-if="session.codexPilot" class="meta">The local operator sets the repository and branch for this pilot.</p>
-      <p v-else class="meta">
-        Manage remote activity sources and their approved scope in the
-        <a href="#/catalog">project catalog</a>.
-      </p>
-      <p v-if="integration">
-        {{ siteName(integration.site) }} · {{ integration.project
-        }}{{ integration.ref ? ' · ' + integration.ref : '' }} ·
-        <a :href="catalogLink(integration.catalogRevision.name)">Inspect revision</a>
-      </p>
-      <template v-else-if="provider">
-        <label
-          >Repository<select aria-label="Repository" v-model="project" required>
-            <option v-for="p in provider.projects" :key="p">{{ p }}</option>
-          </select></label
-        >
-        <label
-          >Branch (optional)<input v-model="branch" placeholder="Default branch" maxlength="150"
-        /></label>
-      </template>
-      <p v-if="!session.codexPilot && forgeNames[provider?.kind]" class="meta">
-        {{ forgeNames[provider.kind] }} imports are read-only. The branch filters commits.
-        Issues and pull requests cover the whole repository.
-      </p>
-      <button class="btn primary" :disabled="busy || !provider">Save connection</button>
-    </form>
-    <p v-if="loaded && !connections.length && !show" class="empty">No sources connected yet.</p>
-    <div class="cards">
-      <article v-for="c in connections" :key="c.id" class="catalog-card">
-        <span class="square-icon"><Cable :size="21" /></span
-        ><small>{{ siteName(c.site) }} · {{ c.enabled ? 'Connected' : 'Paused' }}</small>
-        <h2>{{ c.name }}</h2>
-        <p>{{ c.project }}{{ c.ref ? ' · ' + c.ref : '' }}</p>
-        <p v-if="c.catalogRevision">
-          <a :href="catalogLink(c.catalogRevision.name)">{{ c.catalogRevision.name }}</a> ·
-          {{ revisionLabel(c.catalogRevision) }}
-        </p>
-        <p v-if="needsReview(c)" class="notice">
-          {{ session.codexPilot ? 'Review the current local source before syncing.' : 'Sync requires a current approved revision for this destination.' }}
-        </p>
-        <div class="connection-stats">
-          {{ c.activities }} activities · {{ c.synced ? 'Synced ' + when(c.synced) : 'Awaiting first sync' }}
-        </div>
-        <div v-if="session.curate" class="actions">
-          <button
-            v-for="option in matches(c).filter((e) => !current(c, e))"
-            :key="option.catalogRevision.name"
-            class="btn"
-            @click="adopt(c, option)"
-            :disabled="busy"
-          >
-            Use {{ option.displayName }} · {{ revisionLabel(option.catalogRevision) }}
-          </button>
-          <button class="btn" @click="sync(c)" :disabled="busy || !c.enabled || needsReview(c)">
-            <RefreshCw :size="14" />Sync now</button
-          ><button class="text-btn" :disabled="busy" @click="state(c)">
-            {{ c.enabled ? 'Pause' : 'Resume' }}
-          </button>
-        </div>
-        <a v-if="c.synced" class="text-link" href="#/activity">Open activity <ArrowRight :size="15" /></a>
-      </article>
-    </div>
-  </template>
-  <template v-else>
-    <section v-if="scope && !selected" class="panel scope">
-      <h2>Selected {{ scope.kind }}</h2>
-      <p>{{ scope.project }} · <code>{{ scope.key }}</code></p>
-      <p v-if="loaded && !activity.some(inScope)" class="notice">
-        Sync the selected item in <a href="#/connections">Connections</a> to draft a task.
-      </p>
-    </section>
-    <form v-else-if="session.author && !selected" class="panel stack-form" @submit.prevent="draftFromReference">
-      <label for="activity-reference">Draft from a synced item</label>
-      <div class="reference-row">
-        <input id="activity-reference" v-model="reference" :disabled="busy" maxlength="1600"
-          placeholder="HTTPS link, Jira key or Git SHA" autocomplete="off" spellcheck="false"
-          aria-describedby="lookup-scope" required @input="choices = []" />
-        <button type="submit" class="btn primary" :disabled="busy || !reference.trim()">
-          Open draft <ArrowRight :size="15" />
+    <template v-else>
+      <div class="cx-providers" role="group" :aria-label="t('Providers', 'Provedores')">
+        <button v-for="p in providers" :id="'cx-' + p.kind" :key="p.kind" :disabled="busy"
+          :class="{ ready: p.choices.length, active: editing === p.kind }" :aria-pressed="editing === p.kind"
+          @click="choose(p)">
+          <ConnectionIcon :kind="p.kind" />
+          <strong>{{ p.name }}</strong>
+          <span v-if="p.rows.length" class="cx-count">{{ p.rows.length }} {{ p.rows.length === 1 ? t('connection', 'conexão') : t('connections', 'conexões') }}</span>
+          <span v-else-if="p.choices.length && session.curate">{{ t('Connect', 'Conectar') }}<ChevronRight :size="14" /></span>
+          <span v-else>{{ t('Setup guide', 'Como ativar') }}</span>
         </button>
       </div>
-      <small id="lookup-scope">
-        <template v-if="!session.codexPilot">Paste a GitHub, GitLab, Gitea, Forgejo or Jira link without credentials.</template>
-        Studio searches this project's synced activity without visiting the link.
-      </small>
-      <div v-if="choices.length" role="status">
-        <p>Choose the source for your draft.</p>
-        <p v-for="match in choices" :key="match.id">
-          <a :href="'#/studio?source=' + match.id">
-            {{ match.connection_name }} · {{ match.project }}{{ match.ref ? ' · ' + match.ref : '' }}
-            · {{ match.source_key }} · {{ match.title }}
-          </a>
-        </p>
-      </div>
-    </form>
-    <div class="tools">
-      <label class="search"
-        ><Search :size="16" /><input
-          v-model="query"
-          type="search"
-          aria-label="Search activity"
-          placeholder="Search activity" /></label
-      ><select v-model="filter" aria-label="Activity filter">
-        <option v-for="f in ['All', 'Linked to a run', ...new Set(activity.map((e) => e.kind))]" :key="f">
-          {{ f }}
-        </option></select
-      ><button class="icon" aria-label="Refresh activity" :disabled="busy" @click="act(load)">
-        <RefreshCw :size="17" />
-      </button>
-    </div>
-    <a v-if="selected" class="back" href="#/activity">View all activity</a>
-    <p v-if="loaded && !filtered.length" class="empty">
-      No activity in this view. <a href="#/connections">Manage connections</a>
-    </p>
-    <article v-for="e in filtered" :key="e.id" class="activity-row">
-      <span class="row-icon"
-        ><component
-          :is="
-            e.kind === 'commit' ? GitCommitHorizontal : e.kind.includes('request') ? GitPullRequest : ListTodo
-          "
-          :size="18"
-      /></span>
-      <div class="row-body">
-        <small>
-          <strong v-if="scope && inScope(e)">Selected for this pilot · </strong>{{ e.connection_name }} ·
-          <template v-if="!session.codexPilot && sourceProject(e)">{{ sourceProject(e) }} · </template>
-          {{ e.kind }} <template v-if="!session.codexPilot">{{ sourceKey(e) }}</template> · {{ when(e.recorded) }}
-        </small>
-        <h2>{{ e.title }}</h2>
-        <div v-if="!e.refs.length && !e.localTasks?.length" class="muted">No linked run</div>
-        <div v-for="(task, index) in e.localTasks" :key="task.name" class="run-link">
-          <a :href="taskLink(task.name)">Local task{{ e.localTasks.length > 1 ? ' ' + (index + 1) : '' }} · {{ task.phase }}
-            <ArrowRight :size="13" /></a>
-          <small v-if="!task.current">Earlier import revision</small>
+      <ConnectionPanel v-if="provider" :key="editing" :provider="provider" :session="session"
+        :busy="busy" :connections="saved" :error="message" @edit="error = ''"
+        @cancel="cancel" @existing="showConnection" @save="save" />
+      <section v-else-if="!saved.length" class="cx-sheet cx-empty">
+        <div class="cx-flow" aria-hidden="true">
+          <GitCommitHorizontal /><i></i><GitPullRequest /><i></i><ListTodo />
         </div>
-        <div v-for="r in e.refs" :key="r.id" class="run-link">
-          <template v-if="r.task"
-            ><a :href="taskLink(r.task)">Recorded run <ArrowUpRight :size="13" /></a
-            ><a v-if="r.agent" :href="catalogLink(r.agent)">{{ r.agent }}</a
-            ><small v-if="r.runtimeAgent">Executor · {{ r.runtimeAgent }}</small></template
-          ><small v-else>Unmatched run reference · {{ r.id }}</small>
+        <template v-if="suggested && session.curate">
+          <h2>{{ suggested.project }}</h2>
+          <p>{{ t('Pilot repository', 'Repositório do piloto') }} · GitHub · <GitBranch :size="16" /> {{ suggested.ref }}</p>
+          <button class="btn primary" @click="edit(providers[0])">
+            {{ t('Connect GitHub', 'Conectar GitHub') }} <ArrowRight :size="17" />
+          </button>
+        </template>
+        <template v-else>
+          <h2>{{ publicEnabled ? t('Connect a public repository', 'Conecte um repositório público') : t('No connections yet', 'Nenhuma conexão salva') }}</h2>
+          <p v-if="!session.curate">{{ t('A project connection manager can add, sync or pause a source.',
+            'Quem gerencia as conexões do projeto pode adicionar, sincronizar ou pausar uma origem.') }}</p>
+          <p v-else-if="publicEnabled">{{ t('Choose GitHub or GitLab and paste the repository link. No token required.',
+            'Escolha GitHub ou GitLab e cole o link do repositório. Não é preciso um token.') }}</p>
+          <p v-else>{{ t('Select a provider to see available sources and setup instructions.',
+            'Selecione um provedor para ver as origens disponíveis e como configurá-las.') }}</p>
+        </template>
+      </section>
+      <section v-if="saved.length && !provider" class="cx-saved">
+        <h2>{{ t('Saved connections', 'Conexões salvas') }}</h2>
+        <article v-for="c in saved" :key="c.id" :id="'cx-row-' + c.id" tabindex="-1"
+          class="cx-sheet cx-connection" :class="{ highlighted: target === c.id }">
+          <div class="cx-line">
+            <ConnectionIcon :kind="kindFor(c)" :size="26" />
+            <h3>{{ generatedName(c) ? c.project : connectionLabel(c) }}</h3>
+            <span class="cx-status" :class="{ paused: !c.enabled || !siteFor(c.site) || needsReview(c) }">
+              <component :is="!c.enabled || !siteFor(c.site) || needsReview(c) ? CirclePause : CheckCircle2" :size="16" />
+              {{ !siteFor(c.site) ? t('Unavailable', 'Indisponível') : !c.enabled ? t('Paused', 'Pausada') :
+                needsReview(c) ? t('Review required', 'Revisão necessária') : t('Connected', 'Conectada') }}
+            </span>
+          </div>
+          <div class="cx-meta">
+            <span>{{ siteFor(c.site)?.name || c.site }}</span><strong v-if="!generatedName(c)">{{ c.project }}</strong>
+            <span v-if="kindFor(c) !== 'jira'"><GitBranch :size="16" /> {{ c.ref || t('Default branch', 'Branch padrão') }}</span>
+            <a v-if="c.catalogRevision" :href="catalogLink(c.catalogRevision.name)">{{ revisionLabel(c.catalogRevision) }}</a>
+          </div>
+          <p v-if="!siteFor(c.site)" class="cx-tip">{{ t('Ask the operator to restore this provider.', 'Peça ao operador para reativar este provedor.') }}</p>
+          <p v-else-if="needsReview(c)" class="cx-tip">{{ session.codexPilot ?
+            t('Review the local source before syncing.', 'Revise a origem local antes de sincronizar.') :
+            t('Sync requires an approved revision for this destination.', 'A sincronização exige uma revisão aprovada para este destino.') }}</p>
+          <p v-else-if="siteFor(c.site)?.publicReadOnly" class="cx-tip"><Eye :size="16" />
+            {{ t('Public activity only. This connection cannot authorize code changes.', 'Somente atividades públicas. Esta conexão não autoriza alterações de código.') }}
+          </p>
+          <div class="cx-footer">
+            <p>{{ c.synced ? t('Synced ', 'Última sincronização · ') + when(c.synced) : t('Awaiting first sync', 'Aguardando a primeira sincronização') }}
+              <a v-if="c.synced" href="#/activity"> · {{ c.activities }} {{ c.activities === 1 ? 'item' : t('items', 'itens') }}</a>
+            </p>
+            <template v-if="session.curate && siteFor(c.site)">
+              <button v-for="option in matches(c).filter(e => !current(c, e))" :key="option.catalogRevision.name"
+                class="btn" :disabled="busy" @click="change(c, 'revision', option)">
+                {{ t('Use', 'Usar') }} {{ option.displayName }} · {{ revisionLabel(option.catalogRevision) }}
+              </button>
+              <button class="text-btn" :disabled="busy" @click="change(c, 'state')">
+                <component :is="c.enabled ? Pause : Play" :size="16" />{{ c.enabled ? t('Pause', 'Pausar') : t('Resume', 'Retomar') }}
+              </button>
+              <button class="btn primary" :disabled="busy || !c.enabled || needsReview(c)" @click="change(c, 'sync')">
+                <RefreshCw :size="16" :class="{ 'cx-spin': pending === 'sync' && target === c.id }" />
+                {{ pending === 'sync' && target === c.id ? t('Syncing…', 'Sincronizando…') : t('Sync now', 'Sincronizar') }}
+              </button>
+            </template>
+          </div>
+          <p v-if="target === c.id && error" role="alert" class="cx-problem">{{ message }}</p>
+          <p v-else-if="target === c.id && notice" role="status" class="cx-existing"><CheckCircle2 :size="17" /> {{ notice }}</p>
+        </article>
+        <div class="cx-more">
+          <template v-for="p in providers" :key="p.kind">
+            <button v-if="p.rows.length && canAdd(p)" class="text-btn" :disabled="busy" @click="edit(p)">
+              <ConnectionIcon :kind="p.kind" :size="18" />{{ t('Connect another source on ', 'Conectar outra origem no ') }}{{ p.name }}
+            </button>
+          </template>
         </div>
-      </div>
-      <div class="activity-actions">
-        <a v-if="e.url" :href="e.url" target="_blank" rel="noopener noreferrer">Source <ArrowUpRight :size="13" /></a
-        ><a v-if="session.author && (!scope || inScope(e))" class="btn" :class="{ primary: scope }" :href="'#/studio?source=' + e.id"
-          >Draft task <ArrowRight :size="14"
-        /></a>
-      </div></article
-  ></template>
+      </section>
+    </template>
+  </div>
 </template>
-<style scoped>
-.scope h2 { margin-bottom: 5px; }
-.scope code { overflow-wrap: anywhere; }
-.activity-row strong { color: var(--accent); }
-.activity-row small { overflow-wrap: anywhere; }
-.reference-row { display: flex; flex-wrap: wrap; gap: .65rem; }
-.reference-row input { flex: 1 1 18rem; min-width: 0; }
-form [role='status'] a { overflow-wrap: anywhere; }
-</style>

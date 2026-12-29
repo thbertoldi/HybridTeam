@@ -1,55 +1,62 @@
 <script setup>
 import { computed, ref } from 'vue'
-import dashboard from './skills/suse-dashboard-design/SKILL.md?raw'
-import collector from './skills/otel-collector-review/SKILL.md?raw'
-import obs from './skills/obs-build-plan/SKILL.md?raw'
-import ibs from './skills/ibs-build-plan/SKILL.md?raw'
+import { ArrowRight, BookOpen, Boxes, ChartNoAxesCombined, FileCode2, Package, Workflow } from 'lucide-vue-next'
+import { pt, t } from './locale.js'
+import { starters, templatePurpose, templateTitle } from './CurationStarters.js'
+import { examples, kindName } from './CurationDocuments.js'
 
 defineProps({ catalog: Boolean, busy: Boolean })
 defineEmits(['copy'])
-
-// Only the four bundled files use this exact Curation export format.
-function starter(label, capability, raw) {
-  const instructions = raw.replaceAll('\r\n', '\n')
-  const match = instructions.match(/^---\nname: (.+)\ndescription: (.+)\nmetadata:\n  version: (.+)\n---\n\n# (.+)\n\n([\s\S]+?)\n\n## Limits\n\n([\s\S]+?)\n\n## Source\n\n(.+)\n$/)
-  if (!match) throw new Error('Invalid bundled skill format for ' + label)
-  const [, name, applies, version, title, body, exception, source] = match
-  return { label, instructions, document: {
-    kind: 'Skill', name: JSON.parse(name), applies: JSON.parse(applies), version: JSON.parse(version),
-    title, body, exception, source, capability,
-  } }
-}
-
-const starters = [
-  starter('SUSE Observability', 'observability.dashboard.design', dashboard),
-  starter('OpenTelemetry', 'otel.pipeline.review', collector),
-  starter('Public OBS', 'obs.build.prepare', obs),
-  starter('Internal IBS', 'ibs.build.prepare', ibs),
-]
 const selected = ref(0)
 const current = computed(() => starters[selected.value])
+const icons = [ChartNoAxesCombined, Workflow, Package, Boxes, FileCode2, BookOpen]
+const models = [...starters, ...examples.map(document => ({ document }))]
+const starterLabel = label => t(label, ({ 'Public OBS': 'OBS público', 'Internal IBS': 'IBS interno' })[label] || label)
 </script>
 
 <template>
-  <div class="starters stack-form">
-    <label>Engineering templates
-      <select v-model="selected">
-        <option v-for="(s, i) in starters" :value="i" :key="s.document.name">{{ s.label }}</option>
+  <div v-if="catalog" class="starters stack-form">
+    <label>{{ t('Engineering templates', 'Modelos de engenharia') }}
+      <select v-model="selected" :disabled="busy">
+        <option v-for="(s, i) in starters" :value="i" :key="s.document.name">{{ starterLabel(s.label) }}</option>
       </select>
     </label>
     <div aria-live="polite">
-      <strong>{{ current.document.title }}</strong>
-      <p class="meta">v{{ current.document.version }} · {{ current.document.capability }}</p>
-      <p>{{ current.document.applies }}</p>
+      <strong>{{ templateTitle(current.document, pt) }}</strong>
+      <p class="meta">v{{ current.document.version }}</p>
+      <p>{{ templatePurpose(current.document, pt) }}</p>
     </div>
     <button class="btn" type="button" :disabled="busy" @click="$emit('copy', current)">
-      {{ catalog ? 'Fill from template' : 'Create skill draft' }}
+      {{ t('Fill from template', 'Preencher com o modelo') }}
     </button>
     <details :key="selected">
-      <summary>Inspect instructions and limits</summary>
+      <summary>{{ t('Inspect instructions and limits', 'Ver instruções e limites') }}</summary>
       <pre tabindex="0">{{ current.instructions }}</pre>
     </details>
-    <p class="meta">{{ catalog ? 'Starts disabled. Choose whether to offer it after review.' : 'Drafts stay local until you share them.' }} No tools or access granted.</p>
+    <p class="meta">{{ t('Starts disabled. Review before offering it. No tools or access granted.',
+      'Começa desativada. Revise antes de disponibilizar. Nenhum acesso ou ferramenta é concedido.') }}</p>
+  </div>
+  <div v-else class="models">
+    <article v-for="(item, i) in models" :key="item.document.name" class="model">
+      <header>
+        <component :is="icons[i]" :size="20" aria-hidden="true" />
+        <span>{{ kindName(item.document.kind) }}</span>
+        <span>v{{ item.document.version }}</span>
+      </header>
+      <h3>{{ templateTitle(item.document, pt) }}</h3>
+      <p>{{ templatePurpose(item.document, pt) }}</p>
+      <footer>
+        <details>
+          <summary>{{ t('Inspect instructions and limits', 'Ver original em inglês') }}</summary>
+          <p tabindex="0" lang="en">{{ item.document.body }}</p>
+          <p lang="en">{{ item.document.exception }}</p>
+        </details>
+        <button class="btn" type="button" :disabled="busy" :aria-label="t('Use template', 'Usar modelo') + ' · ' + templateTitle(item.document, pt)"
+          @click="$emit('copy', item)">
+          {{ t('Use template', 'Usar modelo') }} <ArrowRight :size="16" aria-hidden="true" />
+        </button>
+      </footer>
+    </article>
   </div>
 </template>
 
@@ -58,11 +65,20 @@ const current = computed(() => starters[selected.value])
 .starters > *, .starters label { min-width: 0 }
 .starters label { display: grid; gap: .4rem; font-weight: 650 }
 .starters select { width: 100%; min-width: 0; min-height: 44px }
-.starters summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: .875rem; padding: .35rem 0 }
+summary { cursor: pointer; color: var(--accent); font-weight: 650; font-size: .875rem; padding: .65rem 0 }
 .starters p { margin: 0 }
 .starters div p:last-child { margin-top: .4rem; font-size: .9rem; line-height: 1.4 }
-.starters pre { max-height: 20rem; background: var(--subtle); padding: .85rem; white-space: pre-wrap; overflow: auto; color: var(--ink) }
+.starters pre, .model details p { max-height: 20rem; background: var(--subtle); padding: .85rem; white-space: pre-wrap; overflow: auto; color: var(--ink) }
 .starters > button { min-height: 44px; width: 100% }
+.models { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 16px; align-items: start }
+.model { min-width: 0; display: flex; flex-direction: column; padding: 20px; background: var(--surface); border: 1px solid var(--cur-line); border-radius: var(--radius); box-shadow: var(--shadow); align-self: stretch }
+.model header, .model footer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.model header { font-size: .85rem; color: var(--accent); font-weight: 650 }
+.model header span:last-child { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums }
+.model h3 { font-size: 1.12rem; letter-spacing: -.025em; margin: 14px 0 6px }
+.model p { color: var(--muted); font-size: .925rem; margin-bottom: 17px }
+.model footer { border-top: 1px solid var(--line); margin-top: auto; padding-top: 12px; justify-content: space-between }
+.model details[open] { flex-basis: 100%; min-width: 0 }
 @media (min-width: 1050px) {
   .starters { grid-template-columns: minmax(11.5rem, 24%) minmax(0, 1fr) auto }
   .starters details[open] { grid-column: 1 / -1 }

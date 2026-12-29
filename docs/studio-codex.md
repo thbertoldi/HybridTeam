@@ -1,5 +1,7 @@
 # Run a task from Studio with Codex
 
+Clear to Humans Studio keeps delivery review and the decision to reuse an experience separate. Set `HT_STUDIO_LOCALE=pt-BR` to offer Brazilian Portuguese on first use. The language switch saves that browser's preference. The language of a request controls the wording of the local pilot's question, regardless of the interface setting. Language detection uses a small Portuguese and English vocabulary. The executor is instructed to follow the request language. The original receipt and technical identifiers stay unchanged.
+
 Start with the outcome you need. The local pilot can produce a document from a brief or propose a change to one HybridTeam Python file from a GitHub activity. Review the scope, confirm a model call and inspect the result before deciding whether it meets the brief. The regular Studio service keeps its Rancher identity and execution path.
 
 ## Start a document task without a repository
@@ -20,13 +22,17 @@ workspace/.venv/bin/python -B workspace/lab/codex_pilot.py \
 
 Sign in at the printed loopback URL using the credentials in `$work/state/operator.json`. Keep this private directory outside the checkout and web build. It holds the materials, deliveries and review history. Reuse the same directory and scope to reopen the project.
 
-1. In **Task studio**, describe the analysis, procedure, specification or other text you want. Use [**Find similar deliveries**](project-retrieval.md) to compare previous work. **Start a task** asks about the audience and intended outcome.
-2. Refine the brief, supply materials and set an acceptance criterion. Optionally select an approved reference. Confirm the plan and inspect exactly what the author receives.
+1. In **Task studio**, select **New task** if both execution paths are available. Describe the analysis, procedure, specification or other text you want. Use [**Find similar deliveries**](project-retrieval.md) to compare previous work. **Start a task** asks about the audience and intended outcome.
+2. Refine the brief, supply materials and put one acceptance criterion on each line. The evidence preview follows edits without calling an agent. A topic match suggests what to check. It makes no claim about the supplied proof. Optionally select an approved reference. Confirm the plan and inspect exactly what the author receives.
 3. **Run with Codex** authorizes one potentially billable turn for that task. The author has no tools or repository access. Each new document task needs its own confirmation. The `--allow-one-run` switch only controls the separate GitHub path. To offer both paths, add `--documents` to the full GitHub scope below.
-4. Review the summary, text, suggested checks and limits. Studio verifies the receipt, inputs and saved text. Check factual claims against independent evidence. A document can contain up to 256 KiB of UTF-8 text. An oversized result fails validation without truncation.
+4. Review the summary, text, suggested checks and limits. Select a criterion to read a passage. The author can identify one exact quote per criterion. The reader suppresses missing, repeated or ambiguous matches. Older documents may identify a section by its explicit criterion ID. Select **Document** to see the entire artifact or **Materials** to check its inputs. A matched passage locates a claim. Studio verifies the receipt, inputs and saved text. Check factual claims against independent evidence. A document can contain up to 256 KiB of UTF-8 text. An oversized result fails validation without truncation.
 5. Optionally enable [learning proposals](codex-learning.md) at startup with `HT_CODEX_LEARNING=1` and `--lessons`. A separate confirmation sends the displayed excerpt for one additional turn. The operator can save a draft before assessing the delivery. Only an accepted delivery and a separately approved revision can make this draft eligible for selection.
 
 By default, login credentials change on restart. For a stable test login, put one non-empty password line in the operator-owned regular file `$work/state/admin-password` (mode 0600, directory 0700) and add `--local-admin`. The login name `admin` identifies the same pilot operator on `127.0.0.6`. It grants no Rancher or cluster privileges. A restart revokes old sessions. Keep this listener private and never forward it.
+
+## Import public project activity
+
+With `HT_PUBLIC_FORGES=1`, the local pilot offers anonymous reads from public GitHub.com and GitLab.com projects in **Connections**. Choose a provider, project and branch. The server resolves the canonical project and checks the branch. Saving the connection allows activity imports only. Sync checks access again. Public imports have no run associations and cannot authorize execution. Only the operator-selected GitHub activity can open the code path. Private, self-hosted and local sources use the [managed Studio configuration](../workspace/README.md). The opt-in is disabled by default.
 
 ## A GitHub task with a regression check
 
@@ -55,23 +61,23 @@ PYTHONPATH="$work/extra" workspace/.venv/bin/python -B workspace/lab/codex_pilot
 
 Open the printed `127.0.0.6` URL on the same machine. The temporary credentials are in `$work/state/operator.json`. The directory must be private, external to the repository and separate from the web build. Keep the state private. It includes GitHub text, task history, code changes and local assessments. Stopping the service removes the login file. A restart with the same state invalidates prior sessions and generates a new login.
 
-1. Under **Connections → Add connection**, name the connection, choose **HybridTeam on GitHub** under **Local pilot sources**, save and select **Sync now**. This uses public GitHub reads.
+1. In **Connections**, choose **GitHub** and the configured project, name the connection, save it and start synchronization. This uses public GitHub reads.
 2. Select **Open activity → Draft task** on the configured item. For the example, enter “Extend HybridTeam usage metrics to show token consumption by delivery outcome.” Select **Start a task**.
 3. Answer the question with “Add a Prometheus gauge for model input and output associated with the current owner verdict, including unassessed work.” Review the proposed context, constraints and acceptance check. Use one line for the criterion. Select **Confirm brief & plan**.
-4. Inspect **Codex execution scope** and **Agent configuration**. The operator selects the source revision, file, check, profile, model and two skill revisions. The browser can change the request and brief. Editing the brief requires rebuilding the configuration.
+4. Inspect **Code change plan** and **Agent configuration**. The operator selects the source revision, file, check, profile, model and two skill revisions. The browser can change the request and brief. Editing the brief requires rebuilding the configuration.
 5. Follow **Imported activity** back to the source and **Local task** to return. A local task link records Studio provenance separately from run identifiers in GitHub text.
 
 The connector reads up to 50 recent commits on `main` and 50 recently updated issues or pull requests. Choose an imported commit that is an ancestor of `baseCommit` or an open issue by setting `kind` to `issue` and `key` to its decimal number as a string. Pull requests cannot trigger this pilot. If the example ages out of the import window, review and choose a new activity and an appropriate test. The GitHub activity explains the work. The separate `baseCommit` pins the actual code.
 
 ## Curate skills and knowledge locally
 
-With `--lessons`, open **Curation** or select **Review memory suggestions** on a successful delivery. Project memory lives in the private Studio state directory. The pilot has one local operator. A review here applies to that directory only. The two editable examples below the saved items come from the usage change and regression tests at `09dcec7`.
+With `--lessons`, open **Curation**. The **Library** shows approved local revisions. **Drafts** shows work in progress. **Templates** provide examples, and **Profile skills** lists the skills from the execution profile. Choose **New draft**, supply a name and version, then create it. Reusing an existing identity opens a path to the existing item. Save edits to keep them across reloads. Project memory lives in the private state directory. A review here applies only to that directory.
 
 | What you want to preserve | Where to start | Handoff |
 | --- | --- | --- |
 | A repeatable method | **Skill** or **Adapt a copy** on a profile skill | Describe the trigger, instructions, limits and source. Preview and download `SKILL.md` or an unsigned, disabled `CatalogEntry` for [project review](catalog.md#read-a-skill-and-trace-its-use). |
 | A project fact and its limits | **Knowledge** | Record the audience, verified fact, counterexample and source revision. Download the Markdown note. The project must still select an authorized source, publish the reviewed content and configure its access. |
-| A specific task and outcome | **Review deliveries** | Assess the exact evidence on the task. With acceptance and opt-in, [prepare a Case draft](codex-lesson.md). Reuse requires approval of the stored revision. |
+| A specific task and outcome | **Curation → Deliveries** | Assess the exact evidence on the task. With acceptance and opt-in, [prepare a Case draft](codex-lesson.md). Reuse requires approval of the stored revision. |
 
 Expand **Try a request** in **Curation**. Enter an example outcome and choose **Find suggestions** to test retrieval without creating a task or invoking Codex. Unapproved drafts are excluded. See [storage, retrieval and production options](project-memory.md).
 
@@ -90,7 +96,7 @@ The [worker](../tools/codex_work.py) rebuilds the prompt and compares it with th
 3. **Decide what to keep.** When an eligible item of the same kind cites the same file and test, **Compare an existing item from this check** shows one possible match. Check its scope and exception. If the evidence corrects that item, choose **Open existing item** and **Edit draft**. Keep the original delivery link and cite additional evidence in **Source and revision**. For a distinct procedure or observation, use the proposed item or start a new one. If the evidence only explains this delivery, dismiss the suggestion to keep it in history. Preview and save a private revision. Unsaved edits disappear on reload or sign-out. Keep private details and credentials out of drafts. The input checks cannot detect every secret.
 4. **Review the exact revision.** A derived proposal stays blocked until the owner accepts the exact delivery evidence. The same local operator can make both decisions. Acceptance leaves the proposal pending. Inspect **Published locally** and **Latest revision** separately. Saving or dismissing R2 keeps an eligible R1 available. Compare the two before confirming **Approve for local use**. Approval replaces the published revision for this item in this state directory. Manual notes also need explicit approval. A conflicting edit or changed review requires a refresh.
 5. **Select on another task.** During clarification the Studio looks for approved references matching the request. When the brief opens it looks again using the outcome. The brief defaults to **No reference**. Use **Refresh references** after editing the outcome or **Browse all references** to inspect the full eligible list. Choose one eligible revision under **Reviewed reference (optional)**, inspect the excerpt and rebuild the plan. A changed plan requires confirmation. If dispatched, the [executor](../tools/codex_exec.py) sends the excerpt and its revision metadata as optional background. This grants no tools, installs no skill and leaves the profile intact. The CLI's personal memory stays disabled.
-6. **Verify attribution.** **Delivery → Inputs → Reviewed reference** shows the snapshot, its hash and whether the executor receipt matches the plan. The excerpt excludes the source citation, underlying patch, review history and delivery comment. A run can include the reference without improving its result. Compare against a separate task without the reference before drawing conclusions about quality.
+6. **Verify attribution.** **Agent** shows the reference and whether the receipt records it as sent. **Technical details** contains the plan snapshot, hashes and receipt. The excerpt excludes the source citation, underlying patch, review history and delivery comment. A run can include the reference without improving its result. Compare against a separate task without the reference before drawing conclusions about quality.
 
 ### Withdraw or restore a revision
 
@@ -118,7 +124,7 @@ Sign in again and open the confirmed task. **Run with Codex** spends the operato
 | Before the call | Verify the task owner, revision and confirmed plan. Rebuild the prompt from pinned inputs. Check the CLI and require an assertion failure on the original. Read the exact GitHub object again. A changed or closed issue, ambiguous truncated record, paused source or changed connection revision stops dispatch. |
 | Local claim | Recheck the source, session and task in SQLite and claim one execution ID per scope digest in this state directory. Concurrent claims cannot both succeed. A new directory or changed scope can authorize a separate call. This is a local limit with no distributed budget enforcement. |
 | Interruption | A previously running task becomes failed on restart with its ID preserved. Inspect the receipt before considering another call. If a hard stop leaves `operator.json` behind, verify the service has stopped and move the stale login aside before relaunching. An in-flight provider call cannot be revoked by pausing the source. |
-| Review | **Delivery** summarizes the result. Expand the code section to inspect the diff. **Run checks**, **Inputs** and **Sources** separate the regression evidence from the model's suggested check. **Usage metrics** links to the recorded run. An operator can submit one assessment on a successful delivery with matching evidence. With `--lessons`, an explicit acceptance and opt-in allow an unsigned, disabled Case draft. |
+| Review | **Result** compares the original and proposed versions. **Tests** shows the recorded comparison and the agent’s suggestion. **View code** opens the diff. **Technical details** contains the original records. **Usage metrics** links to the recorded run. An operator can submit one assessment on a successful delivery with matching evidence. With `--lessons`, an explicit acceptance and opt-in allow an unsigned, disabled Case draft. |
 
 ## Verify without model traffic
 

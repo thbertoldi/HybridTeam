@@ -1,6 +1,8 @@
-# HybridTeam
+# Clear to Humans
 
-HybridTeam helps organizations delegate work to AI agents and decide whether to accept the result. A task connects the requested outcome, the approved capabilities, the work performed and the evidence available to the reviewer. The owner can inspect the agent's claims, see what was checked independently and identify what still needs a decision.
+Clear to Humans helps organizations delegate work to AI agents and decide whether to accept the result. A task connects the requested outcome, the approved capabilities, the work performed and the evidence available to the reviewer. The owner can inspect the agent's claims, see what was checked independently and identify what still needs a decision.
+
+The Studio and product use the name Clear to Humans. The repository, API group, chart names and existing installations keep their HybridTeam identifiers.
 
 Teams curate models, skills, knowledge, tools and agent configurations. The managed project runs engineering tasks on Kubernetes under project permissions. The [local Studio pilot](docs/studio-codex.md) also accepts document tasks directly and can [suggest a skill or a finding](docs/codex-learning.md) from a delivery. A separate review determines what future tasks can reuse.
 

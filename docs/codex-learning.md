@@ -7,10 +7,10 @@ HT_CODEX_LEARNING=1 workspace/.venv/bin/python -B workspace/lab/codex_pilot.py \
   --state "$work/state" --scope "$work/scope.json" --lessons
 ```
 
-1. Open a successful task originally planned with memory enabled. **Learning proposal** shows the requested model, effort and project data. Opening a task only checks its receipt.
+1. In **Curation → Deliveries**, open a successful task originally planned with memory enabled. **Learning proposal** shows the requested model, effort and project data. Opening a task only checks its receipt.
 2. Inspect the excerpt. If you can share it, select the checkbox and **Ask Codex for a proposal**. This requests one extra, potentially billable turn through the operator's local Codex account. The requested model comes from the verified plan. The provider's actual routing is unknown.
 3. Check the reasoning, evidence, future use and limits. Codex may abstain and explain why. **Learning call** shows reported input and output tokens separately from the delivery. Cached tokens are included in input. Missing readings remain unreported.
-4. Choose **Save knowledge draft** or **Save skill draft** to create one private revision. **Open Curation** takes you to the task's items. The draft keeps the task, execution, evidence, requested model and source. Reuse still requires owner acceptance of the exact delivery, separate approval of the revision and explicit selection on another task. No delivery, patch or draft is applied by this feature.
+4. Choose **Save knowledge draft** or **Save skill draft** to create one private revision. Open the saved draft here or find it in **Drafts**. The draft keeps the task, execution, evidence, requested model and source. Reuse still requires owner acceptance of the exact delivery, separate approval of the revision and explicit selection on another task. No delivery, patch or draft is applied by this feature.
 
 ## What leaves Studio
 
