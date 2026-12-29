@@ -35,6 +35,10 @@ const integration = computed(() =>
 const localSites = computed(() => sites.value.filter((s) => s.kind === 'git'))
 const provider = computed(() => sites.value.find((s) => s.id === (integration.value?.site || site.value)))
 const siteName = (id) => sites.value.find((s) => s.id === id)?.name || id
+const forgeNames = { gitea: 'Gitea', forgejo: 'Forgejo' }
+const projects = computed(() => new Map(connections.value.map((c) => [c.id, c.project])))
+const sourceProject = (item) => item.project || projects.value.get(item.connection)
+const sourceKey = (item) => item.kind === 'commit' ? item.source_key.slice(0, 12) : item.source_key
 const revisionLabel = (r) => r.version + ' · revision ' + r.generation
 const matches = (c) =>
   integrations.value.filter(
@@ -57,7 +61,7 @@ const filtered = computed(() => {
       (!props.selected || props.selected === e.id) &&
       (filter.value === 'All' ||
         (filter.value === 'Linked to a run' ? e.refs.some((r) => r.task) : e.kind === filter.value)) &&
-      [e.title, e.connection_name, ...(scope.value ? [e.source_key, e.project] : [])]
+      [e.title, e.connection_name, e.source_key, sourceProject(e)]
         .join(' ').toLowerCase().includes(query.value.toLowerCase())
   )
   if (scope.value) rows.sort((a, b) => Number(inScope(b)) - Number(inScope(a)))
@@ -83,8 +87,9 @@ watch(() => props.selected, () => act(load))
 function draftFromReference() {
   act(async () => {
     choices.value = []
-    const input = reference.value.trim()
-    const matches = await api('activity/resolve', { reference: input.split(/[?#]/, 1)[0] })
+    const input = reference.value.trim().split(/[?#]/, 1)[0]
+    if (input.includes('@')) throw new Error('Paste a source link without credentials.')
+    const matches = await api('activity/resolve', { reference: input })
     if (matches.length === 1) location.hash = '#/studio?source=' + matches[0].id
     else choices.value = matches
   })
@@ -203,6 +208,10 @@ function state(c) {
           >Branch (optional)<input v-model="branch" placeholder="Default branch" maxlength="150"
         /></label>
       </template>
+      <p v-if="!session.codexPilot && forgeNames[provider?.kind]" class="meta">
+        {{ forgeNames[provider.kind] }} imports are read-only. The branch filters commits.
+        Issues and pull requests cover the whole repository.
+      </p>
       <button class="btn primary" :disabled="busy || !provider">Save connection</button>
     </form>
     <p v-if="loaded && !connections.length && !show" class="empty">No sources connected yet.</p>
@@ -238,7 +247,7 @@ function state(c) {
             {{ c.enabled ? 'Pause' : 'Resume' }}
           </button>
         </div>
-        <a v-if="session.codexPilot && c.synced" class="text-link" href="#/activity">Open activity <ArrowRight :size="15" /></a>
+        <a v-if="c.synced" class="text-link" href="#/activity">Open activity <ArrowRight :size="15" /></a>
       </article>
     </div>
   </template>
@@ -254,13 +263,16 @@ function state(c) {
       <label for="activity-reference">Draft from a synced item</label>
       <div class="reference-row">
         <input id="activity-reference" v-model="reference" :disabled="busy" maxlength="1600"
-          placeholder="GitHub or GitLab link, Jira key or Git SHA" autocomplete="off" spellcheck="false"
+          placeholder="HTTPS link, Jira key or Git SHA" autocomplete="off" spellcheck="false"
           aria-describedby="lookup-scope" required @input="choices = []" />
         <button type="submit" class="btn primary" :disabled="busy || !reference.trim()">
           Open draft <ArrowRight :size="15" />
         </button>
       </div>
-      <small id="lookup-scope">Searches active connections in this project. Review the text before starting a task.</small>
+      <small id="lookup-scope">
+        <template v-if="!session.codexPilot">Paste a GitHub, GitLab, Gitea, Forgejo or Jira link without credentials.</template>
+        Studio searches this project's synced activity without visiting the link.
+      </small>
       <div v-if="choices.length" role="status">
         <p>Choose the source for your draft.</p>
         <p v-for="match in choices" :key="match.id">
@@ -299,7 +311,11 @@ function state(c) {
           :size="18"
       /></span>
       <div class="row-body">
-        <small><strong v-if="scope && inScope(e)">Selected for this pilot · </strong>{{ e.connection_name }} · {{ e.kind }} · {{ when(e.recorded) }}</small>
+        <small>
+          <strong v-if="scope && inScope(e)">Selected for this pilot · </strong>{{ e.connection_name }} ·
+          <template v-if="!session.codexPilot && sourceProject(e)">{{ sourceProject(e) }} · </template>
+          {{ e.kind }} <template v-if="!session.codexPilot">{{ sourceKey(e) }}</template> · {{ when(e.recorded) }}
+        </small>
         <h2>{{ e.title }}</h2>
         <div v-if="!e.refs.length && !e.localTasks?.length" class="muted">No linked run</div>
         <div v-for="(task, index) in e.localTasks" :key="task.name" class="run-link">
@@ -316,7 +332,7 @@ function state(c) {
         </div>
       </div>
       <div class="activity-actions">
-        <a v-if="e.url" :href="e.url" target="_blank" rel="noopener">Source <ArrowUpRight :size="13" /></a
+        <a v-if="e.url" :href="e.url" target="_blank" rel="noopener noreferrer">Source <ArrowUpRight :size="13" /></a
         ><a v-if="session.author && (!scope || inScope(e))" class="btn" :class="{ primary: scope }" :href="'#/studio?source=' + e.id"
           >Draft task <ArrowRight :size="14"
         /></a>
@@ -327,6 +343,7 @@ function state(c) {
 .scope h2 { margin-bottom: 5px; }
 .scope code { overflow-wrap: anywhere; }
 .activity-row strong { color: var(--accent); }
+.activity-row small { overflow-wrap: anywhere; }
 .reference-row { display: flex; flex-wrap: wrap; gap: .65rem; }
 .reference-row input { flex: 1 1 18rem; min-width: 0; }
 form [role='status'] a { overflow-wrap: anywhere; }

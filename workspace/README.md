@@ -25,7 +25,7 @@ The timer runs inside one server process. SQLite preserves occurrences through a
 
 ## Activity and attribution
 
-**Open a draft directly.** In **Activity → Draft from a synced item**, paste a GitHub, GitLab or Jira HTTPS link, a Jira key such as `ENG-17`, or at least seven characters of a Git commit SHA. Choose the connection if several imports match. Review the editable text and select **Start a task**. The task links back to its original activity, including records outside the latest 250.
+**Open a draft directly.** In **Activity → Draft from a synced item**, paste a GitHub, GitLab, Gitea, Forgejo or Jira HTTPS link, a Jira key such as `ENG-17`, or at least seven characters of a Git commit SHA. Choose the connection if several imports match. Review the editable text and select **Start a task**. The task links back to its original activity, including records outside the latest 250.
 
 The lookup searches this project's saved imports from active connections. It never fetches the pasted URL or triggers execution. If the item is missing, a connection manager can sync the source first. Opening a new task from an import checks the source binding again. Pausing a connection preserves existing history.
 
@@ -34,9 +34,10 @@ The lookup searches this project's saved imports from active connections. It nev
 | Local Git | Commit subject, body, time, SHA and the revision's Git note under `refs/notes/hybridteam` | An operator-registered checkout alias and optional branch |
 | GitHub | Commits, issues and pull requests | `owner/repository` |
 | GitLab | Commits, issues and merge requests | `group/project` or a subgroup path |
+| [Gitea and Forgejo](#gitea-and-forgejo) | Commits, issues and pull requests | An allowlisted `owner/repository` |
 | Jira Cloud | Issue key, summary, description and updated time from JQL search | Public `tenant/KEY` or an allowlisted key on a registered site |
 
-Each sync reads at most 50 records per provider endpoint. Repeated syncs update existing records. A schedule can run the sync while the browser is closed. GitHub and GitLab read commit messages and issue/change-request bodies. Local Git also reads notes. Activity is visible to project task readers. Connect a private source only within the intended project. [GitHub REST](https://docs.github.com/en/rest/issues/issues#list-repository-issues) · [GitLab commits](https://docs.gitlab.com/api/commits/) · [Jira enhanced JQL search](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/)
+Each sync reads at most 50 records per provider endpoint. Repeated syncs update existing records. A schedule can run the sync while the browser is closed. Repository services supply commit messages and issue or change-request bodies. Local Git also reads notes. Activity is visible to project task readers. Connect a private source only within the intended project. [GitHub REST](https://docs.github.com/en/rest/issues/issues#list-repository-issues) · [GitLab commits](https://docs.gitlab.com/api/commits/) · [Jira enhanced JQL search](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/)
 
 A line such as `HybridTeam-Run: ht-…` supplies an explicit reference. A match requires the full execution ID on a task in the current project with a recorded Substrate task ID. The record links to the selected profile and names the runtime agent. An unmatched reference or an ordinary commit stays visible without an attribution. The reference associates two records. Establishing who produced a change would also require provenance for the commit itself. In the lab, a **synthetic** Git note links the demonstration commit to an actual attached-report execution.
 
@@ -48,6 +49,28 @@ A line such as `HybridTeam-Run: ht-…` supplies an explicit reference. A match 
 4. If the integration changes, review its new generation. On the connection, select **Use** for that revision to authorize future syncs against the same destination. A schedule captures the revision authorized by its owner. To use a different revision on a timer, create a schedule for the newly bound connection.
 
 The connection records the catalog name, UID, generation and version. Sync checks the enforcing review policy, human approval and destination scope before calling the provider and checks the revision again before storing results. Disabling, rejecting or replacing a bound entry blocks new imports. Already imported activities retain their identity. Existing connections created before catalog binding and operator-provisioned local Git checkouts remain usable. A manager can adopt a matching reviewed integration on an existing connection. New remote connections require a reviewed source. [Connector](hybridteam_workspace/sources.py) · [Jira source integration tests](tests/test_catalog_sources.py)
+
+### Gitea and Forgejo
+
+In managed Studio, add a site to the `sites` array in the server's `HT_SOURCES` file. Use `"kind": "gitea"` for [Gitea](https://docs.gitea.com/development/api-usage/) or `"kind": "forgejo"` for [Forgejo](https://forgejo.org/docs/latest/user/api/usage/). Both require an explicit repository allowlist, even for anonymous reads.
+
+```json
+{
+  "id": "team-forge",
+  "name": "Team Forgejo",
+  "kind": "forgejo",
+  "base": "https://forge.example.org/api/v1",
+  "projects": {"team/library": {}}
+}
+```
+
+Use the HTTPS origin or the API base ending in `/api/v1`, including any installation prefix. Keep credentials, queries and fragments out of the URL. If authentication is required, set `tokenEnv` to the **name** of a server environment variable holding a read-only token. Studio sends it only in the authorization header and refuses redirects. Give each installation a stable site ID.
+
+Restart Studio to load the site. Register `team-forge` and `team/library` as an [activity source](#connect-a-reviewed-activity-source). After review, select the revision in **Connections**, sync and open **Activity**. The optional branch filters commits. Issues and pull requests cover the repository, including closed items. You can import an issue even before the first commit. For example, paste `https://forge.example.org/team/library/issues/7` to draft a request from issue 7.
+
+Studio builds source links from the configured site, repository and item number or SHA. A resync updates the same item within that connection. The task keeps the item's ID, connection and [import revision](../docs/task-inputs-check.md), even when you edit the request. A source link or run reference alone cannot establish delivery. The connector never writes to a repository or runs work there. The local Codex pilot remains limited to its configured GitHub source.
+
+Run the [synthetic HTTP tests](tests/test_forge_intake.py) without a cluster or provider account from `workspace/` with `PYTHONPATH=tests .venv/bin/python -B -m unittest test_forge_intake`.
 
 ## Run a Studio for an existing project
 

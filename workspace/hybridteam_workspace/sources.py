@@ -21,6 +21,7 @@ KEY_LIMIT = 180
 TITLE_LIMIT = 500
 BODY_LIMIT = 4000
 GITHUB_API = "https://api.github.com"
+GITEA_COMPATIBLE = ("gitea", "forgejo")
 
 
 class SourceReviewRequired(HTTPException):
@@ -28,6 +29,12 @@ class SourceReviewRequired(HTTPException):
         super().__init__(
             409, "This activity source needs an enabled, approved catalog revision for this destination."
         )
+
+
+class ProviderHTTPError(HTTPException):
+    def __init__(self, status):
+        self.provider_status = status
+        super().__init__(502, f"The provider returned HTTP {status}. Check the project and its credential.")
 
 
 def identifiers(text):
@@ -130,6 +137,84 @@ def github_issue(data):
     )
 
 
+def forge_api(base):
+    """Accept an operator's HTTPS origin or API v1 base, including a deployment prefix."""
+    try:
+        url = urlsplit(base if isinstance(base, str) else "")
+        if (
+            url.scheme == "https"
+            and url.hostname
+            and url.port != 0
+            and re.fullmatch(r"(?:[\w.-]+|\[[0-9a-fA-F:]+\])(?::\d{1,5})?", url.netloc, re.ASCII)
+            and not re.search(r"[?#\s\x00-\x1f\x7f]", base)
+            and re.fullmatch(r"(?:(?:/[\w.-]+)*/api/v1)?/?", url.path, re.ASCII)
+            and not {".", ".."}.intersection(url.path.split("/"))
+        ):
+            path = url.path.rstrip("/") or "/api/v1"
+            return "https://" + url.netloc.lower() + path
+    except ValueError:
+        pass
+    raise HTTPException(422, "Choose a configured HTTPS site with an API v1 endpoint.")
+
+
+def forge_activity(get, base, project, ref):
+    """Read Gitea and Forgejo metadata. Only the approved site can supply link destinations."""
+    repo = "/repos/" + quote(project, safe="/")
+    web = base.removesuffix("/api/v1") + "/" + project
+    records = {}
+
+    def page(endpoint, **params):
+        rows = get(repo + "/" + endpoint, limit=50, **params)
+        if not isinstance(rows, list) or len(rows) > 50:
+            raise HTTPException(502, "The provider returned an invalid activity page.")
+        return rows
+
+    params = {"sha": ref} if ref else {}
+    empty = False
+    try:
+        commits = page("commits", stat=False, verification=False, files=False, **params)
+    except ProviderHTTPError as exc:
+        # Both APIs return 409 for commits and 404 for pulls before the first commit.
+        if exc.provider_status != 409:
+            raise
+        metadata = get(repo)
+        if metadata.get("full_name") != project or metadata.get("empty") is not True:
+            raise
+        commits, empty = [], True
+    for row in commits:
+        sha = row["sha"]
+        commit = row["commit"]
+        message = commit["message"]
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+            raise HTTPException(502, "The provider returned an invalid commit ID.")
+        records["commit", sha] = item(
+            "commit", sha, message.split("\n", 1)[0], message, commit["committer"]["date"],
+            f"{web}/commit/{sha}",
+        )
+    for endpoint, kind, options in (
+        ("issues", "issue", {"type": "issues"}),
+        ("pulls", "pull request", {"sort": "recentupdate"}),
+    ):
+        if empty and endpoint == "pulls":
+            continue
+        for row in page(endpoint, state="all", **options):
+            # Some versions also include pull requests in the issue feed.
+            if endpoint == "issues" and row.get("pull_request") is not None:
+                continue
+            number = row["number"]
+            if (
+                type(number) is not int or not 0 < number < 2**63
+                or not isinstance(row["title"], str)
+                or row.get("body") is not None and not isinstance(row["body"], str)
+            ):
+                raise HTTPException(502, "The provider returned an invalid work item.")
+            records[kind, number] = item(
+                kind, number, row["title"], row.get("body"), row["updated_at"],
+                f"{web}/{endpoint}/{number}",
+            )
+    return list(records.values())
+
+
 class Sources:
     def __init__(self, sites, transport=None):
         self.sites = {s["id"]: s for s in sites}
@@ -211,7 +296,11 @@ class Sources:
         if not site or not SLUG.fullmatch(project) or any(p in (".", "..") for p in project.split("/")):
             raise HTTPException(422, "Choose an available source and enter a valid project.")
         projects = site.get("projects", {})
-        if (site["kind"] == "git" or projects or site.get("tokenEnv")) and project not in projects:
+        if site["kind"] in GITEA_COMPATIBLE:
+            if not isinstance(projects, dict) or project not in projects:
+                raise HTTPException(422, "Choose a repository allowed on this site.")
+            site = {**site, "base": forge_api(site.get("base", ""))}
+        elif (site["kind"] == "git" or projects or site.get("tokenEnv")) and project not in projects:
             raise HTTPException(
                 422, "This repository or project is outside the configured connection scope."
             )
@@ -219,8 +308,8 @@ class Sources:
             pattern = r"([a-z0-9][a-z0-9-]{0,60}[a-z0-9]|[a-z0-9])/" if site.get("tenantProject") else ""
             if not re.fullmatch(pattern + r"[A-Z][A-Z0-9_]{0,64}", project) or ref:
                 raise HTTPException(422, "Choose a Jira site and project key, without a branch.")
-        if site["kind"] in ("github", "gitlab") and (
-            "/" not in project or site["kind"] == "github" and project.count("/") != 1
+        if site["kind"] in ("github", "gitlab", *GITEA_COMPATIBLE) and (
+            "/" not in project or site["kind"] != "gitlab" and project.count("/") != 1
         ):
             raise HTTPException(422, "Use the repository path, including its owner or group.")
         if ref and (
@@ -242,6 +331,10 @@ class Sources:
                 headers["Authorization"] = (
                     "Basic " + base64.b64encode((site["email"] + ":" + token).encode()).decode()
                 )
+            elif site["kind"] in GITEA_COMPATIBLE:
+                if not re.fullmatch(r"[!-~]+", token):
+                    raise HTTPException(503, "The provider credential is unavailable.")
+                headers["Authorization"] = "token " + token
             else:
                 headers["Authorization"] = "Bearer " + token
         with httpx.Client(
@@ -258,10 +351,7 @@ class Sources:
                 try:
                     with client.stream("GET", path, params=params) as response:
                         if response.status_code != 200:
-                            raise HTTPException(
-                                502,
-                                f"The provider returned HTTP {response.status_code}. Check the project and its credential.",
-                            )
+                            raise ProviderHTTPError(response.status_code)
                         data = bytearray()
                         for chunk in response.iter_bytes():
                             data.extend(chunk)
@@ -286,6 +376,8 @@ class Sources:
         else:
             base = site["base"].rstrip("/")
         with self._reader(site, base) as get:
+            if site["kind"] in GITEA_COMPATIBLE:
+                return forge_activity(get, base, project, cfg["ref"])
             if site["kind"] == "github":
                 path = "/repos/" + quote(project, safe="/")
                 params = {"sha": cfg["ref"]} if cfg["ref"] else {}
@@ -465,6 +557,8 @@ class Sources:
         if not connection or not connection["enabled"]:
             raise HTTPException(409, "This connection is offline.")
         revision = connection.get("catalogRevision")
+        if not revision and self.sites.get(connection["site"], {}).get("kind") in GITEA_COMPATIBLE:
+            raise SourceReviewRequired()
         if schedule is not None and revision != schedule.get("catalogRevision"):
             raise SourceReviewRequired()
         if revision:
