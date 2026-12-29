@@ -1,12 +1,17 @@
 """Registration, revision and governance contracts for the Task Studio catalog."""
 
+import json
+import os
+import sys
 import unittest
 from copy import deepcopy
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from hybridteam_workspace.catalog import Draft, catalog_router, prepare, summarize
+from hybridteam_workspace.delivery_inputs import delivery_inputs, digest, skill_sent
 
 
 def record(name, spec):
@@ -42,6 +47,72 @@ def snapshot(e):
 
 
 class CatalogTests(unittest.TestCase):
+    def test_skill_limit_measures_utf8_and_preserves_the_entire_text(self):
+        body = skill()
+        text = "é\t\n" * 65536
+        self.assertEqual(len(text.encode()), 256 * 1024)
+        body["settings"]["instructions"] = text
+        self.rancher.call.return_value = record(body["name"], prepare(Draft(**body), {}))
+        created = self.client.post("/api/catalog", json=body)
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(self.rancher.call.call_args.args[-1]["spec"]["settings"]["instructions"], text)
+        component = {"name": body["name"], **created.json()["spec"]}
+        sent = {"name": body["name"], "version": body["version"], "instructions": text, "sha256": digest(text)}
+        self.assertTrue(skill_sent(component, {"skills": [sent]}))
+        sent.update(instructions=text.strip(), sha256=digest(text.strip()))
+        self.assertFalse(skill_sent(component, {"skills": [sent]}))
+        status = {"plan": {"components": [component]}, "run": {"skills": [sent]}}
+        (shown,) = delivery_inputs({"metadata": {}, "spec": {}, "status": status}, True)
+        self.assertEqual(shown["role"], "mismatch")
+        self.assertEqual(shown["sha256"], digest(text))
+        body["settings"]["instructions"] += "a"
+        rejected = self.client.post("/api/catalog", json=body)
+        self.assertEqual(rejected.status_code, 422)
+        self.assertIn("256 KiB", rejected.json()["detail"])
+        body["settings"] = {"instructions": text, "scopeRequiredTerms": " " * 4097}
+        self.assertEqual(self.client.post("/api/catalog", json=body).status_code, 422)
+        self.rancher.call.assert_called_once()
+
+    def test_truncated_catalog_write_is_reported_before_review(self):
+        original = skill()
+        result = record(original["name"], prepare(Draft(**original), {}))
+        self.rancher.call.return_value = result
+        changed = dict(original, settings={"instructions": original["settings"]["instructions"] + "\n"})
+        self.assertEqual(self.client.post("/api/catalog", json=changed).status_code, 409)
+        payload = {**snapshot(summarize(result, True)), "draft": changed}
+        revision = self.client.post("/api/catalog/audience-guide/revision", json=payload)
+        self.assertEqual(revision.status_code, 409)
+        self.assertIn("different skill instructions", revision.json()["detail"])
+
+    @unittest.skipUnless(os.environ.get("HT_PACKAGING_REVIEW"), "Set HT_PACKAGING_REVIEW to the pinned checkout")
+    def test_verified_packaging_entry_crosses_catalog_and_adapter_intact(self):
+        tools = Path(__file__).resolve().parents[2] / "tools"
+        with patch.object(sys, "path", [str(tools), *sys.path]):
+            import codex_exec
+            import stage_packaging_skill as package
+
+        files, _, hashes = package.verified(Path(os.environ["HT_PACKAGING_REVIEW"]))
+        path = (package.SKILL / "SKILL.md").as_posix()
+        text = files[path].decode("utf-8")
+        body = dict(skill(), name="opensuse-packaging", version=package.VERSION,
+                    reference="sha256:" + package.EXPECTED, displayName="openSUSE packaging",
+                    capabilities=["packaging.review"], settings={"instructions": text})
+        self.rancher.call.return_value = record(body["name"], prepare(Draft(**body), {}))
+        created = self.client.post("/api/catalog", json=body)
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.json()["reviewState"], "Pending review")
+        stored = self.rancher.call.call_args.args[-1]["spec"]
+        self.assertEqual(stored["settings"]["instructions"].encode(), files[path])
+        # Exercise serialization only. A pending component grants no execution authority.
+        plan = {"components": [{"name": body["name"], **stored}], "sourceFiles": [{"path": "example.py"}],
+                "baseCommit": "a" * 40}
+        spec = {"request": "Inspect a plan", "brief": {}, "requirements": {"materials": "Offline example"}}
+        prompt = codex_exec.request({"spec": spec, "status": {"plan": plan}}, "value = 0\n")
+        (sent,) = json.loads(prompt.rsplit("\n", 1)[1])["skills"]
+        self.assertEqual(sent["version"], package.VERSION)
+        self.assertEqual(codex_exec.sha(sent["instructions"]), hashes[path])
+        self.assertEqual(sent["instructions"].encode(), files[path])
+
     def test_skill_scope_is_explicit_and_checked(self):
         data = skill()
         data["settings"].update(scopeRequiredTerms="API contract, review", scopeExcludedTerms="mock, sample")

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, label, useAction } from './shared.js'
+import { maxSkillBytes, utf8Bytes } from './skillText.js'
 import SkillStarters from './SkillStarters.vue'
 
 const props = defineProps({ types: Object, entries: Array, entry: Object })
@@ -11,6 +12,8 @@ const sites = ref([])
 const siteMessage = ref('')
 const caps = ref('')
 const formType = computed(() => props.types[kind.value])
+const instructionBytes = computed(() => kind.value === 'skill' ? utf8Bytes(form.value.settings.instructions || '') : 0)
+const tooLarge = computed(() => instructionBytes.value > maxSkillBytes)
 const { busy, error, act } = useAction()
 const groups = ['Model', 'Harness', 'Runtime', 'Skill', 'Tool', 'KnowledgeSource', 'Permission']
 const agentParts = computed(() => groups.map(category => ({
@@ -60,6 +63,7 @@ function togglePin(entry, checked) {
   else delete form.value.componentVersions[entry.name]
 }
 function save() {
+  if (tooLarge.value) return
   act(async () => {
     const draft = { ...form.value, kind: kind.value, capabilities: [...new Set(caps.value.split(',').map(s => s.trim()).filter(Boolean))] }
     let result
@@ -95,7 +99,8 @@ function save() {
       <label>Version<input v-model.trim="form.version" required maxlength="254" /></label>
       <label>Purpose<textarea v-model="form.description" rows="2" maxlength="4096"></textarea></label>
       <label v-for="f in formType.fields" :key="f.key">{{ f.label }}
-        <textarea v-if="f.control === 'textarea'" v-model="form.settings[f.key]" :required="f.required" rows="8" maxlength="4096"></textarea>
+        <textarea v-if="f.control === 'textarea'" v-model="form.settings[f.key]" :required="f.required" rows="8"
+          :maxlength="kind === 'skill' && f.key === 'instructions' ? undefined : 4096"></textarea>
         <select v-else-if="f.control === 'gateway' || f.control === 'permission'" :value="form.settings[f.key]"
           :required="f.required" @change="selectBinding(f, $event.target.value)">
           <option value="">Select a revision</option>
@@ -112,6 +117,8 @@ function save() {
         <small v-if="f.hint">{{ f.hint }}</small>
         <small v-if="f.control === 'site' && siteMessage">{{ siteMessage }}</small>
       </label>
+      <small v-if="kind === 'skill'">Instructions use {{ instructionBytes }} of {{ maxSkillBytes }} UTF-8 bytes. Model context limits apply separately.</small>
+      <p v-if="tooLarge" class="error" role="alert">Instructions exceed the 256 KiB inline limit. Your text is intact.</p>
       <p v-if="kind === 'permission'" class="notice">The destination administrator must grant this operation to the named identity. Registration records the intended scope.</p>
       <fieldset v-if="kind === 'agent'">
         <legend>Component revisions</legend>
@@ -131,7 +138,7 @@ function save() {
       </label>
       <label class="inline"><input type="checkbox" v-model="form.enabled" /> Offer this revision after approval</label>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <button class="btn primary" :disabled="busy">{{ busy ? 'Saving…' : 'Save for review' }}</button>
+      <button class="btn primary" :disabled="busy || tooLarge">{{ busy ? 'Saving…' : 'Save for review' }}</button>
     </form>
   </section>
 </template>

@@ -20,7 +20,7 @@ NAME = rf"{DNS}(?:\.{DNS})*"
 Text = Annotated[str, Field(min_length=1, max_length=160)]
 EntryName = Annotated[str, Field(min_length=1, max_length=253, pattern=rf"^{NAME}$")]
 Version = Annotated[str, Field(min_length=1, max_length=254)]
-Setting = Annotated[str, Field(max_length=4096)]
+MAX_SKILL_BYTES = 256 * 1024
 
 
 def field(key, label, control="text", *, optional=False, options=(), hint=""):
@@ -179,7 +179,7 @@ class Draft(Payload):
     description: str = Field(default="", max_length=4096)
     enabled: bool = True
     capabilities: list[Text] = Field(default_factory=list, max_length=64)
-    settings: dict[str, Setting] = Field(default_factory=dict, max_length=64)
+    settings: dict[str, str] = Field(default_factory=dict, max_length=64)
     componentVersions: dict[EntryName, Version] = Field(
         default_factory=dict, max_length=64
     )
@@ -274,6 +274,12 @@ def prepare(draft, entries):
     allowed = {f["key"] for f in fields}
     if draft.settings.keys() - allowed:
         invalid("Use only the public configuration fields for this component type.")
+    for key, text in draft.settings.items():
+        if draft.kind == "skill" and key == "instructions":
+            if len(text.encode("utf-8")) > MAX_SKILL_BYTES:
+                invalid("Inline skill instructions exceed 256 KiB of UTF-8. No revision was stored.")
+        elif len(text) > 4096:
+            invalid("Each other setting must fit within 4,096 characters.")
     settings = {
         k: (v if k == "instructions" else v.strip())
         for k, v in draft.settings.items()
@@ -285,10 +291,10 @@ def prepare(draft, entries):
             invalid("Provide " + f["label"] + ".")
         if value and f["options"] and value not in f["options"]:
             invalid("Unsupported value for " + f["label"] + ".")
-    if draft.kind == "skill" and settings.keys() & {"scopeRequiredTerms", "scopeExcludedTerms"}:
-        if not valid_terms(settings.get("scopeRequiredTerms"), settings.get("scopeExcludedTerms")):
-            invalid("Supply two required phrases with at least three distinct words and at least one exclusion. "
-                    "Use commas and up to five words per phrase.")
+    if (draft.kind == "skill" and settings.keys() & {"scopeRequiredTerms", "scopeExcludedTerms"}
+            and not valid_terms(settings.get("scopeRequiredTerms"), settings.get("scopeExcludedTerms"))):
+        invalid("Supply two required phrases with at least three distinct words and at least one exclusion. "
+                "Use commas and up to five words per phrase.")
     if "endpoint" in settings:
         validate_url(settings["endpoint"], endpoint=True)
     if "credentialSecret" in settings and not re.fullmatch(
@@ -424,9 +430,29 @@ def catalog_router(rancher, session, *, obs_gateway=""):
             e["metadata"]["name"]: e for e in rancher.items(token, "catalogentries")
         }
 
+    def saved_revision(entry, draft):
+        if draft.kind == "skill" and (
+            entry["spec"].get("settings", {}).get("instructions") != draft.settings["instructions"]
+        ):
+            raise HTTPException(409, "The catalog returned different skill instructions. Reload before review.")
+        return summarize(entry, True)
+
     @router.get("")
-    def catalog(user=user_session):
+    def catalog(user=user_session, view: Literal["full", "agents", "labels"] = "full"):
         entries = rancher.items(user["token"], "catalogentries")
+        if view != "full":
+            # A task page needs labels and agent identity, never the whole skill or Case text.
+            concise = []
+            for entry in entries:
+                spec = entry["spec"]
+                projection = {"displayName": spec.get("displayName")}
+                if view == "agents":
+                    if spec.get("category") != "Agent":
+                        continue
+                    projection.update({k: spec.get(k) for k in ("category", "enabled", "version", "capabilities")})
+                    projection["settings"] = {"role": (spec.get("settings") or {}).get("role")}
+                concise.append({"name": entry["metadata"]["name"], "spec": projection})
+            return concise
         guard = any(
             e["spec"].get("reviewRequired") for e in entries
         ) and component_guard(rancher, user["token"])
@@ -498,7 +524,7 @@ def catalog_router(rancher, session, *, obs_gateway=""):
                 "spec": spec,
             },
         )
-        return summarize(entry, True)
+        return saved_revision(entry, body)
 
     @router.post("/{name}/verify-binding")
     def verify_binding(name: EntryName, body: Snapshot, user=user_session):
@@ -550,7 +576,7 @@ def catalog_router(rancher, session, *, obs_gateway=""):
             },
             patch=True,
         )
-        return summarize(saved, True)
+        return saved_revision(saved, body.draft)
 
     @router.post("/{name}/review")
     def review(name: EntryName, body: Decision, user=user_session):
