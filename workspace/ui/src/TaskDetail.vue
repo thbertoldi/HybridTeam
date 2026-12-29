@@ -94,6 +94,8 @@ const canDraft = computed(() =>
   status.value.evaluation?.verdict === 'accepted' && status.value.classification === 'engineering' &&
   plan.value?.adaptation?.memory === 'enabled' && run.value?.toolCalls?.length === 0
 )
+const comparison = computed(() => plan.value?.adaptation?.catalogComparison)
+const removals = computed(() => new Map((plan.value?.composition?.removals || []).map(item => [item.name, item])))
 const options = computed(() => status.value.executorChoices || { agents: {}, skills: {} })
 const offer = computed(() => status.value.caseSuggestion)
 const choice = ref('')
@@ -310,7 +312,12 @@ async function change(action, fields = {}) {
       :task="task" :editable="Boolean(canEvaluate && !pilot)" @refresh="reloadReview" @editing="addingEvidence = $event" />
     <div class="detail-grid">
       <div class="detail-main">
-        <p v-if="status.message" class="notice" role="status">{{ status.message }}</p>
+        <section v-if="phase === 'Failed' && status.effectStatus === 'unknown'" class="notice" role="status">
+          <h2>Execution outcome unknown</h2>
+          <p>{{ status.message || 'The destination may have received the work. Check before starting another task.' }}</p>
+          <p>Execution ID · <code>{{ status.executionId }}</code></p>
+        </section>
+        <p v-else-if="status.message" class="notice" role="status">{{ status.message }}</p>
         <section v-if="run && !task.deliveryReview" class="panel result-panel">
           <div class="section-header">
             <h2>Execution result</h2>
@@ -546,7 +553,7 @@ async function change(action, fields = {}) {
             </div>
           </dl>
         </section>
-        <CaseDraft v-if="canDraft" :key="task.metadata.uid + ':' + task.metadata.resourceVersion" :task="task" />
+        <CaseDraft v-if="canDraft" :managed="!pilot" :key="task.metadata.uid + ':' + task.metadata.resourceVersion" :task="task" />
       </div>
       <aside class="detail-side">
         <section class="panel config">
@@ -565,8 +572,22 @@ async function change(action, fields = {}) {
               <p v-else>Composed from the project catalog. No Case contributed to this proposal.</p>
               <p v-if="plan.adaptation.case">Retained: {{ plan.adaptation.retained.join(', ') || 'none' }}.
                 Added: {{ plan.adaptation.added.join(', ') || 'none' }}. Omitted: {{ plan.adaptation.omitted.join(', ') || 'none' }}.</p>
+              <template v-if="comparison">
+                <p v-if="comparison.effect === 'changed'">
+                  Compared with the initial catalog choice ({{ comparison.agent }}), the Case changed the configuration.
+                  <span v-if="comparison.added.length"> Added {{ comparison.added.join(', ') }}.</span>
+                  <span v-if="comparison.removed.length"> Removed {{ comparison.removed.join(', ') }}.</span>
+                  {{ comparison.promptChanged ? 'The executor prompt changed.' : 'The executor prompt stayed the same.' }}
+                </p>
+                <p v-else-if="comparison.effect === 'unchanged'">The catalog alone proposed the same configuration.</p>
+                <p v-else>The catalog alone could not identify a sufficient configuration.</p>
+                <p class="muted">This comparison uses catalog rankings before runtime checks. No alternative was run.</p>
+              </template>
               <small>Required capabilities · {{ (plan.requiredCapabilities || []).join(', ') }}</small>
             </template>
+            <p v-if="plan.composition">
+              Candidate configuration · {{ plan.composition.costReason }}
+            </p>
             <ul v-if="plan.gaps?.length" class="notice">
               <li v-for="g in plan.gaps" :key="g">{{ g }}</li>
             </ul>
@@ -574,6 +595,10 @@ async function change(action, fields = {}) {
               <small>{{ c.category }} · {{ c.version }}</small
               ><a :href="catalogLink(c.name)">{{ c.displayName || c.name }} <ArrowUpRight :size="13" /></a>
               <p>{{ c.reason }}</p>
+              <details v-if="removals.has(c.name)">
+                <summary>What if we remove this component?</summary>
+                <p v-for="reason in removals.get(c.name).reasons" :key="reason">{{ reason }}</p>
+              </details>
               <details>
                 <summary>Planned revision</summary>
                 <dl class="brief-read">

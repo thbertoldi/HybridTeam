@@ -49,6 +49,15 @@ async function setup(t) {
   return { browser, page, errors, origin, button, text, review, capture, open }
 }
 
+test('preserve an interrupted execution ID without inviting a retry or evaluation', async (t) => {
+  const { page, origin, button, errors } = await setup(t)
+  await page.goto(origin + '/#/task/interrupted')
+  await page.getByRole('heading', { name: 'Execution outcome unknown' }).waitFor()
+  await page.getByText('ht-example-uncertain', { exact: true }).waitFor()
+  assert.equal(await button(/Run in Substrate|Save evaluation|Retry/).count(), 0)
+  assert.deepEqual(errors, [])
+})
+
 test('compare the same documentation and test deliveries before deciding', async (t) => {
   const { page, review, capture, open, errors } = await setup(t)
   for (const name of ['migration', 'regression']) {

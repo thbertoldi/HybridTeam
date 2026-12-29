@@ -67,7 +67,7 @@ Package the Studio UI and API, catalog and controller together with optional int
 - Give another team a clean-project guide, sample data, role assignments, health checks, upgrade and recovery instructions. Exercise backup and restore of task history, reviews, Studio connections and schedules. Test permission denial after rollback.
 - Qualify one independent team with an approved model endpoint and a low-risk engineering task. Capture onboarding time, support effort and the owner's verdict. Require a reviewed release record and rollback rehearsal before expanding distribution.
 
-**Shared-cluster check.** Two projects would claim 17 common objects in catalog 0.3.6. [Reproduce the overlap and review the recovery criteria](release-isolation.md) before qualifying a second installation.
+**Shared-cluster check.** Two projects would claim 17 common objects in catalog 0.3.7. [Reproduce the overlap and review the recovery criteria](release-isolation.md) before qualifying a second installation.
 
 ### Build a local package preview
 

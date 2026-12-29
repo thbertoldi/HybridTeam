@@ -177,11 +177,17 @@ class DraftCaseTest(AcceptedRun):
 
         self.assertIsNone(plan()["adaptation"]["case"])
         entry["status"] = {"decision": "Approved", "approvedBy": "fixture-reviewer", "observedGeneration": 1}
-        self.assertIn("review-change", plan()["adaptation"]["retained"])
-        self.assertIsNone(plan(memory="review policy unavailable")["adaptation"]["case"])
+        # Narrative applicability is for readers. Unscoped pins cannot influence planning.
+        self.assertIsNone(plan()["adaptation"]["case"])
+        entry["spec"]["settings"].update(scopeRequiredTerms="retry count, review", scopeExcludedTerms="timeout")
         entry["metadata"]["generation"] = 2
         self.assertIsNone(plan()["adaptation"]["case"])
-        entry["metadata"]["generation"] = 1
+        entry["status"]["observedGeneration"] = 2
+        self.assertIn("review-change", plan()["adaptation"]["retained"])
+        self.assertIsNone(plan(memory="review policy unavailable")["adaptation"]["case"])
+        entry["metadata"]["generation"] = 3
+        self.assertIsNone(plan()["adaptation"]["case"])
+        entry["metadata"]["generation"] = 2
 
         def revoked(_):
             raise ValueError("Synthetic runtime permission revoked")
@@ -281,8 +287,8 @@ class LessonReuseTest(AcceptedRun):
         self.assertFalse(accepted["caseDecision"]["used"])
         self.assertIsNone(accepted["plan"]["adaptation"]["case"])
 
-    def test_irrelevant_check_and_compatible_pin_have_different_scope(self):
-        for name, retained in (("guide-example", False), ("fractional-timeout", True)):
+    def test_excluded_case_cannot_lend_a_compatible_pin(self):
+        for name in ("guide-example", "fractional-timeout"):
             with self.subTest(task=name):
                 on, off = self.trial(name), self.trial(name, mode="off")
                 self.assertIsNone(on["offer"])
@@ -291,8 +297,8 @@ class LessonReuseTest(AcceptedRun):
                 self.assertEqual(status["brief"], off["plans"]["ignore"]["brief"])
                 self.assertEqual(status["plan"]["components"], off["plans"]["ignore"]["plan"]["components"])
                 adaptation = status["plan"]["adaptation"]
-                self.assertEqual(bool(adaptation["case"]), retained)
-                self.assertEqual("revise-code" in adaptation["retained"], retained)
+                self.assertIsNone(adaptation["case"])
+                self.assertEqual(adaptation["retained"], [])
 
 
 if __name__ == "__main__":

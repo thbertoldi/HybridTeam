@@ -126,7 +126,8 @@ class ControllerPoolTest(unittest.TestCase):
             elapsed = (perf_counter() - start) * 1000
             with lock:
                 waits.append(elapsed)
-            return {"taskId": execution_id, "sessionId": "fixture", "checks": [{"passed": True}]}
+            return {"executionId": execution_id, "taskId": execution_id, "sessionId": "fixture",
+                    "state": "TASK_STATE_COMPLETED", "checks": [{"passed": True}]}
 
         with patch.dict(os.environ), patch("workflow.catalog", lambda: fixture.entries), \
                 patch("workflow.memory_state", lambda: "enabled"), patch("run_substrate.resolve", lambda *_: {"local": True}), \

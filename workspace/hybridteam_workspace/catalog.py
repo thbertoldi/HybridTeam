@@ -13,6 +13,7 @@ from .obs_studio import observe
 from .operation_grants import OperationContext, valid_gateway
 from .rancher import VERSION
 from .review import component_guard, reviewed
+from .task_scope import valid_terms
 
 DNS = r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?"
 NAME = rf"{DNS}(?:\.{DNS})*"
@@ -45,6 +46,11 @@ TYPES = {
         "Skill",
         [
             field("instructions", "Instructions supplied to the executor", "textarea"),
+            field("scopeRequiredTerms", "Required phrases for this skill", optional=True,
+                  hint="For a specialist, supply comma-separated phrases such as API contract, review. "
+                       "The first must appear in the outcome. Leave both scope fields blank for a general skill."),
+            field("scopeExcludedTerms", "Exclude this skill when any phrase occurs", optional=True,
+                  hint="For example, preview, deprecated. Checks the brief and supplied material."),
         ],
     ),
     "model": (
@@ -279,6 +285,10 @@ def prepare(draft, entries):
             invalid("Provide " + f["label"] + ".")
         if value and f["options"] and value not in f["options"]:
             invalid("Unsupported value for " + f["label"] + ".")
+    if draft.kind == "skill" and settings.keys() & {"scopeRequiredTerms", "scopeExcludedTerms"}:
+        if not valid_terms(settings.get("scopeRequiredTerms"), settings.get("scopeExcludedTerms")):
+            invalid("Supply two required phrases with at least three distinct words and at least one exclusion. "
+                    "Use commas and up to five words per phrase.")
     if "endpoint" in settings:
         validate_url(settings["endpoint"], endpoint=True)
     if "credentialSecret" in settings and not re.fullmatch(

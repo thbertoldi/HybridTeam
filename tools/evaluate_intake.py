@@ -63,7 +63,7 @@ def render():
         elif name == "intake-workflow" and doc["kind"] == "ConfigMap":
             files = doc["data"]
             for module in ("workflow", "case_intake", "component_review", "elicitation", "adaptation", "planner",
-                           "task_contract", "run_substrate"):
+                           "task_contract", "task_scope", "composition", "run_substrate"):
                 if files[module + ".py"].strip() != (CHART / "files" / (module + ".py")).read_text().strip():
                     raise ValueError(f"Rendered controller differs from {module}.py")
             chart["controller"] = digest(files)

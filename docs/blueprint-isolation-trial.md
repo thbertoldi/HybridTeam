@@ -1,6 +1,6 @@
 # Can the current Blueprint serve two isolated targets?
 
-**Offline result for catalog 0.3.6.** One option for a future rehearsal is one HybridTeam installation per independently verified target cluster. Separate clusters can keep the chart objects distinct without changing the chart. On a common target the two renders share **33 identities** and name the same Helm release. The shared-cluster installation remains blocked.
+**Offline result for catalog 0.3.7.** One option for a future rehearsal is one HybridTeam installation per independently verified target cluster. Separate clusters can keep the chart objects distinct without changing the chart. On a common target the two renders share **33 identities** and name the same Helm release. The shared-cluster installation remains blocked.
 
 ## Reproduce locally
 
@@ -17,7 +17,7 @@ Both test suites should pass. The strict checker should exit **1** for known ove
 
 ## What the two renders measure
 
-The [trial](../tests/test_blueprint_isolation.py) follows the [project AIWorkload](../deploy/ai-factory/aiworkloads/hybridteam-project.yaml) through its versioned [Blueprint](../deploy/ai-factory/blueprints/hybridteam-0.3.6.yaml) and checks the ClusterRepo name and [local chart](../charts/hybridteam-catalog/Chart.yaml) pin. Both renders use release `hybridteam-catalog` in `hybridteam-system`, with the workflow and organizational memory enabled. As in the [Factory render check](../deploy/ai-factory/tests/validate.py), Helm uses Kubernetes 1.37.0 capabilities and includes CRDs. No repository or cluster is contacted.
+The [trial](../tests/test_blueprint_isolation.py) follows the [project AIWorkload](../deploy/ai-factory/aiworkloads/hybridteam-project.yaml) through its versioned [Blueprint](../deploy/ai-factory/blueprints/hybridteam-0.3.7.yaml) and checks the ClusterRepo name and [local chart](../charts/hybridteam-catalog/Chart.yaml) pin. Both renders use release `hybridteam-catalog` in `hybridteam-system`, with the workflow and organizational memory enabled. As in the [Factory render check](../deploy/ai-factory/tests/validate.py), Helm uses Kubernetes 1.37.0 capabilities and includes CRDs. No repository or cluster is contacted.
 
 - **A** uses the checked-in `local` selector, `hybridteam-demo` project and default model routes.
 - **B** uses an in-memory `trial-downstream` selector and `workflow.projectNamespace=trial-beta`. It exercises real chart values `workflow.ollamaURL` and `workflow.compatibleAPIBase` against a synthetic model Service name in that project. The controller URL and compatible ModelConfig change. The chart supplies neither upstream model Service.

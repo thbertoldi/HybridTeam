@@ -14,6 +14,12 @@ Explore the Studio with synthetic project data. [Sign in](docs/images/login-desk
 
 ## Try it
 
+**To check what the proposed agent can deliver**, review the [delivery contract](docs/task-contract.md) before dispatch. Inspect [what each component contributes](docs/composition.md) and [whether an approved Case changed the choice](docs/catalog.md#scope-for-engineering-work). After execution, [inspect conflicting observations and missing evidence](docs/delivery-evidence.md#start-with-exceptions) before recording your decision.
+
+**To evaluate specialization**, [freeze the fixed configurations](docs/profile-trial.md) and [reconcile attempts and active review time](docs/delivery-cost.md) for each accepted delivery. The local examples exercise the measurement process with synthetic tasks.
+
+**If execution is interrupted**, [inspect the recorded identity and destination](docs/execution-recovery.md) before submitting any more work. Operators can [rehearse an upgrade and rollback](docs/execution-recovery.md#rehearse-an-upgrade-and-rollback) in a disposable cluster.
+
 **To adapt a team procedure**, explore the [engineering templates](docs/engineering-skills.md) for SUSE Observability, OpenTelemetry, OBS and IBS. Try the Collector check with a synthetic trace, or review a pinned openSUSE packaging skill offline.
 
 **To test tool permissions**, [preview one public OBS build in Studio](docs/obs-studio.md#try-it-without-a-cluster). Confirm the exact package and source revision, then withdraw the permission between preview and confirmation. The default exercise runs offline. An optional anonymous read checks real openSUSE Factory history.

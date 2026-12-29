@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { Download } from 'lucide-vue-next'
 import { api, useAction } from './shared.js'
 
-const props = defineProps({ task: Object })
+const props = defineProps({ task: Object, managed: Boolean })
 const { act, busy, error } = useAction()
 const fields = ref({ name: '', version: '1.0.0', lesson: '', applicability: '', counterexample: '', optIn: false })
 const draft = ref(null)
@@ -45,6 +45,17 @@ function preview() {
             placeholder="When validating an integer count in Python." /></label>
           <label>When would this be wrong?<input v-model.trim="fields.counterexample" required maxlength="240"
             placeholder="A timeout may accept fractions." /></label>
+          <details v-if="managed">
+            <summary>When may this Case influence agent selection?</summary>
+            <p>Without a matching rule this draft stays available for reading. Use two or more phrases
+              with at least three distinct words. The first must occur in the outcome. The others can
+              also occur in the context.</p>
+            <label>Required phrases<input v-model.trim="fields.scopeRequiredTerms" maxlength="512"
+              :required="!!fields.scopeExcludedTerms" placeholder="retry count, Python, validate" /></label>
+            <label>Exclude if any phrase occurs<input v-model.trim="fields.scopeExcludedTerms" maxlength="512"
+              :required="!!fields.scopeRequiredTerms" placeholder="timeout, fractional, interval" /></label>
+            <p>Separate phrases with commas. Exclusions also apply to constraints, checks and supplied materials.</p>
+          </details>
           <label class="inline"><input v-model="fields.optIn" type="checkbox" required />
             Use this accepted delivery for one draft.</label>
           <button class="btn" :disabled="busy || !fields.optIn">Preview Case</button>

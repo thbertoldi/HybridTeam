@@ -60,7 +60,7 @@ def build(stage):
     for package in ui_package["dependencies"]:
         shutil.copyfile(ui / "node_modules" / package / "LICENSE", licenses / package.replace("/", "-"))
 
-    # The review module is a symlink into the catalog chart in the source tree.
+    # Copy the review and scope modules through their links to the catalog chart.
     api = bundle / "hybridteam_workspace"
     api.mkdir()
     for module in (workspace / api.name).glob("*.py"):

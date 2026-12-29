@@ -273,8 +273,11 @@ class ReviewProject(FixtureRancher):
             }],
             "gaps": ["Worker identity is unspecified."],
         }
+        interrupted = task("interrupted", "Review the API contract", "Explain the change.", ["code.review"], "")
+        interrupted["status"].update(phase="Failed", effectStatus="unknown", executionId="ht-example-uncertain")
+        del interrupted["status"]["run"]
         self.tasks = {
-            t["metadata"]["name"]: t for t in (ui, design, speed, guide, change, planned, ci, *examples)
+            t["metadata"]["name"]: t for t in (ui, design, speed, guide, change, planned, ci, interrupted, *examples)
         }
 
     def permitted(self, token, verb, resource, *args, **kwargs):

@@ -1,6 +1,6 @@
 # Can two projects own independent catalog releases?
 
-**Blocked for chart 0.3.6 on a shared cluster.** Two workflow releases each render 85 objects. They would claim the same 13 objects in `kagent` and the same four cluster-wide review controls. Changing the release and project namespaces leaves those identities unchanged.
+**Blocked for chart 0.3.7 on a shared cluster.** Two workflow releases each render 85 objects. They would claim the same 13 objects in `kagent` and the same four cluster-wide review controls. Changing the release and project namespaces leaves those identities unchanged.
 
 ## Repeat the check offline
 
@@ -11,7 +11,7 @@ python3 -B tools/check_release_scope.py
 PYTHONPATH=tests python3 -B -m unittest -v test_release_scope
 python3 -B tools/check_release_scope.py --json --require-disjoint
 # To check the packaged chart
-python3 -B tools/check_release_scope.py --chart ../hybridteam-preview/hybridteam-catalog-0.3.6.tgz --require-disjoint
+python3 -B tools/check_release_scope.py --chart ../hybridteam-preview/hybridteam-catalog-0.3.7.tgz --require-disjoint
 ```
 
 The diagnostic command prints the collision list. The tests pin the known identities, so a green test run reproduces the finding. The **strict** commands exit **1** for a collision in either workflow mode, **0** for disjoint renders, and **2** if the check could not produce valid inventories.

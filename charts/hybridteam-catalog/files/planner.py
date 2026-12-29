@@ -4,6 +4,7 @@ import hashlib
 import json
 from functools import lru_cache
 from itertools import combinations, product
+from math import comb
 from urllib.error import HTTPError, URLError
 
 REASONS = {
@@ -76,17 +77,58 @@ def rank_group(group, needed):
     return len(group), len(capabilities - needed), tuple(item["name"] for item in group)
 
 
-def skill_set(pool, required, forced=(), preferred=()):
+CHOICE_REQUIRED = ("Several skills fit with different instructions. Which skill should this task use? "
+                   "Select a required skill or clarify the outcome.")
+MAX_SKILL_COMBINATIONS = 20000
+
+
+class SkillChoiceRequired(ValueError):
+    pass
+
+
+def skill_instructions(components):
+    return sorted((tuple(i["capabilities"]), i["settings"]["instructions"].strip())
+                  for i in components if i["category"] == "Skill")
+
+
+def specialist_count(components):
+    return sum(i["category"] == "Skill" and "scopeRequiredTerms" in i["settings"] for i in components)
+
+
+def skill_set(pool, required, forced=(), preferred=(), *, engineering=False):
     fixed = [pool[n] for n in sorted(set(forced)) if n in pool and pool[n]["category"] == "Skill"]
     remaining = required - {c for item in fixed for c in item["capabilities"]}
     if not remaining:
         return fixed
     choices = [v for v in pool.values() if v["category"] == "Skill" and remaining.intersection(v["capabilities"])]
+
+    def score(group):
+        scoped = specialist_count(group) if engineering else 0
+        return (*rank_group(group, required)[:2], -scoped, -sum(i["name"] in preferred for i in group))
+
+    if not remaining.issubset(c for i in choices for c in i["capabilities"]):
+        return []
+    budget = MAX_SKILL_COMBINATIONS
     for size in range(1, min(len(choices), len(remaining)) + 1):
+        # Never choose from a partially examined size tier.
+        budget -= comb(len(choices), size)
+        if budget < 0:
+            raise SkillChoiceRequired("This profile has too many skill combinations. "
+                                      "Select required skills or narrow the requested capabilities.")
         covers = (group for group in combinations(choices, size)
                   if remaining <= {cap for item in group for cap in item["capabilities"]})
-        best = min(covers, key=lambda g: (rank_group(g, required)[:2], -sum(i["name"] in preferred for i in g),
-                                         tuple(i["name"] for i in g)), default=None)
+        best = best_key = None
+        ambiguous = False
+        for group in covers:
+            key = score(group)
+            if best is None or key < best_key:
+                best, best_key, ambiguous = group, key, False
+            elif engineering and key == best_key:
+                # Renaming a skill must not silently switch to different instructions.
+                if skill_instructions(group) != skill_instructions(best):
+                    ambiguous = True
+        if ambiguous:
+            raise SkillChoiceRequired(CHOICE_REQUIRED)
         if best:
             return fixed + list(best)
     return []
@@ -172,9 +214,14 @@ def evaluate(profile, entries, requirements, skill_caps, agent_caps, check, forc
     for name in forced:
         if name not in pool or pool[name]["category"] != "Skill":
             gaps.append("The requested skill is unavailable at the pinned version on this profile: " + name + ".")
-    skills = skill_set(pool, skill_caps, forced, preferred)
-    if not skills:
-        gaps.append("No enabled pinned instruction set covers " + ", ".join(sorted(skill_caps)) + ".")
+    try:
+        skills = skill_set(pool, skill_caps, forced, preferred, engineering=source == "brief")
+    except SkillChoiceRequired as exc:
+        gaps.append(str(exc))
+        skills = []
+    else:
+        if not skills:
+            gaps.append("No enabled pinned instruction set covers " + ", ".join(sorted(skill_caps)) + ".")
     sources = [((), {})]
     required = skill_caps | {"text.generate", "agent.execute", "execution.isolate"}
     if source == "project":

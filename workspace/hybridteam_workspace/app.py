@@ -19,7 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .automation import INTERVALS, Scheduler, approved_request, contract
 from .catalog import catalog_router
-from .draft_case import InvalidDraft, draft_case
+from .draft_case import InvalidDraft, draft_case, public as public_case_field
+from .task_scope import valid_terms
 from .evidence import (
     ATTACHMENTS,
     HEX,
@@ -94,6 +95,8 @@ class CasePreview(Input):
     lesson: str = Field(min_length=1, max_length=240)
     applicability: str = Field(min_length=1, max_length=240)
     counterexample: str = Field(min_length=1, max_length=240)
+    scopeRequiredTerms: str = Field(default="", max_length=512)
+    scopeExcludedTerms: str = Field(default="", max_length=512)
 
 
 class TaskAction(Input):
@@ -381,10 +384,18 @@ def create_app(*, pilot=None):
             raise HTTPException(409, "The source task changed. Review the delivery again.")
         try:
             build_draft = draft_case if pilot is None else pilot.draft
-            return build_draft(
+            draft = build_draft(
                 task, opt_in=body.optIn, name=body.name, version=body.version, lesson=body.lesson,
                 applicability=body.applicability, counterexample=body.counterexample,
             )
+            if body.scopeRequiredTerms or body.scopeExcludedTerms:
+                if pilot is not None or not valid_terms(body.scopeRequiredTerms, body.scopeExcludedTerms):
+                    raise InvalidDraft("Supply two required phrases with three distinct words and at least one exclusion.")
+                draft["spec"]["settings"].update(
+                    scopeRequiredTerms=public_case_field(body.scopeRequiredTerms, r".{1,512}"),
+                    scopeExcludedTerms=public_case_field(body.scopeExcludedTerms, r".{1,512}"),
+                )
+            return draft
         except InvalidDraft as exc:
             raise HTTPException(422, str(exc)) from exc
         except (ValueError, TypeError, AttributeError, KeyError, RecursionError) as exc:

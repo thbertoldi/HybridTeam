@@ -1,9 +1,15 @@
 """Bind a confirmed engineering brief to a project executor before showing its proposal."""
 
 import re
+from itertools import groupby
 
-from planner import available, digest, evaluate, filled, select_ordered
+from composition import explain
+from planner import (
+    CHOICE_REQUIRED, available, digest, evaluate, filled, select_ordered, skill_instructions, specialist_count,
+)
+from run_substrate import prompt_for
 from task_contract import delivery_contract
+from task_scope import TaskScope
 
 GUARD = "case-reviews.hybridteam.local"
 
@@ -63,31 +69,47 @@ def choices(entries):
     return {"agents": agents, "skills": skills}
 
 
-def matching_cases(entries, profile, required):
+def matching_cases(entries, profile, required, scope):
     """Group reviewed revisions by the pinned skills they can contribute to this profile."""
     found = {}
     pool, meta = available(profile, entries), profile["metadata"]
     skills = {name: item["version"] for name, item in pool.items()
               if item["category"] == "Skill" and required.intersection(item["capabilities"])}
-    for entry in entries.values():
+    for name, entry in entries.items():
         data, case, review = entry["spec"], entry["metadata"], entry.get("status", {})
         pins = data.get("componentVersions", {})
         human = review.get("approvedBy", "")
-        if (data.get("category") != "Case" or data.get("enabled") is False or case.get("deletionTimestamp")
+        if (data.get("category") != "Case" or data.get("enabled", True) is not True or case.get("deletionTimestamp")
+                or case.get("name") != name or not filled(data.get("version")) or not filled(data.get("reference"))
                 or case.get("namespace") != meta["namespace"] or not case.get("uid") or not case.get("generation")
                 or review.get("decision") != "Approved" or review.get("observedGeneration") != case["generation"]
-                or not filled(human) or human.startswith("system:") or meta["name"] not in data.get("components", [])
+                or not filled(human) or human != human.strip() or human.startswith("system:") or meta["name"] not in data.get("components", [])
                 or pins.get(meta["name"]) != profile["spec"]["version"]):
             continue
         hints = frozenset(n for n in data["components"] if n in skills and pins.get(n) == skills[n])
-        if hints:
+        if hints and scope.applies(data.get("settings", {})):
             found.setdefault(hints, []).append(entry)
     return found
 
 
+def ordered_choices(ranked):
+    """A tie across Case preferences must obey the same rules as a tie inside one profile."""
+    for score, keys in groupby(sorted(ranked), key=lambda order: order[:-2]):
+        orders = list(keys)
+        if not score[0] and len(orders) > 1:
+            signatures = {tuple(skill_instructions(ranked[k][0]["components"])) for k in orders}
+            if len(signatures) > 1:
+                yield None
+                return
+        yield from orders
+
+
 def adapted_candidates(ranked, forced, memory):
     """Build revision evidence only for candidates reached during binding verification."""
-    for order in sorted(ranked):
+    for order in ordered_choices(ranked):
+        if order is None:
+            yield {"agent": "", "components": [], "gaps": [CHOICE_REQUIRED]}
+            return
         plan, cases = ranked[order]
         selected = {c["name"] for c in plan["components"]}
         for entry in sorted(cases, key=lambda e: e["metadata"]["name"] if e else ""):
@@ -111,6 +133,23 @@ def adapted_candidates(ranked, forced, memory):
             yield {**plan, "gaps": list(plan["gaps"]), "adaptation": adaptation}
 
 
+def catalog_comparison(spec, selected, baseline, needs):
+    """Compare catalog choices before binding. Never imply a second execution."""
+    if not baseline or baseline["gaps"]:
+        return {"effect": "unavailable"}
+    before = {item["name"] for item in baseline["components"]}
+    after = {item["name"] for item in selected["components"]}
+    changed = before != after or baseline["agent"] != selected["agent"]
+
+    def prompt(plan):
+        candidate = {**plan, "source": "brief", "requiredCapabilities": sorted(needs)}
+        return prompt_for(spec, candidate, "")[0]
+
+    return {"effect": "changed" if changed else "unchanged", "agent": baseline["agent"],
+            "promptChanged": changed and prompt(selected) != prompt(baseline),
+            "added": sorted(after - before), "removed": sorted(before - after)}
+
+
 def engineering_plan(spec, fit, entries, verify_binding, memory):
     brief, inputs = spec.get("brief", {}), spec.get("requirements", {})
     needs = set(fit.get("capabilities", []))
@@ -128,18 +167,24 @@ def engineering_plan(spec, fit, entries, verify_binding, memory):
     forced = sorted(set(inputs.get("requiredSkills", [])))
     preferred = inputs.get("preferredAgent", "")
     eligible = [p for p in profiles(entries) if not preferred or p["metadata"]["name"] == preferred]
-    ranked = {}
+    scope = TaskScope(brief, inputs.get("materials", "") + "\n" + brief.get("acceptance", ""))
+    entries = {name: entry for name, entry in entries.items() if entry["spec"].get("category") != "Skill"
+               or scope.applies(entry["spec"].get("settings", {}), generic=True)}
+    ranked, baseline = {}, {}
     for p in eligible:
-        groups = matching_cases(entries, p, needs) if memory == "enabled" else {}
+        groups = matching_cases(entries, p, needs, scope) if memory == "enabled" else {}
         groups[frozenset()] = [None]  # Always consider the project catalog on its own.
         for hints, cases in groups.items():
             for rank, plan in evaluate(p, entries, inputs, needs, needs, None, forced, hints):
+                scoped = specialist_count(plan["components"])
+                if not hints:
+                    baseline[(*rank[:3], -scoped, *rank[3:])] = (plan, [])
                 kept = hints.intersection(c["name"] for c in plan["components"])
                 if hints and not kept:
                     continue
                 # Rank includes the profile and component names. Different preferences
                 # can yield the same configuration, so break ties by Case name across groups.
-                order = (*rank[:3], -len(kept), *rank[3:])
+                order = (*rank[:3], -scoped, -len(kept), *rank[3:])
                 _, tied_cases = ranked.setdefault(order, (plan, []))
                 tied_cases.extend(cases)
     result = {"agent": "", "components": [], "gaps": []}
@@ -149,11 +194,17 @@ def engineering_plan(spec, fit, entries, verify_binding, memory):
         gaps.append("No enabled project executor matches the selected profile and delivery mode.")
     result["gaps"].extend(gaps)
     ready = not result["gaps"]
+    if ready and result["adaptation"]["case"]:
+        first = next(ordered_choices(baseline), None)
+        original = baseline[first][0] if first is not None else None
+        result["adaptation"]["catalogComparison"] = catalog_comparison(spec, result, original, needs)
     if not ready:
         contract["allowedOperations"] = []
     summary = ("The proposed executor will return the deliverable in this task using the confirmed brief and supplied materials."
                if ready else "Resolve the missing inputs or capabilities and rebuild the proposal.")
     plan = {**result, "ready": ready, "summary": summary, "source": "brief", "requiredCapabilities": sorted(needs),
             "deliveryContract": contract}
+    if ready:
+        plan["composition"] = explain(plan, inputs)
     plan["fingerprint"] = digest({"plan": plan, "brief": brief, "requirements": inputs})
     return plan

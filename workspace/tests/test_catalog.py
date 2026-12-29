@@ -42,6 +42,16 @@ def snapshot(e):
 
 
 class CatalogTests(unittest.TestCase):
+    def test_skill_scope_is_explicit_and_checked(self):
+        data = skill()
+        data["settings"].update(scopeRequiredTerms="API contract, review", scopeExcludedTerms="mock, sample")
+        self.assertEqual(prepare(Draft(**data), {})["settings"], data["settings"])
+        for invalid in ({"scopeRequiredTerms": "API"}, {"scopeExcludedTerms": ""},
+                        {"scopeRequiredTerms": "API contract, re.*"}):
+            changed = {**data, "settings": {**data["settings"], **invalid}}
+            with self.assertRaises(HTTPException):
+                prepare(Draft(**changed), {})
+
     def test_model_digest_supported_by_runtime_can_be_registered(self):
         source = "ollama://qwen2.5-coder:7b@sha256:" + "a" * 64
         draft = Draft(

@@ -55,6 +55,7 @@ class EngineeringTest(unittest.TestCase):
         self.entries["prior-review"] = {
             "metadata": {"name": "prior-review", "namespace": "hybridteam-demo", "uid": "fixture-uid", "generation": 2},
             "spec": {"category": "Case", "version": "1.1.0", "reference": "fixture://original-delivery",
+                     "settings": {"scopeRequiredTerms": "API contract, review", "scopeExcludedTerms": "layout, style"},
                      "components": ["engineering-executor", name, "design-tests"],
                      "componentVersions": {"engineering-executor": profile["version"], name: "1.0.0", "design-tests": "1.0.0"}},
             "status": {"decision": "Approved", "observedGeneration": 2, "approvedBy": "fixture-reviewer"}}

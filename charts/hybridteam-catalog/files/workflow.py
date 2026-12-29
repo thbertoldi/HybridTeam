@@ -3,12 +3,14 @@
 import concurrent.futures
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import re
 import signal
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -18,7 +20,7 @@ from case_intake import case_decision, intake_guard_current
 from component_review import GUARD as COMPONENT_GUARD
 from component_review import component_catalog, component_guard_current
 from elicitation import FIT_METHOD, classify_brief, classify_engineering, elicit
-from planner import digest, plan_task
+from planner import digest, filled, plan_task
 from run_substrate import question_message
 
 NAMESPACE = os.environ["PROJECT_NAMESPACE"]
@@ -26,6 +28,7 @@ API = "/apis/hybridteam.local/v1alpha1/namespaces/" + NAMESPACE
 TOKEN_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 TLS = ssl.create_default_context(cafile=str(TOKEN_DIR / "ca.crt"))
 BASE = "https://kubernetes.default.svc"
+STATUS_ERRORS = (OSError, http.client.HTTPException, json.JSONDecodeError)
 
 
 def now():
@@ -118,19 +121,69 @@ def resolve_plan(spec, fit, entries):
     return plan_task(spec, fit["classification"], entries, access_check, verify)
 
 
+def same_revision(task, fresh):
+    original, meta = task["metadata"], fresh["metadata"]
+    return (not meta.get("deletionTimestamp") and original.get("uid")
+            and all(meta.get(k) == original.get(k) for k in ("name", "namespace", "uid", "generation"))
+            and fresh["spec"] == task["spec"])
+
+
 def finish_run(task, status):
-    # An unrelated metadata update must not lose a completed managed run.
-    for i in range(4):
+    """Retry only the status write, and only over the original Running snapshot."""
+    running = task["status"]
+    if (running.get("phase") != "Running" or running.get("executionId") != status.get("executionId")
+            or running.get("observedGeneration") != task["metadata"]["generation"]):
+        return
+    for attempt in range(4):
         try:
+            if attempt:
+                time.sleep(0.1 * 2 ** (attempt - 1))
+                fresh = kube(API + "/engineeringtasks/" + task["metadata"]["name"])
+                # The last PUT may have succeeded despite a lost response. A
+                # receipt or any other status change belongs to its writer.
+                if not same_revision(task, fresh) or fresh.get("status") != running:
+                    return
+                task = fresh
             return update_status(task, status)
         except urllib.error.HTTPError as exc:
-            if exc.code != 409 or i == 3:
+            if exc.code in (404, 410):
+                return
+            if exc.code not in (408, 409, 429) and exc.code < 500:
                 raise
-            fresh = kube(API + "/engineeringtasks/" + task["metadata"]["name"])
-            if (fresh["metadata"]["uid"] != task["metadata"]["uid"] or fresh["spec"] != task["spec"] or
-                    fresh.get("status", {}).get("executionId") != status.get("executionId")):
-                raise
-            task = fresh
+        except STATUS_ERRORS:
+            pass
+    print(task["metadata"]["name"], "Could not confirm the final execution status.", flush=True)
+
+
+def interrupted(running, reason):
+    return {**running, "phase": "Failed", "effectStatus": "unknown", "interruptedAt": now(),
+            "message": reason + " The external outcome is unknown. Check the execution ID at the destination "
+                       "before starting a new task."}
+
+
+def execute_claim(task):
+    """Submit once from an acknowledged Running write. Never retry submission here."""
+    running = task["status"]
+    execution_id = running["executionId"]
+    try:
+        from run_substrate import run_task
+        receipt = run_task(task["spec"], running["plan"], NAMESPACE, execution_id)
+        if (receipt.get("executionId") != execution_id or not filled(receipt.get("taskId"))
+                or not filled(receipt.get("sessionId"))):
+            raise ValueError("Missing or mismatched execution receipt.")
+        checks = receipt.get("checks")
+        passed = (receipt.get("state") == "TASK_STATE_COMPLETED" and not receipt.get("missingInput")
+                  and isinstance(checks, list) and checks
+                  and all(isinstance(c, dict) and c.get("passed") is True for c in checks))
+        result = {**running, "phase": "Succeeded" if passed else "Failed", "effectStatus": "receipt-recorded",
+                  "run": receipt, "finishedAt": now()}
+        if receipt.get("missingInput"):
+            result["message"] = "The executor stopped. Include the missing input in a revised task."
+        elif not passed:
+            result["message"] = "The managed run finished and its output did not meet every execution check."
+    except Exception:
+        result = interrupted(running, "The controller could not confirm an execution receipt.")
+    finish_run(task, result)
 
 
 def legacy_question(status):
@@ -145,6 +198,14 @@ def reconcile(task):
     spec, meta = task["spec"], task["metadata"]
     status = task.get("status", {})
     action = spec["action"]
+    if meta.get("deletionTimestamp") or (action == "run" and meta.get("namespace", NAMESPACE) != NAMESPACE):
+        return
+    if status.get("phase") == "Running":
+        finish_run(task, interrupted(status, "The controller restarted during the managed run."))
+        return
+    if status.get("executionId") and not (action == "run" and status.get("run")
+                                          and status.get("phase") in ("Succeeded", "Failed")):
+        return
     try:
         if missing := legacy_question(status):
             receipt = status["run"]
@@ -185,10 +246,6 @@ def reconcile(task):
             next_status = dict(status)
             if spec.get("evaluation"):
                 next_status["evaluation"] = {**spec["evaluation"], "by": spec["requestedBy"], "at": now()}
-        elif status.get("phase") == "Running":
-            # A controller restart cannot safely start a second external execution.
-            next_status = {**status, "phase": "Failed", "message":
-                           "The controller restarted during the managed run. Inspect the recorded execution ID before starting a new task."}
         elif status.get("phase") == "Planned" and status.get("plan", {}).get("ready"):
             current = resolve_plan(spec, status.get("fit") or {"classification": status.get("classification")}, catalog())
             if not current["ready"] or current["fingerprint"] != status["plan"]["fingerprint"]:
@@ -196,42 +253,32 @@ def reconcile(task):
                                "The configuration or destination access changed. Review the updated plan before running."}
             else:
                 execution_id = "ht-" + hashlib.sha256((meta["uid"] + current["fingerprint"]).encode()).hexdigest()[:22]
-                running = {**status, "plan": current, "phase": "Running", "executionId": execution_id,
-                           "startedAt": now(), "startedBy": spec["requestedBy"]}
-                running.pop("message", None)
-                task = update_status(task, running)
-                try:
-                    from run_substrate import run_task
-                    receipt = run_task(spec, current, NAMESPACE, execution_id)
-                    if not receipt.get("taskId") or not receipt.get("sessionId"):
-                        raise ValueError("Substrate returned no task or session reference.")
-                    checked = receipt.get("checks", [])
-                    passed = bool(checked) and all(c.get("passed") is True for c in checked)
-                    next_status = {**running, "phase": "Succeeded" if passed else "Failed",
-                                   "run": receipt, "finishedAt": now()}
-                    if receipt.get("missingInput"):
-                        next_status["message"] = "The executor stopped. Include the missing input in a revised task: " + receipt["missingInput"]
-                    elif not passed:
-                        next_status["message"] = "The managed run finished and its output did not meet every execution check."
-                except Exception as exc:
-                    next_status = {**running, "phase": "Failed", "finishedAt": now(),
-                                   "message": "Managed execution: " + str(exc)[:1200]}
-                finish_run(task, next_status)
-                return
+                next_status = {**status, "plan": current, "phase": "Running", "executionId": execution_id,
+                               "effectStatus": "unknown", "startedAt": now(), "startedBy": spec["requestedBy"]}
         else:
             raise ValueError("Confirm a current, sufficient configuration before starting the executor.")
         if next_status.get("phase") not in ("Failed", "Blocked"):
             next_status.pop("message", None)
-        update_status(task, next_status)
     except urllib.error.HTTPError as exc:
-        if exc.code not in (404, 409):
-            message = "The project service returned HTTP " + str(exc.code) + " while processing this step."
-            print(meta["name"], message, flush=True)
-            update_status(task, {**status, "phase": "Failed", "message": message})
+        if exc.code in (404, 409):
+            return
+        message = "The project service returned HTTP " + str(exc.code) + " while processing this step."
+        next_status = {**status, "phase": "Failed", "message": message}
     except Exception as exc:
-        message = str(exc)[:1200]
-        print(meta["name"], type(exc).__name__, message, flush=True)
-        update_status(task, {**status, "phase": "Failed", "message": message})
+        print(meta["name"], type(exc).__name__, flush=True)
+        next_status = {**status, "phase": "Failed", "message": "The controller could not prepare this task step."}
+
+    # Persistence and dispatch stay outside the preparation error handler. A
+    # late failure must never write the pre-claim status over a managed run.
+    try:
+        saved = update_status(task, next_status)
+    except STATUS_ERRORS as exc:
+        if not isinstance(exc, urllib.error.HTTPError) or exc.code not in (404, 409):
+            print(meta["name"], "Could not confirm the task status write.", type(exc).__name__, flush=True)
+        return
+    if (next_status["phase"] == "Running" and same_revision(task, saved)
+            and saved.get("status") == {**next_status, "observedGeneration": meta["generation"]}):
+        execute_claim(saved)
 
 
 def main():
@@ -252,7 +299,7 @@ def main():
                         try:
                             job.result()
                         except Exception as exc:
-                            print("Could not record task state:", type(exc).__name__, str(exc)[:250], flush=True)
+                            print("Could not record task state:", type(exc).__name__, flush=True)
                         del running[key]
                 tasks = kube(API + "/engineeringtasks")["items"]
                 Path("/tmp/last-project-read").touch()
@@ -266,8 +313,8 @@ def main():
                             and not legacy_question(status)):
                         continue
                     running[meta["uid"]] = pool.submit(reconcile, task)
-            except (OSError, ValueError) as exc:
-                print("Project watch:", type(exc).__name__, str(exc)[:250], flush=True)
+            except (OSError, ValueError, http.client.HTTPException) as exc:
+                print("Project watch:", type(exc).__name__, flush=True)
             stopping.wait(1.5)
 
 

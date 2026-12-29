@@ -44,6 +44,7 @@ for name, chart in metadata["charts"].items():
 for path in ("uv.lock", "ui/package-lock.json"):
     assert hashlib.sha256((bundle / path).read_bytes()).hexdigest() == studio["lockSHA256"][path]
 assert (bundle / "hybridteam_workspace/component_review.py").is_file()
+assert (bundle / "hybridteam_workspace/task_scope.py").is_file()
 assert not any(p.is_symlink() or p.name in {".venv", "node_modules", "lab", "workspace.sqlite3", "workspace.key"}
                for p in bundle.rglob("*"))
 PY

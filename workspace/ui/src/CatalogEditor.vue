@@ -20,7 +20,7 @@ const byName = computed(() => new Map(props.entries.map(e => [e.name, e])))
 const displayName = ref(null)
 const blankSkill = computed(() => !props.entry && kind.value === 'skill' && !caps.value &&
   !form.value.name && !form.value.displayName && !form.value.description && !form.value.reference &&
-  form.value.version === '1.0.0' && !form.value.settings.instructions)
+  form.value.version === '1.0.0' && !Object.values(form.value.settings).some(Boolean))
 function fillSkill({ document, instructions }) {
   if (!blankSkill.value) return
   Object.assign(form.value, {

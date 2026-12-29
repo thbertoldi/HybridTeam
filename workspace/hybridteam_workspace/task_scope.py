@@ -1,0 +1,1 @@
+../../charts/hybridteam-catalog/files/task_scope.py

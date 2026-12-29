@@ -20,7 +20,7 @@ A Case may also supply a [reviewed check during elicitation](elicitation.md#offe
 
 The controller checks that the Case review policy covers updates to both catalog entries and their status. If it cannot establish that coverage, it skips Case suggestions and builds new plans from the project catalog alone. If a confirmed plan loses that coverage before dispatch, review the changed plan and rebuild it before running. [Controller regression test](../tests/test_case_intake.py)
 
-When organizational memory is enabled, an approved Case can offer a baseline by listing the executor profile and component names in `spec.components` and their catalog versions in `spec.componentVersions`. It must share a required skill with a viable profile in the same namespace. The planner checks the admission guard, Case UID, reviewed generation, reviewer, component availability and physical bindings. Among equally sufficient configurations it prefers applicable Case skills. The task records which pins it retained, added or omitted. The developer can choose another compatible profile or require a particular skill and rebuild before dispatch. Cases with only narrative evidence remain available for inspection. [Adaptation rules](../charts/hybridteam-catalog/files/adaptation.py)
+When organizational memory is enabled, an approved Case can offer a baseline by listing the executor profile and component names in `spec.components` and their catalog versions in `spec.componentVersions`. It must match the [confirmed scope](#scope-for-engineering-work) and share a required skill with a viable profile in the same namespace. The planner checks the admission guard, Case UID, reviewed generation, reviewer, component availability and physical bindings. Among equally sufficient configurations it prefers applicable Case skills. The task records which pins it retained, added or omitted. The developer can choose another compatible profile or require a particular skill and rebuild before dispatch. Cases with only narrative evidence remain available for inspection. [Adaptation rules](../charts/hybridteam-catalog/files/adaptation.py)
 
 ## File-based sharing
 
@@ -79,3 +79,23 @@ Reviewers write `status.decision`, `status.observedGeneration` and `status.appro
 A client may reuse a Case from the selected namespace when the admission policy and its enforcing binding are active, the decision is `Approved`, the recorded generation equals `metadata.generation`, and the entry identifies its human reviewer. Each spec change increments the generation and requires a new review. Include the selected entry's `metadata.resourceVersion` in the status patch so that a concurrent update or replacement requires the reviewer to read the entry again.
 
 On a test cluster, run `bash tests/catalog-rbac.sh CONTEXT` with kubectl, jq and administrator access. The test creates a temporary namespace, exercises namespace grants and admission using synthetic people and a service account, and removes its fixtures.
+
+## Scope for engineering work
+
+**Upgrade to 0.3.7.** An engineering plan now binds a [delivery contract](task-contract.md), a [component analysis](composition.md) and the effect of any Case on selection. Rebuild plans created with older code before dispatch. A mismatch blocks the old plan. Existing receipts remain readable. The CRD still accepts earlier objects. A controller rollback restores the earlier matching rules. Pause submissions and review outstanding tasks before any rollback.
+
+A reviewed Case needs a matching scope to influence a configuration. Older Cases with only narrative applicability and component pins stay available for inspection. Add a matching rule and have the resulting revision reviewed before expecting reuse. A general skill can omit the rule. For a specialist use the two optional fields in **Register a component → Skill**, or set the following public values in its catalog spec.
+
+```yaml
+settings:
+  scopeRequiredTerms: "API contract, review"
+  scopeExcludedTerms: "mock, preview"
+```
+
+Use up to 20 comma-separated literal phrases per field, each with 1–5 words, and at most 512 characters per field. Supply at least two different required phrases with three distinct words overall, and one or more exclusions. The first required phrase must occur in the outcome. Additional phrases must occur in the outcome or context. Exclusions apply to those fields, constraints, acceptance and materials. Matching ignores case and treats punctuation as a word separator. No embeddings or model calls run in this filter. Required phrases must occur within affirmative clauses. The filter recognizes common English and Portuguese negations but can miss nuanced wording or suppress an unrelated phrase in the same clause. It cannot infer synonyms. Test a positive example and a counterexample when curating a rule.
+
+The Case editor offers the same fields under **When may this Case influence agent selection?** A Case with existing [intake rules](elicitation.md) can use those rules as its scope. When both rules are present both must match. Missing, incomplete or overly broad scope prevents a Case from contributing pins. A requested skill outside its scope blocks the profile. When coverage is otherwise equivalent a matching specialist outranks a general skill. Conflicting instructions tied within a profile need a more specific request or an explicit choice. Other sufficient profiles remain eligible. If equally ranked candidates across profiles or Case preferences still disagree on instructions, the planner asks for a choice before binding. Renaming a skill cannot resolve that disagreement.
+
+Each search for a skill set examines at most 20,000 combinations per profile and preference group. If the next group size would exceed that budget, the planner stops searching that profile and preference group before comparing any partial results. Pin required skills or narrow the requested capabilities and rebuild the plan.
+
+A matched Case may confirm the existing selection. Inspect `plan.adaptation.catalogComparison` to see how the pins and the serialized prompt differ from the first catalog candidate before binding. An ambiguous or insufficient catalog baseline is marked unavailable. This comparison uses the same confirmed brief, including any checks adopted earlier. It does not predict the outcome of an alternative execution. Current bindings and the plan fingerprint are checked again at dispatch.

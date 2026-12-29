@@ -98,7 +98,12 @@ test('a curator explicitly previews and downloads an unsigned Case from an accep
     phase: 'Succeeded', observedGeneration: 1, classification: 'engineering',
     evaluation: { by: 'developer', verdict: 'accepted', comment: 'Private feedback' },
     run: { result: 'Private output', toolCalls: [] },
-    plan: { source: 'brief', requiredCapabilities: ['code.review'], adaptation: { memory: 'enabled' } },
+    plan: { source: 'brief', requiredCapabilities: ['code.review'],
+      components: [{ name: 'count-review', category: 'Skill', version: '2', settings: {} }],
+      composition: { costReason: 'Price unavailable.', removals: [{ name: 'count-review', reasons: ['No review coverage.'] }] },
+      adaptation: { memory: 'enabled', case: { name: 'review-guide', generation: 1, version: '2', approvedBy: 'fixture' },
+        retained: ['count-review'], omitted: [], added: [],
+        catalogComparison: { effect: 'changed', agent: 'general', added: ['count-review'], removed: ['plain-review'], promptChanged: true } } },
   } }
   const requests = [], errors = []
   const unsigned = { kind: 'CatalogEntry', metadata: { name: 'retry-counts' }, spec: { category: 'Case' } }
@@ -134,6 +139,12 @@ test('a curator explicitly previews and downloads an unsigned Case from an accep
   source.status.evaluation.verdict = 'accepted'
   await page.reload()
   await summary.click()
+  await page.getByText(/The executor prompt changed/).waitFor()
+  await page.getByText('What if we remove this component?').click()
+  await page.getByText('No review coverage.').waitFor()
+  await page.getByText('When may this Case influence agent selection?').click()
+  await page.getByLabel('Required phrases').fill('retry count, Python')
+  await page.getByLabel('Exclude if any phrase occurs').fill('timeout, fraction')
   await page.getByLabel('Case name').fill('retry-counts')
   await page.getByLabel('Lesson', { exact: true }).fill('Accept zero.')
   await page.getByLabel('When does it apply?').fill('Integer counts.')
@@ -147,6 +158,7 @@ test('a curator explicitly previews and downloads an unsigned Case from an accep
   await link.waitFor()
   assert.deepEqual(requests, [{ name: 'retry-counts', version: '1.0.0', lesson: 'Accept zero.',
     applicability: 'Integer counts.', counterexample: 'Fractional durations.', optIn: true,
+    scopeRequiredTerms: 'retry count, Python', scopeExcludedTerms: 'timeout, fraction',
     uid: 'fixture', revision: '6' }])
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   const event = page.waitForEvent('download')

@@ -6,6 +6,8 @@ A task owner evaluates a delivery. A curator can then prepare a draft. A project
 
 Open an eligible task and choose **Share a lesson → Prepare a Case draft** below the owner evaluation. Supply a new Case name, a version, the lesson, its scope and a counterexample. Opt in for this draft, select **Preview Case**, inspect the JSON and select **Download draft**. Editing the fields invalidates the preview. Submission and approval are separate operations.
 
+Open **When may this Case influence agent selection?** to supply required phrases and exclusions. A narrative-only draft remains readable once registered. To allow the planner to use the pinned components, add a [scope rule](catalog.md#scope-for-engineering-work) before submitting the revision for review. The offline tool below produces a narrative draft that can be extended with those settings.
+
 The preview requires task list and read access and permission to create catalog entries. The Studio reads the task again through Rancher with the current account. It checks the project, UID and resource version before building the proposal. A stale selection must be reviewed again. The API never writes the proposal to Kubernetes. The account and run must meet the conditions below.
 
 ![A synthetic task and the unsigned Case preview](images/studio-case-draft.png)

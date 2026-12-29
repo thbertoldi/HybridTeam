@@ -114,6 +114,18 @@ class ProjectTaskViews(unittest.TestCase):
         self.rancher.create.assert_not_called()
         self.rancher.call.assert_not_called()
 
+    def test_case_scope_stays_offline_and_rejects_overbroad_or_sensitive_rules(self):
+        self.rancher.task.return_value = {
+            "metadata": {"namespace": "engineering", "name": "one", "uid": "abc", "resourceVersion": "123"}
+        }
+        rule = {"scopeRequiredTerms": "retry count, Python", "scopeExcludedTerms": "duration, fraction"}
+        with patch("hybridteam_workspace.app.draft_case", return_value={"spec": {"settings": {}}}):
+            self.assertEqual(self.preview(**rule).json()["spec"]["settings"], rule)
+            self.assertEqual(self.preview(scopeRequiredTerms="review").status_code, 422)
+            self.assertEqual(self.preview(**{**rule, "scopeExcludedTerms": "password"}).status_code, 422)
+        self.rancher.create.assert_not_called()
+        self.rancher.patch.assert_not_called()
+
     def test_preview_rejects_missing_opt_in_and_incomplete_evidence(self):
         self.rancher.task.return_value = {
             "apiVersion": "hybridteam.local/v1alpha1", "kind": "EngineeringTask",
