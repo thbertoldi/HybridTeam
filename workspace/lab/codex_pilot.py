@@ -8,6 +8,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -26,8 +27,22 @@ from lab.pilot_project import ACCOUNT, NAMESPACE, PilotProject
 HOST = "127.0.0.6"
 
 
+def admin_password(folder):
+    # The private state directory is separate from both the checkout and the served assets.
+    fd = os.open(folder / "admin-password", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("Use a private admin-password file owned by the operator (0600).")
+        value = stream.read(1025)
+    if len(value) > 1024 or not value.rstrip(b"\n").strip() or b"\n" in value.rstrip(b"\n"):
+        raise ValueError("Expected a single non-empty local password.")
+    return value.rstrip(b"\n").decode()
+
+
 @contextmanager
-def application(folder, dist, origin, scope, *, enabled=False, memory=False, transport=None):
+def application(folder, dist, origin, scope, *, enabled=False, memory=False, transport=None,
+                local_admin=False, documents=False):
     folder, dist = folder.resolve(), dist.resolve()
     if folder.is_relative_to(dist) or folder.is_relative_to(WORKSPACE.parent) or dist.is_relative_to(folder):
         raise ValueError("Choose a private directory outside the source tree and the Studio build.")
@@ -47,8 +62,11 @@ def application(folder, dist, origin, scope, *, enabled=False, memory=False, tra
         (static / "index.html").write_text(page.replace("</head>", marker + "</head>", 1))
         shutil.copytree(dist / "assets", static / "assets")
         login = folder / "operator.json"
-        password = secrets.token_urlsafe(24)
-        pilot = PilotProject(folder, password, scope, enabled=enabled, memory=memory, transport=transport)
+        if local_admin and (urlsplit(origin).hostname != HOST or urlsplit(origin).scheme != "http"):
+            raise ValueError("The local admin login requires the loopback Studio.")
+        password = admin_password(folder) if local_admin else secrets.token_urlsafe(24)
+        pilot = PilotProject(folder, password, scope, enabled=enabled, memory=memory, transport=transport, documents=documents)
+        pilot.local_admin = local_admin
         env = {
             "HT_CLUSTER": "local-codex",
             "HT_NAMESPACE": NAMESPACE,
@@ -80,7 +98,7 @@ def application(folder, dist, origin, scope, *, enabled=False, memory=False, tra
         fd = os.open(login, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         try:
             with os.fdopen(fd, "w") as output:
-                json.dump({"username": ACCOUNT, "password": password}, output)
+                json.dump({"username": "admin" if local_admin else ACCOUNT, "password": password}, output)
             yield app, login
         finally:
             login.unlink(missing_ok=True)
@@ -90,6 +108,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--scope", required=True, type=Path)
+    parser.add_argument("--local-admin", action="store_true",
+                        help="Sign in as admin with the private state/admin-password file on loopback only.")
+    parser.add_argument("--documents", action="store_true",
+                        help="Enable direct document tasks with a separately confirmed Codex call per task.")
     parser.add_argument(
         "--allow-one-run", action="store_true", help="Permit one Codex turn for this scope in this directory."
     )
@@ -106,7 +128,8 @@ def main():
             listener.bind((HOST, args.port))
             origin = f"http://{HOST}:{listener.getsockname()[1]}"
             with application(
-                args.state, dist, origin, args.scope, enabled=args.allow_one_run, memory=args.lessons
+                args.state, dist, origin, args.scope, enabled=args.allow_one_run, memory=args.lessons,
+                local_admin=args.local_admin, documents=args.documents,
             ) as (app, login):
                 server = uvicorn.Server(uvicorn.Config(app, access_log=False, proxy_headers=False))
                 signal.signal(signal.SIGTERM, signal.default_int_handler)

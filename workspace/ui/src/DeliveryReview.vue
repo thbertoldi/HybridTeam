@@ -146,16 +146,6 @@ function switchCriterion() {
         <ClipboardCheck :size="17" /> Owner evaluation
       </button>
     </div>
-    <div v-if="patch" class="ev-patch">
-      <div>
-        <strong>{{ patch.changedFiles?.join(', ') }}</strong>
-        <small>Base {{ patch.baseCommit?.slice(0,12) }} · {{ run.harness }} · Requested {{ run.model }}</small>
-      </div>
-      <button class="btn" type="button" :disabled="adding" @click="section = 'checks'">
-        <FileCheck2 :size="16" aria-hidden="true" />
-        {{ regression ? (regression.passed === true ? 'Regression passed' : 'Regression failed') : 'Inspect checks' }}
-      </button>
-    </div>
     <p v-if="report.unavailable" class="error" role="alert">Some evidence is unavailable for this execution. Check the project store and reload before reviewing.</p>
     <p v-else-if="report.reviewedDigest && report.reviewedDigest !== report.digest" class="error" role="alert">The saved assessment refers to a different evidence revision.</p>
     <p v-else-if="run && !report.digest" class="notice">This receipt has no matching execution ID. Attachments are unavailable.</p>
@@ -194,6 +184,32 @@ function switchCriterion() {
         <div v-if="facts.length" class="ev-facts">
           <div v-for="[key, value] of facts" :key="key"><small>{{ key }}</small><strong>{{ value }}</strong></div>
         </div>
+        <article v-else-if="run.document?.artifact" class="ev-card">
+          <h3>Proposed document</h3>
+          <ReviewText :text="run.document.artifact" document />
+          <details>
+            <summary>Suggested checks and limits from the author</summary>
+            <ul><li v-for="(check,i) in run.document.reviewCriteria" :key="i">{{ check }}</li></ul>
+            <ul><li v-for="(limit,i) in run.document.limits" :key="i">{{ limit }}</li></ul>
+          </details>
+        </article>
+        <details v-else-if="patch" class="ev-code">
+          <summary>Inspect proposed code and file changes</summary>
+          <div class="ev-patch">
+            <div>
+              <strong>{{ patch.changedFiles?.join(', ') }}</strong>
+              <small>Base {{ patch.baseCommit?.slice(0,12) }} · {{ run.harness }} · Requested {{ run.model }}</small>
+            </div>
+            <button class="btn" type="button" :disabled="adding" @click="section = 'checks'">
+              <FileCheck2 :size="16" aria-hidden="true" />
+              {{ regression ? (regression.passed === true ? 'Regression passed' : 'Regression failed') : 'Inspect checks' }}
+            </button>
+          </div>
+          <template v-for="(part, i) of parts" :key="i">
+            <ReviewItem v-if="part.kind" :content="part" />
+            <ReviewText v-else :text="part.text" document />
+          </template>
+        </details>
         <template v-else>
           <div :class="{ 'ev-pair': paired }">
             <div v-if="paired"><small>Supplied materials</small><pre>{{ materials }}</pre></div>
@@ -204,7 +220,7 @@ function switchCriterion() {
                   <h3>{{ part.kind === 'plan' ? 'Proposed verification plan' : part.kind === 'flow' ? 'Proposed flow' : 'Proposed tests · not run' }}</h3>
                   <ReviewItem :content="part" />
                 </article>
-                <ReviewText v-else-if="has('change') || has('docs')" :text="part.text" :document="Boolean(patch) || has('docs')" />
+                <ReviewText v-else-if="has('change') || has('docs')" :text="part.text" :document="has('docs')" />
                 <div v-else class="preserve ev-output">{{ part.text }}</div>
               </template>
             </div>
@@ -266,10 +282,12 @@ function switchCriterion() {
         <dl class="ev-source">
           <template v-for="[label,value] in [
             ['Runtime agent', run.agent], ['Worker pool', run.workerPool], ['Observed tool calls', run.toolCalls?.length],
+            ['Model provider', run.modelProvider], [run.modelSource === 'requested' ? 'Model requested' : 'Model label', run.model],
+            ['Harness', run.harness], ...(run.document ? [['Document SHA-256', run.documentSha256]] : []),
             ...(patch ? [
               ['Git base commit', patch.baseCommit], ['Patch SHA-256', patch.patchSha256],
-              ['Candidate file SHA-256', patch.candidateSha256], ['Model requested', run.model],
-              ['Harness', run.harness], ['Batch SHA-256', task.status.plan?.batchSha256],
+              ['Candidate file SHA-256', patch.candidateSha256],
+              ['Batch SHA-256', task.status.plan?.batchSha256],
               ['Test module', task.status.plan?.check?.module], ['Test SHA-256', task.status.plan?.check?.sha256],
             ] : [['Source revision', task.metadata.annotations?.['hybridteam.local/source-revision']]]),
             ['Execution ID', task.status.executionId], ['Plan fingerprint', task.status.plan?.fingerprint],

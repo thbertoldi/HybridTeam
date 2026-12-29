@@ -29,6 +29,7 @@ from .evidence import (
     register_evidence,
     review,
 )
+from .experience import register_experience
 from .metrics import receipt_metrics, usage_receipts
 from .permissions import register_access
 from .rancher import Rancher, phase, same_submission, task_summary
@@ -251,6 +252,7 @@ def create_app(*, pilot=None):
         rancher.require(user["token"], "list", "engineeringtasks")
         return user
 
+    register_experience(app, rancher, reader, pilot)
     if pilot is not None and pilot.memory:
         pilot.register_memory(app, reader)
 
@@ -330,6 +332,8 @@ def create_app(*, pilot=None):
         read_tasks = require_workspace(token)
         return {
             "readTasks": read_tasks,
+            "catalogViews": True,
+            "experienceSearch": read_tasks and (pilot is not None or rancher.permitted(token, "list", "catalogentries")),
             "editTasks": (
                 read_tasks and rancher.permitted(token, "get", "engineeringtasks")
                 and rancher.permitted(token, "patch", "engineeringtasks")
@@ -360,7 +364,11 @@ def create_app(*, pilot=None):
 
     @app.get("/api/usage")
     def usage(user=Depends(reader)):
-        return {"receipts": usage_receipts(rancher.items(user["token"], "engineeringtasks"))}
+        tasks = rancher.items(user["token"], "engineeringtasks")
+        result = {"receipts": usage_receipts(tasks)}
+        if pilot is not None and pilot.learning:
+            result["learning"] = list(pilot.learning_usage(user, tasks))
+        return result
 
     @app.get("/api/tasks/{name}")
     def get_task(name: str, user=Depends(session)):
@@ -420,7 +428,7 @@ def create_app(*, pilot=None):
     def start(body: Start, user=Depends(session)):
         name = "studio-" + str(body.key)
         if not body.source:
-            if pilot is not None:
+            if pilot is not None and not pilot.documents:
                 raise HTTPException(422, "Start this task from the configured GitHub activity.")
             if body.sourceRevision:
                 raise HTTPException(422, "A source revision needs an imported item.")

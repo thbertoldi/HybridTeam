@@ -7,12 +7,13 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import Depends, HTTPException
+from hybridteam_workspace.catalog import MAX_SKILL_BYTES
 from hybridteam_workspace.draft_case import SENSITIVE, InvalidDraft
-from hybridteam_workspace.evidence import HEX, fingerprint
+from hybridteam_workspace.evidence import ATTACHMENTS, HEX, fingerprint, review
 from hybridteam_workspace.rancher import phase
+from hybridteam_workspace.retrieval import search
 from lab.codex_review import ACCOUNT
 from lab.pilot_lesson import verify_acceptance, verify_candidate
-from lab.pilot_recall import rank
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -27,7 +28,7 @@ class Document(Strict):
     version: str = Field(pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$", max_length=32)
     capability: str = Field(default="", max_length=160)
     applies: str = Field(min_length=1, max_length=512)
-    body: str = Field(min_length=1, max_length=4096)
+    body: str = Field(min_length=1)
     exception: str = Field(min_length=1, max_length=512)
     source: str = Field(min_length=1, max_length=512)
 
@@ -45,8 +46,9 @@ class Decision(Strict):
 
 
 class Inquiry(Strict):
-    text: str = Field(min_length=1, max_length=1500)
+    text: str = Field(min_length=1, max_length=8000)
     selected: str | None = Field(default=None, pattern=HEX)
+    explain: bool = False
 
 
 def timestamp():
@@ -59,6 +61,11 @@ def check(ok, message, code=409):
 
 
 def validate_document(doc, project):
+    if doc["kind"] == "Skill":
+        check(len(doc["body"].encode("utf-8")) <= MAX_SKILL_BYTES,
+              "Inline skill instructions exceed 256 KiB of UTF-8. No revision was stored.", 422)
+    else:
+        check(len(doc["body"]) <= 4096, "Knowledge notes must fit within 4,096 characters.", 422)
     for key, value in doc.items():
         if key == "capability" and doc["kind"] == "Knowledge":
             check(not value, "A knowledge note does not declare a capability.", 422)
@@ -91,7 +98,6 @@ def validate_document(doc, project):
 
 def evidence(project, db, task):
     project.verify_delivery(task)
-    pins, digest = verify_candidate(task)
     meta, status = task["metadata"], task["status"]
     plan, run = status["plan"], status["run"]
     check(
@@ -101,6 +107,20 @@ def evidence(project, db, task):
         ).fetchone(),
         "Missing execution claim.",
     )
+    if status.get("classification") == "document":
+        check(not meta.get("annotations", {}).get(ATTACHMENTS), "Document attachments require verification.")
+        report = review(task, None)
+        check(not report["unavailable"] and report["digest"] and phase(task) == "Succeeded"
+              and plan["scopeSha256"] == fingerprint({"document": meta["uid"]})
+              and run["agent"] == plan["agent"] == "codex-document-author", "Invalid document receipt.")
+        return {
+            "kind": "document", "task": meta["name"], "uid": meta["uid"],
+            "owner": task["spec"]["requestedBy"], "execution": status["executionId"],
+            "evidence": report["digest"], "plan": plan["fingerprint"], "agent": run["agent"],
+            "document": run["documentSha256"],
+            "components": {entry["name"]: entry["version"] for entry in plan["components"]},
+        }
+    pins, digest = verify_candidate(task)
     return {
         "task": meta["name"],
         "uid": meta["uid"],
@@ -259,7 +279,8 @@ def eligibility(project, db, origin):
         task = project.read(db, origin["task"])
         if evidence(project, db, task) != origin:
             return "Evidence changed"
-        project.source(db, task, historical=True)
+        if origin.get("kind") != "document":
+            project.source(db, task, historical=True)
         if not task["status"].get("evaluation"):
             return "Awaiting owner evaluation"
         verify_acceptance(task, origin["evidence"])
@@ -397,27 +418,49 @@ def reference(project, db, digest):
     return excerpt(entry)
 
 
-def lookup(project, db, text, selected=None):
-    # Shortlist within the same read transaction. An old approval or a stale source
-    # must never leak a document, a source link, or a reason to the caller.
-    rows = db.execute("SELECT n.digest, n.doc " + APPROVED, (ACCOUNT,))
+def projection(project, db):
+    """Only searchable, verified fields can leave the source transaction."""
+    rows = db.execute("SELECT n.* " + APPROVED, (ACCOUNT,))
+    return [
+        {"digest": entry["digest"], **{k: entry["document"][k] for k in ("title", "applies", "exception")}}
+        for entry in map(verified_note, rows)
+        if not eligibility(project, db, entry["origin"])
+    ]
+
+
+def offers_for(project, db, ranking, selected, explain):
     found, offers = {}, []
-    for digest, terms in rank(text, rows):
+    for match in ranking["matches"]:
+        digest = match["digest"]
         entry = publication(db, digest)
         if not entry or eligibility(project, db, entry["origin"]):
             continue
         found[digest] = excerpt(entry)
-        offer = {"digest": digest, "terms": terms}
+        offer = {"digest": digest, "terms": match["terms"]}
+        if explain:
+            offer["match"] = {
+                "method": match["method"], "rank": len(offers) + 1,
+                "semanticScore": match["semanticScore"], "citation": entry["document"]["source"],
+            }
         if entry["origin"]:
             offer["sourceTask"] = entry["origin"]["task"]
         offers.append(offer)
-        if len(offers) == 2:
-            break
     if selected and selected not in found:
         entry = publication(db, selected)
         if entry and not eligibility(project, db, entry["origin"]):
             found[selected] = excerpt(entry)
-    return {"references": list(found.values()), "suggestions": offers}
+    response = {"references": list(found.values()), "suggestions": offers}
+    if explain:
+        response["retrieval"] = {k: v for k, v in ranking.items() if k != "matches"}
+        if ranking["matches"] and not offers:
+            response["retrieval"]["reason"] = "source_changed"
+    return response
+
+
+def lookup(project, db, text, selected=None):
+    """In-process single-snapshot lookup for the offline comparison tools."""
+    ranking = search(text, projection(project, db), project="")
+    return offers_for(project, db, ranking, selected, False)
 
 
 def register(app, project, reader):
@@ -456,7 +499,13 @@ def register(app, project, reader):
         check(body.text.strip(), "Enter a request or outcome.", 422)
         with project.store.db() as db:
             db.execute("BEGIN")
-            return lookup(project, db, body.text, body.selected)
+            documents = projection(project, db)
+        ranking = search(body.text, documents, project=project.scope["project"])
+        # A withdrawal or source change may have committed while the service ranked.
+        authorize(user)
+        with project.store.db() as db:
+            db.execute("BEGIN")
+            return offers_for(project, db, ranking, body.selected, body.explain)
 
     @app.post("/api/memory/save")
     def save(body: Save, user=auth):

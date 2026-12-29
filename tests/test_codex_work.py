@@ -41,6 +41,23 @@ def parse(lines):
 
 
 class Adapter(unittest.TestCase):
+    def test_skill_blob_budget_is_separate_from_the_selected_source_file(self):
+        path = manager.CHART + "skills/generate-evidence/SKILL.md"
+        text = "É\n" * 30000
+        size = str(len(text.encode()))
+        with patch.object(manager, "git", side_effect=[f"100644 blob abc {path}", size, text]):
+            self.assertEqual(manager.blob(BASE, path), text)
+        with (
+            patch.object(manager, "git", side_effect=["100644 blob abc file.py", size]),
+            self.assertRaisesRegex(ValueError, "64 KiB"),
+        ):
+            manager.blob(BASE, "file.py")
+        with (
+            patch.object(manager, "git", side_effect=[f"100644 blob abc {path}", str(256 * 1024 + 1)]),
+            self.assertRaisesRegex(ValueError, "256 KiB"),
+        ):
+            manager.blob(BASE, path)
+
     def test_single_answer_only_and_no_tool_calls(self):
         self.assertEqual(
             parse(events()), (PROPOSAL, {"inputTokens": 30, "cachedInputTokens": 0, "outputTokens": 5})
@@ -106,7 +123,7 @@ class Batch(unittest.TestCase):
             {"name": name, "category": "Skill", "version": "1.0.0", "settings": {"instructions": name}}
             for name in manager.SKILLS
         ]
-        self.enterContext(patch.object(manager, "skill_snapshots", return_value=skills))
+        self.snapshots = self.enterContext(patch.object(manager, "skill_snapshots", return_value=skills))
         self.execute = self.enterContext(patch.object(manager, "execute"))
         self.regression = self.enterContext(patch.object(manager, "regression", return_value=False))
 
@@ -162,6 +179,38 @@ class Batch(unittest.TestCase):
         self.execute.assert_not_called()
         self.assertFalse(self.out.exists())
 
+    def test_changed_prompt_or_skill_stops_before_cli(self):
+        jobs, _ = self.prepare()
+        first, second = jobs.values()
+        first.prompt = first.prompt[:-1]
+        second.task = deepcopy(second.task)
+        second.task["status"]["plan"]["components"][-1]["settings"]["instructions"] += "\n"
+        for name, job in jobs.items():
+            folder = self.out / name
+            folder.mkdir(parents=True)
+            self.assertFalse(manager.work(job, folder))
+            self.assertEqual(job.task["status"]["run"]["checks"][0]["label"], "Pinned input verification")
+        self.execute.assert_not_called()
+
+    def test_long_rendered_skill_matches_standard_input_and_recorded_revision(self):
+        text = "  Test the API boundary. ∆\n" * 4096 + "\n  End of procedure.  \n"
+        self.snapshots.return_value[-1]["settings"]["instructions"] = text
+        jobs, _ = self.prepare()
+        job = next(iter(jobs.values()))
+        self.out.mkdir()
+        self.execute.side_effect = adapter.execute
+        self.regression.return_value = True
+        with patch.object(adapter.subprocess, "run") as cli:
+            cli.return_value.stdout = "\n".join(json.dumps(row) for row in events()).encode()
+            self.assertTrue(manager.work(job, self.out))
+        cli.assert_called_once()
+        prompt = cli.call_args.kwargs["input"].decode("utf-8")
+        payload = json.loads(prompt.rsplit("\n", 1)[1])
+        self.assertEqual(payload["skills"][-1]["instructions"].encode(), text.encode())
+        status = json.loads((self.out / "task.json").read_text())["status"]
+        self.assertEqual(status["run"]["promptSha256"], adapter.sha(prompt))
+        self.assertEqual(status["run"]["skills"][-1], {**payload["skills"][-1], "sha256": adapter.sha(text)})
+
     def test_verify_replays_both_snapshots_and_rejects_drift_without_a_model(self):
         self.config["tasks"] = self.config["tasks"][:1]
         jobs, plan = self.prepare()
@@ -175,6 +224,14 @@ class Batch(unittest.TestCase):
         changed.write_text("value = 1\n")
         with patch.object(manager, "ROOT", checkout):
             self.assertEqual(manager.verify(original, self.out, plan)["cached-inputs"]["checkout"], "passed")
+            saved = self.out / "cached-inputs/task.json"
+            receipt = saved.read_text()
+            tampered = json.loads(receipt)
+            tampered["status"]["run"]["skills"][0]["instructions"] += "\n"
+            saved.write_text(json.dumps(tampered))
+            with self.assertRaisesRegex(ValueError, "Delivery does not match"):
+                manager.verify(original, self.out, plan)
+            saved.write_text(receipt)
             changed.write_text("value = 2\n")
             with self.assertRaises(ValueError):
                 manager.verify(original, self.out, plan)

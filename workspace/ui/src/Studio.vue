@@ -1,4 +1,5 @@
 <script setup>
+import ExperienceSearch from './ExperienceSearch.vue'
 import { ref, onMounted, computed } from 'vue'
 import {
   ArrowRight,
@@ -79,12 +80,13 @@ const visible = computed(() => {
   return groups.value.views[filter.value] || []
 })
 const missingSource = computed(() => Boolean(props.source && !draftSource.value))
-const requestLimit = computed(() => props.session.codexPilot ? 1500 : 8000)
+const documents = computed(() => props.session.documentTasks && !props.source)
+const requestLimit = computed(() => props.session.codexPilot && !documents.value ? 1500 : 8000)
 const tooLong = computed(() => request.value.length > requestLimit.value)
 const sourceReady = computed(() => currentSource.value?.sourceEnabled === true &&
   validSourceRevision(currentSource.value.sourceRevision))
 const canStart = computed(() => props.session.author && !busy.value && !tooLong.value && !!request.value.trim() &&
-  (!props.session.codexPilot || Boolean(props.source && draftSource.value)) &&
+  (!props.session.codexPilot || documents.value || Boolean(props.source && draftSource.value)) &&
   (!props.source || (sourceReady.value && !needsReview.value)))
 
 function profileIcon(spec) {
@@ -95,7 +97,7 @@ function profileIcon(spec) {
   return Layers3
 }
 async function refresh() {
-  const [items, entries] = await Promise.all([api('tasks'), api('catalog')])
+  const [items, entries] = await Promise.all([api('tasks'), api(props.session.catalogViews ? 'catalog?view=agents' : 'catalog')])
   tasks.value = items
   profiles.value = entries.filter((e) => e.spec.category === 'Agent' &&
     (props.session.localCodexReview || props.session.codexPilot || e.spec.enabled))
@@ -167,7 +169,7 @@ function start() {
         <p>Open a task to compare the proposed patch with the original file, inspect its inputs and check the regression result.</p>
         <small>Read only · A passing check leaves the decision with the task owner.</small>
       </section>
-      <section v-else-if="session.codexPilot && !source" class="composer batch-overview">
+      <section v-else-if="session.codexPilot && !source && !documents" class="composer batch-overview">
         <h2>Start from imported activity</h2>
         <p>Select <strong>Draft task</strong> on the synced item to review the brief and the proposed file.</p>
         <p v-if="session.codexRunEnabled === false" class="notice">Plan only · No Codex run is available in this session.</p>
@@ -180,7 +182,8 @@ function start() {
         <DraftSource v-if="draftSource" :draft="draftSource" :current="currentSource"
           :busy="busy" :ready="sourceReady" :review="needsReview"
           @refresh="act(readSource)" @use-current="useCurrentRevision" />
-        <p v-if="session.codexPilot" class="meta">Starting a task opens a conversation. Review the plan before sending anything to Codex.</p>
+        <p v-if="documents" class="meta">Ask for a document, analysis or procedure. Define how to check it, then review the plan before sending it to Codex.</p>
+        <p v-else-if="session.codexPilot" class="meta">Starting a task opens a conversation. Review the plan before sending anything to Codex.</p>
         <span v-if="draftSource" class="draft-label">Your draft</span>
         <textarea
           id="task-request"
@@ -199,13 +202,14 @@ function start() {
         ></textarea>
         <p v-if="tooLong" role="alert" id="request-length" class="error">Shorten the imported text to 1,500 characters to start.</p>
         <div class="composer-bottom">
-          <a v-if="!source" href="#/activity"><Paperclip :size="16" /> Import activity</a>
+          <a v-if="!source && (!session.codexPilot || session.codexScope !== null)" href="#/activity"><Paperclip :size="16" /> Import activity</a>
           <small v-if="request.length >= requestLimit * .9">{{ request.length }} / {{ requestLimit }}</small>
           <small v-else class="shortcut">Ctrl or ⌘ + Enter</small>
           <button class="btn primary" :disabled="!canStart" title="Start a task (Ctrl or ⌘ + Enter)">
             Start a task <ArrowRight :size="16" />
           </button>
         </div>
+        <ExperienceSearch v-if="session.experienceSearch" :request="request" :local="session.codexPilot" />
         <p v-if="!session.author" class="notice">
           You can’t create tasks in this project. <a v-if="!session.codexPilot" href="#/permissions">Check project access</a>
         </p>
@@ -267,6 +271,7 @@ function start() {
             </span>
             <span class="task-state">
               <span v-if="t.phase === 'Planned' && t.planReady !== true" class="status">Planned</span>
+              <span v-else-if="t.phase === 'Succeeded' && t.hasRun && t.accepted == null" class="status">Awaiting review</span>
               <Status v-else :value="t.phase" />
               <span v-if="next" class="next-action">{{ actions[next] }}</span>
             </span>
@@ -277,7 +282,7 @@ function start() {
     </div>
     <aside class="profile-panel" aria-labelledby="agents-heading">
       <div class="section-header">
-        <h2 id="agents-heading">{{ session.localCodexReview ? 'Batch agents' : session.codexPilot ? 'Local profile' : 'Project agents' }}</h2>
+        <h2 id="agents-heading">{{ session.localCodexReview ? 'Batch agents' : session.codexPilot ? 'Local profiles' : 'Project agents' }}</h2>
         <span v-if="loaded" class="count">{{ profiles.length }}</span>
       </div>
       <p v-if="!loaded" role="status">{{ busy ? 'Loading agents…' : 'Agents unavailable.' }}</p>

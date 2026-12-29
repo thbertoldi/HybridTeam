@@ -17,6 +17,7 @@ import Status from './Status.vue'
 import CaseDraft from './CaseDraft.vue'
 import CodexScope from './CodexScope.vue'
 import DeliveryReview from './DeliveryReview.vue'
+import LearningProposal from './LearningProposal.vue'
 import ReviewedReference from './ReviewedReference.vue'
 import MemorySuggestions from './MemorySuggestions.vue'
 const props = defineProps({ id: String, session: Object })
@@ -30,6 +31,8 @@ const task = ref(null),
   comment = ref('')
 const { busy, error, act } = useAction()
 const pilot = computed(() => props.session.codexPilot === true)
+const direct = computed(() => pilot.value && task.value?.status?.classification === 'document')
+const fileTask = computed(() => pilot.value && !direct.value)
 const sending = ref(false)
 const source = computed(() => task.value?.metadata.annotations?.['hybridteam.local/source'])
 const sourceRevision = computed(() => task.value?.metadata.annotations?.['hybridteam.local/source-revision'])
@@ -60,6 +63,7 @@ const suggest = computed(() => memory.value && props.session.memorySuggestions =
 const lookup = computed(() => (phase.value === 'Clarifying' ? task.value.spec.request : brief.value.outcome || '').trim())
 const searched = ref('')
 const matches = ref([])
+const retrieval = ref(null)
 const browsing = ref(false)
 const selected = computed(() => references.value.find(r => r.digest === referenceDigest.value))
 const unavailable = computed(() => memory.value && !!referenceDigest.value && !selected.value)
@@ -74,11 +78,12 @@ async function refreshReferences(all = false) {
   try {
     const narrow = !all && suggest.value && text
     const result = narrow
-      ? await api('memory/suggest', { text, selected: referenceDigest.value || undefined })
+      ? await api('memory/suggest', { text, selected: referenceDigest.value || undefined, explain: true })
       : { references: await api('memory/references'), suggestions: [] }
     if (!alive || id !== latestLookup) return
     browsing.value = !narrow
     references.value = result.references
+    retrieval.value = result.retrieval
     matches.value = result.suggestions
     searched.value = text
   } catch (e) {
@@ -107,7 +112,7 @@ const proposedBrief = computed(() => {
   }
   return result
 })
-const overLimit = computed(() => pilot.value
+const overLimit = computed(() => fileTask.value
   ? Object.keys(fieldNames).some(k => proposedBrief.value[k]?.length > 1500) ||
     /[\r\n]/.test(proposedBrief.value.acceptance)
   : proposedBrief.value.acceptance?.length > 3000)
@@ -207,7 +212,7 @@ async function poll() {
 }
 onMounted(async () => {
   try {
-    const [t, entries] = await Promise.all([api('tasks/' + encodeURIComponent(props.id)), api('catalog')])
+    const [t, entries] = await Promise.all([api('tasks/' + encodeURIComponent(props.id)), api(props.session.catalogViews ? 'catalog?view=labels' : 'catalog')])
     if (!alive) return
     assign(t)
     names.value = Object.fromEntries(entries.map((e) => [e.name, e.spec.displayName]))
@@ -247,7 +252,7 @@ async function change(action, fields = {}) {
         pilot.value && (action === 'reply' || action === 'plan')
       )
       if (action === 'reply') answer.value = ''
-      if (pilot.value && action === 'run' && props.session.codexRunEnabled === true)
+      if (fileTask.value && action === 'run' && props.session.codexRunEnabled === true)
         emit('codex-dispatched')
       if (action === 'evaluate') {
         comment.value = ''
@@ -273,7 +278,8 @@ async function change(action, fields = {}) {
   <p v-if="!task">Opening task…</p>
   <template v-else
     ><header class="page-title detail-title">
-      <Status :value="phase" />
+      <span v-if="phase === 'Succeeded' && run && !status.evaluation" class="status review-pending">Awaiting owner review</span>
+      <Status v-else :value="phase" />
       <h1>{{ taskTitle(task.spec.request) }}</h1>
       <p>
         {{ when(task.metadata.creationTimestamp) }} · {{ mine && !pilot ? 'Your task' : task.spec.requestedBy }} ·
@@ -283,7 +289,9 @@ async function change(action, fields = {}) {
           >Open in Rancher <ArrowUpRight :size="12" /></a
         >
       </p>
-      <p v-if="source" class="source-revision">
+      <details v-if="source" class="import-context" :open="!run">
+        <summary>Task origin and revision</summary>
+        <div class="source-revision">
         <span v-if="pilot && plan?.origin">{{ plan.origin.project }} · {{ plan.origin.kind }} {{ plan.origin.key }}</span>
         <a :href="'#/activity?item=' + encodeURIComponent(source)"
           aria-label="Imported activity" aria-describedby="current-import">
@@ -292,7 +300,8 @@ async function change(action, fields = {}) {
         <strong>Source revision used</strong>
         <code v-if="validSourceRevision(sourceRevision)">{{ sourceRevision }}</code>
         <span v-else>Not recorded</span>
-      </p>
+        </div>
+      </details>
       <button v-if="pilot && canEvaluate" type="button" class="btn assess" @click="focusSection('owner-evaluation')">
         Owner evaluation
       </button>
@@ -302,7 +311,7 @@ async function change(action, fields = {}) {
     <ReviewedReference v-if="pilot && plan?.memoryReference" :entry="plan.memoryReference"
       :sent="task.deliveryReview?.inputs?.some(item => item.field === 'memoryReference' && item.role === 'sent')"
       :planned="true" />
-    <CodexScope v-if="pilot && phase === 'Planned' && plan" :plan="plan" :enabled="session.codexRunEnabled !== false"
+    <CodexScope v-if="pilot && phase === 'Planned' && plan" :plan="plan" :direct="direct" :enabled="direct ? session.documentTasks : session.codexRunEnabled !== false"
       :allowed="canEdit" :busy="busy || unavailable || (loadingReferences && !!referenceDigest)" :dirty="dirty" :sending="sending"
       @run="change('run', { planDigest: $event })" />
     <p v-if="pilot && phase === 'Running'" id="codex-running" role="status" tabindex="-1" class="notice">
@@ -310,6 +319,9 @@ async function change(action, fields = {}) {
     </p>
     <DeliveryReview v-if="task.deliveryReview" :key="task.metadata.uid + ':' + status.executionId"
       :task="task" :editable="Boolean(canEvaluate && !pilot)" @refresh="reloadReview" @editing="addingEvidence = $event" />
+    <LearningProposal v-if="memory && mine && session.codexLearning === true && phase === 'Succeeded' &&
+      plan?.adaptation?.memory === 'enabled' && validSourceRevision(task.deliveryReview?.digest) && !task.deliveryReview.unavailable"
+      :key="task.metadata.uid + ':' + status.executionId + ':' + task.deliveryReview.digest" :task="task" />
     <div class="detail-grid">
       <div class="detail-main">
         <section v-if="phase === 'Failed' && status.effectStatus === 'unknown'" class="notice" role="status">
@@ -357,7 +369,8 @@ async function change(action, fields = {}) {
           class="panel" tabindex="-1" id="owner-evaluation"
         >
           <h2>Owner evaluation</h2>
-          <p v-if="pilot">This local assessment records the operator’s decision. Project approval and repository changes are separate.</p>
+          <p v-if="direct">Evaluate the document against your brief. The learning proposal has a separate review in Curation.</p>
+          <p v-else-if="pilot">This local assessment records the operator’s decision. Project approval and repository changes are separate.</p>
           <div v-if="status.evaluation">
             <strong>{{ status.evaluation.verdict }}</strong>
             <p class="preserve">{{ status.evaluation.comment }}</p>
@@ -394,7 +407,7 @@ async function change(action, fields = {}) {
             </div>
           </div>
           <template v-if="suggest && phase === 'Clarifying' && canEdit">
-            <MemorySuggestions v-if="searched === lookup" :matches="matches" :references="references" />
+            <MemorySuggestions v-if="searched === lookup" :retrieval="retrieval" :matches="matches" :references="references" />
             <p v-if="referenceError" class="meta" role="status">Project memory is unavailable. You can still reply.</p>
           </template>
           <form
@@ -410,7 +423,7 @@ async function change(action, fields = {}) {
               id="reply"
               v-model="answer"
               rows="3"
-              :maxlength="pilot ? 1500 : 5000"
+              :maxlength="fileTask ? 1500 : direct ? 3000 : 5000"
               required
               placeholder="Add the missing details…"
             ></textarea
@@ -455,12 +468,12 @@ async function change(action, fields = {}) {
               </div>
               <small v-if="overLimit" role="alert">Keep the combined acceptance criteria within 3,000 characters.</small>
             </section>
-            <p v-if="pilot" id="brief-guidance" class="meta">Use one acceptance criterion on a single line. Each field allows up to 1,500 characters.</p>
+            <p v-if="fileTask" id="brief-guidance" class="meta">Use one acceptance criterion on a single line. Each field allows up to 1,500 characters.</p>
             <label v-for="(title, k) in fieldNames" :key="k">
               {{ title }}<small v-if="k === 'acceptance' && status.acceptanceProposal && !task.spec.brief">Suggested by the elicitor. Edit or keep this check when you confirm.</small>
-              <textarea v-if="pilot && k === 'acceptance'" v-model="brief[k]" rows="3" maxlength="1500" @keydown.enter.prevent
+              <textarea v-if="fileTask && k === 'acceptance'" v-model="brief[k]" rows="3" maxlength="1500" @keydown.enter.prevent
                 :aria-describedby="overLimit ? 'criterion-error' : 'brief-guidance'" :aria-invalid="overLimit" required></textarea>
-              <textarea v-else v-model="brief[k]" rows="2" :maxlength="pilot ? 1500 : 3000" required></textarea>
+              <textarea v-else v-model="brief[k]" rows="2" :maxlength="fileTask ? 1500 : 3000" required></textarea>
             </label>
             <label v-if="!pilot && status.executorChoices">Delivery mode
               <select :value="requirements.source === 'brief' ? 'brief' : 'report'" @change="setMode($event.target.value)">
@@ -470,11 +483,14 @@ async function change(action, fields = {}) {
             </label>
             <template v-if="pilot">
               <p v-if="overLimit" id="criterion-error" class="error" role="alert">Keep each field within 1,500 characters and the criterion on one line.</p>
-              <p class="meta">The local operator selected the file, skills and executor profile.</p>
+              <label v-if="direct">Supporting material (optional)
+                <textarea v-model="requirements.materials" maxlength="12000" rows="4" placeholder="Supply facts, observations or a draft to work from."></textarea>
+              </label>
+              <p v-else class="meta">The local operator selected the file, skills and executor profile.</p>
               <template v-if="memory">
                 <template v-if="suggest && !browsing && !loadingReferences && !referenceError">
                   <p v-if="searched !== lookup" class="meta" role="status">The outcome changed. Refresh references to check the new text. Your selection stays the same.</p>
-                  <MemorySuggestions v-else-if="matches.length" :matches="matches" :references="references"
+                  <MemorySuggestions v-else-if="matches.length" :retrieval="retrieval" :matches="matches" :references="references"
                     :selected="referenceDigest" :busy="busy" selectable @choose="referenceDigest = $event" />
                   <p v-else class="meta">No close match for this outcome. Browse the reviewed references or continue without one.</p>
                 </template>
@@ -627,7 +643,8 @@ async function change(action, fields = {}) {
             <a v-if="requirements.preferredAgent" class="agent-title" :href="catalogLink(requirements.preferredAgent)">
               {{ display(requirements.preferredAgent) }} <ArrowUpRight :size="16" />
             </a>
-            <p>Confirm the brief to inspect the source file, test and component versions for this local profile.</p>
+            <p v-if="direct">The author works with the brief, supplied material and any reviewed reference you select. This task cannot write to a repository.</p>
+            <p v-else>Confirm the brief to inspect the source file, test and component versions for this local profile.</p>
             <dl class="brief-read">
               <div v-if="requirements.requiredSkills?.length"><dt>Skills</dt><dd>{{ requirements.requiredSkills.map(display).join(', ') }}</dd></div>
               <div v-if="requirements.materials"><dt>Supporting material</dt><dd>{{ requirements.materials }}</dd></div>
@@ -643,6 +660,10 @@ async function change(action, fields = {}) {
   </template>
 </template>
 <style scoped>
+.review-pending { color: var(--accent); background: var(--accent-soft) }
+.import-context { font-size: .87rem; margin: 8px 0; color: var(--muted) }
+.import-context summary { cursor: pointer; width: fit-content; padding: 4px 0 }
+.detail-title .btn { margin: 4px 8px 0 0 }
 .assess { min-height: 44px; margin-top: 10px; }
 .pilot-brief textarea { field-sizing: content; min-height: 4.5rem; max-height: 14rem; }
 #task-brief, #owner-evaluation { scroll-margin-top: 1rem; }

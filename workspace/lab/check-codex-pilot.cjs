@@ -333,6 +333,7 @@ test('local curation keeps drafts separate from the catalog, task and other sess
   const name = page.getByLabel('Draft ID')
   const skill = page.getByLabel('Instructions for the agent')
   const original = await skill.inputValue()
+  assert.equal(await skill.getAttribute('maxlength'), null)
   assert.equal(await name.inputValue(), 'reconcile-usage-reports')
   for (const width of [1366, 1024, 390, 320]) await layout(page, width, 'curation')
   await page.setViewportSize({ width: 1366, height: 860 })
@@ -345,6 +346,12 @@ test('local curation keeps drafts separate from the catalog, task and other sess
   await name.fill('not safe')
   assert.ok(await button('Preview draft').isDisabled())
   await name.fill('check-draft')
+  const large = 'Inspect <b>literal</b> evidence.\n' + ('Revisão ∆. '.repeat(10) + '\n').repeat(500) + '  Preserve the final line.  \n'
+  await skill.fill('é'.repeat(131073))
+  await page.getByText(/exceed the 256 KiB inline limit/).waitFor()
+  assert.ok(await button('Preview draft').isDisabled())
+  assert.equal((await skill.inputValue()).length, 131073)
+  await skill.fill(large)
   await button('Preview draft').click()
   const preview = page.getByLabel('Draft preview')
   assert.match(await preview.innerText(), /<b>literal<\/b>/)
@@ -361,6 +368,7 @@ test('local curation keeps drafts separate from the catalog, task and other sess
   assert.equal(entry.spec.enabled, false)
   assert.equal(entry.status, undefined)
   assert.equal(entry.spec.settings.instructions, await download('Download SKILL.md'))
+  assert.ok(entry.spec.settings.instructions.includes(large))
   await page.getByRole('button', { name: /How delivery tokens/ }).click()
   await page.getByLabel('What should the team know?').fill('Document fixture. Never send this draft.')
   await button('Preview draft').click()
@@ -590,7 +598,8 @@ test('memory explains suggestions in the conversation and outcome without writin
     assert.equal(req.url(), origin + '/api/memory/suggest')
     const body = req.postDataJSON()
     if (body.selected) assert.equal(body.selected, entry.digest)
-    assert.deepEqual(Object.keys(body), body.selected ? ['text', 'selected'] : ['text'])
+    assert.equal(body.explain, true)
+    assert.deepEqual(Object.keys(body), body.selected ? ['text', 'selected', 'explain'] : ['text', 'explain'])
     reads.push(body.text)
     const match = active && body.text === item.title
     return route.fulfill({ json: {
@@ -720,5 +729,88 @@ test('project templates only fill blank skill registrations, with no grant or au
   await button('Register component').click()
   await page.getByLabel('Display name').fill('Work in progress')
   assert.equal(await page.getByText('Start from an engineering template').count(), 0)
+  const instructions = page.getByLabel('Instructions supplied to the executor')
+  assert.equal(await instructions.getAttribute('maxlength'), null)
+  const exact = 'éx'.repeat(87381) + 'x'
+  await instructions.fill(exact + 'y')
+  await page.getByText(/exceed the 256 KiB inline limit/).waitFor()
+  assert.ok(await button('Save for review').isDisabled())
+  assert.equal(await instructions.inputValue(), exact + 'y')
+  await instructions.fill(exact)
+  await page.getByText(/262144 of 262144 UTF-8 bytes/).waitFor()
+  assert.ok(await button('Save for review').isEnabled())
   assert.deepEqual(posts, [])
+})
+
+test('a document task can find related work and be reviewed without opening a repository', async t => {
+  const { page, state, button, posts } = await studio(t, detail('Clarifying', 1))
+  Object.assign(state.session, {
+    documentTasks: true, experienceSearch: true, codexScope: null, codexRunEnabled: false,
+  })
+  const request = 'Evaluate bilingual search quality'
+  await page.route(origin + '/api/experience/search', async route => {
+    assert.deepEqual(route.request().postDataJSON(), { text: request })
+    return route.fulfill({ json: {
+      retrieval: { mode: 'hybrid', model: 'BGE-M3' },
+      matches: [{ name: 'review', kind: 'delivery', phase: 'Succeeded', title: 'Search review', digest,
+        applies: 'Assess false positives.', method: 'semantic', tentative: true, terms: [] }],
+    } })
+  })
+  await page.goto(origin + '/#/studio')
+  await page.reload()
+  await page.locator('#task-request').fill(request)
+  await button('Find similar deliveries').click()
+  const results = page.getByRole('region', { name: 'Project experience' })
+  await results.getByText(/Possible connection/).waitFor()
+  assert.match(await results.innerText(), /Awaiting review/)
+  assert.equal(await results.locator('a').getAttribute('href'), '#/task/review')
+  assert.equal(await page.locator('#task-request').inputValue(), request)
+  await layout(page, 360, 'related work')
+  await page.locator('#task-request').fill(request + ' again')
+  assert.equal(await results.locator('article').count(), 0)
+  assert.equal(await page.getByText('Import activity').count(), 0)
+  await button('Start a task').click()
+  await page.getByLabel('Your reply').waitFor()
+  assert.equal(posts[0].body.source, null)
+  assert.equal(posts[0].body.request, request + ' again')
+
+  function document(phase) {
+    const task = detail(phase, 4)
+    task.metadata.annotations = {}
+    task.spec.request = request
+    task.spec.requirements = { source: 'brief', preferredAgent: 'codex-document-author', requiredSkills: [], materials: '' }
+    task.status.classification = 'document'
+    task.status.plan = { ...plan, agent: 'codex-document-author', origin: undefined, sourceFiles: undefined,
+      baseCommit: undefined, check: undefined }
+    task.deliveryReview.profiles = ['docs']
+    task.deliveryReview.criteria[0].signal = { kind: 'missing' }
+    return task
+  }
+  state.task = document('Planned')
+  await page.reload()
+  await page.getByText(/No tools or repository access/).waitFor()
+  assert.ok(await button('Run with Codex').isEnabled())
+  await page.getByLabel('Acceptance criteria', { exact: true }).fill('Measure recall.\nReport false positives.')
+  assert.ok(await button('Run with Codex').isDisabled())
+  assert.equal(await page.getByText('Git base commit').count(), 0)
+
+  state.task = document('Succeeded')
+  const run = state.task.status.run
+  delete run.codeChange
+  run.document = { summary: 'Both methods abstained.', artifact: '# Comparison\nOne unwanted suggestion.',
+    reviewCriteria: ['Review the trace.'], limits: ['Prepared controls only.'] }
+  run.checks = ['Confirmed inputs', 'Document format', 'Saved proposal'].map(label => ({ label, passed: true }))
+  run.modelSource = 'requested'
+  await page.reload()
+  await page.getByText('Awaiting owner review').waitFor()
+  const overview = page.getByRole('region', { name: 'Review by criterion' })
+  assert.match(await overview.innerText(), /Both methods abstained/)
+  assert.match(await overview.innerText(), /Format and inputs were checked/)
+  assert.match(await overview.innerText(), /routing unverified/)
+  await overview.getByRole('button', { name: /Read document/ }).click()
+  await page.getByRole('heading', { name: 'Comparison' }).waitFor()
+  assert.equal(await page.locator('.ev-diff, .ev-patch').count(), 0)
+  assert.equal(await page.getByRole('combobox', { name: 'Decision' }).inputValue(), '')
+  await layout(page, 360, 'document review')
+  assert.equal(posts.length, 1)
 })

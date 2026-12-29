@@ -25,9 +25,10 @@ from codex_exec import (
 
 ROOT = Path(__file__).resolve().parents[1]
 CHART = "charts/hybridteam-catalog/"
+MAX_SKILL_BYTES = 256 * 1024
 SKILLS = ["revise-code", "generate-evidence"]
 AGENT = "codex-patch-author"
-CLI_VERSION = "codex-cli 0.179.0"
+CLI_VERSION = "codex-cli 0.180.0"
 
 
 def now():
@@ -65,7 +66,11 @@ def blob(base, path):
         len(meta) == 4 and meta[0:2] == ["100644", "blob"] and meta[3] == path,
         "Expected one tracked regular file",
     )
-    require(int(git("cat-file", "-s", meta[2])) <= 65536, "Input exceeds 64 KiB")
+    size = int(git("cat-file", "-s", meta[2]))
+    if path.startswith(CHART):
+        require(size <= MAX_SKILL_BYTES, "Packaged skill or template exceeds 256 KiB")
+    else:
+        require(size <= 65536, "Source file exceeds 64 KiB")
     return git("cat-file", "blob", meta[2])
 
 
@@ -112,6 +117,8 @@ def skill_snapshots(base):
             and spec["settings"]["instructions"].strip(),
             "Missing, duplicate or changed skill revision",
         )
+        require(len(spec["settings"]["instructions"].encode("utf-8")) <= MAX_SKILL_BYTES,
+                "Rendered skill instructions exceed 256 KiB")
         parts[name] = {
             "name": name,
             **{k: spec[k] for k in ("displayName", "category", "version", "capabilities", "settings")},
@@ -246,6 +253,16 @@ def record(label, passed, expected, observed):
     return {"label": label, "passed": passed, "expected": expected, "observed": observed}
 
 
+def skill_receipt(plan):
+    snapshots = []
+    for part in plan["components"]:
+        if part["category"] == "Skill":
+            text = part["settings"]["instructions"]
+            snapshots.append({"name": part["name"], "version": part["version"],
+                              "instructions": text, "sha256": sha(text)})
+    return snapshots
+
+
 def work(job, path, *, execution_id=None):
     task = job.task
     status, spec = task["status"], task["spec"]
@@ -267,24 +284,19 @@ def work(job, path, *, execution_id=None):
     }
     status.update(phase="Running", executionId=execution, startedAt=now())
     save(path, task)
-    step = "Codex invocation"
+    step = "Pinned input verification"
     try:
+        require(run["promptSha256"] == plan["promptSha256"] and job.prompt == request(task, job.source),
+                "Prompt or selected inputs changed after planning")
+        skills = skill_receipt(plan)
+        step = "Codex invocation"
         proposal, usage = execute(job.prompt, run["model"], profile["settings"]["effort"])
         if plan.get("memoryReference"):
             run["referenceDigest"] = plan["memoryReference"]["digest"]
             run["referenceSha256"] = digest(plan["memoryReference"])
         run.update(
             usage=usage,
-            skills=[
-                {
-                    "name": c["name"],
-                    "version": c["version"],
-                    "instructions": c["settings"]["instructions"],
-                    "sha256": sha(c["settings"]["instructions"]),
-                }
-                for c in plan["components"]
-                if c["category"] == "Skill"
-            ],
+            skills=skills,
             inputDigests={
                 "request": digest(spec["request"]),
                 "brief": digest(spec["brief"]),
@@ -371,10 +383,12 @@ def verify(jobs, batch, fingerprint):
             and status["phase"] == "Succeeded"
             and run["executionId"] == status["executionId"]
             and run["promptSha256"] == sha(job.prompt)
-            and run["harness"] == CLI_VERSION
+            and run["harness"] == plan["components"][1]["version"]
+            and run["harness"] in {CLI_VERSION, "codex-cli 0.179.0"}
             and run["model"] == plan["components"][0]["version"]
             and run["agent"] == AGENT
             and run["inputDigests"]["files"] == {file: sha(job.source)}
+            and run.get("skills") == skill_receipt(plan)
             and change["baseCommit"] == plan["baseCommit"]
             and change["changedFiles"] == [file],
             f"Delivery does not match the selected plan for {name}",

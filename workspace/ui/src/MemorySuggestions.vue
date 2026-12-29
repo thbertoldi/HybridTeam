@@ -4,7 +4,7 @@ import { ArrowUpRight, BookOpen } from 'lucide-vue-next'
 import { taskLink } from './shared.js'
 
 const props = defineProps({
-  matches: Array, references: Array, selected: String, selectable: Boolean, busy: Boolean,
+  matches: Array, retrieval: Object, references: Array, selected: String, selectable: Boolean, busy: Boolean,
 })
 defineEmits(['choose'])
 const action = digest => digest === props.selected ? 'Remove selection' : props.selected ? 'Replace selection' : 'Choose reference'
@@ -14,14 +14,22 @@ const offers = computed(() => (props.matches || []).map(match => ({
 </script>
 
 <template>
+  <p v-if="retrieval?.degraded" class="meta" role="status">
+    {{ retrieval.reason === 'service_unavailable' || retrieval.reason === 'model_unavailable' || retrieval.reason === 'not_configured'
+       ? 'Semantic search unavailable. Showing word matches only.' : 'Could not verify the search response. No automatic selection.' }}
+  </p>
+  <p v-else-if="retrieval?.reason === 'ambiguous'" class="meta">Several references fit equally well. Refine the request.</p>
+  <p v-else-if="retrieval?.reason === 'scope_conflict'" class="meta">A reviewed exception conflicts with this request.</p>
   <section v-if="offers.length" class="suggestions" aria-label="Suggested project references">
     <h3><BookOpen :size="17" aria-hidden="true" /> From project memory</h3>
     <p v-if="selectable">Choose one reference for the plan or continue without one.</p>
     <p v-else>Does this guidance apply to your task? Check the limits before choosing a reference in the brief.</p>
-    <article v-for="{entry, terms, sourceTask} in offers" :key="entry.digest" class="offer">
+    <article v-for="{entry, terms, sourceTask, match} in offers" :key="entry.digest" class="offer">
       <div class="meta">{{ entry.kind }} · R{{ entry.revision }} · Reviewed by {{ entry.reviewedBy }}</div>
       <strong>{{ entry.title }}</strong>
-      <p class="reason">Matched <span v-for="term in terms" :key="term">{{ term }}</span></p>
+      <p v-if="match" class="meta">{{ ({ semantic: 'Similar meaning', hybrid: 'Wording and meaning', lexical: 'Matching words' })[match.method] }}
+        <template v-if="retrieval?.model"> · {{ retrieval.model }}</template></p>
+      <p v-if="terms.length" class="reason">Matched <span v-for="term in terms" :key="term">{{ term }}</span></p>
       <p>{{ entry.applies }}</p>
       <p><b>Limits</b> {{ entry.exception }}</p>
       <details>

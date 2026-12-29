@@ -1,4 +1,4 @@
-"""Narrow Codex CLI adapter for a single, supplied Python file. No shell commands from a model."""
+"""Tool-free Codex CLI turns over supplied data with a caller-selected output schema."""
 
 import difflib
 import hashlib
@@ -146,10 +146,10 @@ def cli_environment():
     }
 
 
-def execute(prompt, model, effort):
+def execute(prompt, model, effort, *, output_schema=SCHEMA):
     with tempfile.TemporaryDirectory(prefix="ht-prompt-") as directory:
         schema = Path(directory) / "output.json"
-        schema.write_text(json.dumps(SCHEMA))
+        schema.write_text(json.dumps(output_schema))
         args = [
             "codex",
             "exec",

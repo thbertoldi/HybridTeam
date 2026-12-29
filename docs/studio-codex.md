@@ -1,8 +1,34 @@
-# Run one HybridTeam task from Studio
+# Run a task from Studio with Codex
 
-This source-checkout pilot lets a local operator turn an imported public GitHub activity into a proposed change to one HybridTeam Python file. Review the plan, send one request to Codex and compare the resulting diff with an independent regression check. The regular Studio service keeps its Rancher identity and execution path.
+Start with the outcome you need. The local pilot can produce a document from a brief or propose a change to one HybridTeam Python file from a GitHub activity. Review the scope, confirm a model call and inspect the result before deciding whether it meets the brief. The regular Studio service keeps its Rancher identity and execution path.
 
-## What worked
+## Start a document task without a repository
+
+Use the Studio sources on Linux, uv, Node 22, npm and a signed-in Codex CLI 0.180.0. No Git checkout of a target project, Helm, source connection or cluster is required. Run from the source root. This example uses the pilot's fixed local project identity. Choose a model and effort available to the operator.
+
+```sh
+umask 077
+work=$(mktemp -d)
+uv sync --locked --directory workspace
+npm ci --prefix workspace/ui
+export HT_STUDIO_DIST="$work/dist"
+npm --prefix workspace/ui run build -- --outDir "$HT_STUDIO_DIST"
+printf '%s\n' '{"project":"thbertoldi/HybridTeam","model":"gpt-6.3-astra","effort":"max"}' > "$work/scope.json"
+workspace/.venv/bin/python -B workspace/lab/codex_pilot.py \
+  --state "$work/state" --scope "$work/scope.json" --documents --lessons
+```
+
+Sign in at the printed loopback URL using the credentials in `$work/state/operator.json`. Keep this private directory outside the checkout and web build. It holds the materials, deliveries and review history. Reuse the same directory and scope to reopen the project.
+
+1. In **Task studio**, describe the analysis, procedure, specification or other text you want. Use [**Find similar deliveries**](project-retrieval.md) to compare previous work. **Start a task** asks about the audience and intended outcome.
+2. Refine the brief, supply materials and set an acceptance criterion. Optionally select an approved reference. Confirm the plan and inspect exactly what the author receives.
+3. **Run with Codex** authorizes one potentially billable turn for that task. The author has no tools or repository access. Each new document task needs its own confirmation. The `--allow-one-run` switch only controls the separate GitHub path. To offer both paths, add `--documents` to the full GitHub scope below.
+4. Review the summary, text, suggested checks and limits. Studio verifies the receipt, inputs and saved text. Check factual claims against independent evidence. A document can contain up to 256 KiB of UTF-8 text. An oversized result fails validation without truncation.
+5. Optionally enable [learning proposals](codex-learning.md) at startup with `HT_CODEX_LEARNING=1` and `--lessons`. A separate confirmation sends the displayed excerpt for one additional turn. The operator can save a draft before assessing the delivery. Only an accepted delivery and a separately approved revision can make this draft eligible for selection.
+
+By default, login credentials change on restart. For a stable test login, put one non-empty password line in the operator-owned regular file `$work/state/admin-password` (mode 0600, directory 0700) and add `--local-admin`. The login name `admin` identifies the same pilot operator on `127.0.0.6`. It grants no Rancher or cluster privileges. A restart revokes old sessions. Keep this listener private and never forward it.
+
+## A GitHub task with a regression check
 
 The [example scope](examples/studio-codex.json) follows a [public change to usage reporting](https://github.com/thbertoldi/HybridTeam/commit/50b2bceaed764e6dae42883e308397c7efc50139). During the trial the repository had no issues. Studio imported 50 commits. A browser acting as the local operator entered a follow-up request, answered one fixed question and confirmed the resulting brief. The operator supplies the context, constraints and criterion through the scope and can edit the brief before dispatch.
 
@@ -10,7 +36,7 @@ The executor proposed [token counts by current delivery verdict](usage.md). The 
 
 The issue path, competing submissions, interruption recovery, assessments and [Case draft](codex-lesson.md) were exercised with synthetic fixtures. The shared cluster, automatic integration and GitHub writes are outside this trial.
 
-## Start with planning only
+## Start GitHub planning only
 
 Use a trusted full checkout on Linux with Git, Helm, uv, Node 22 and npm. Run from the repository root. The local launcher needs PyYAML to read the two skill templates at the selected revision. It is separate from the packaged Studio server.
 
@@ -49,6 +75,14 @@ With `--lessons`, open **Curation** or select **Review memory suggestions** on a
 
 Expand **Try a request** in **Curation**. Enter an example outcome and choose **Find suggestions** to test retrieval without creating a task or invoking Codex. Unapproved drafts are excluded. See [storage, retrieval and production options](project-memory.md).
 
+### Large skill revisions
+
+Studio accepts up to 256 KiB (262,144 UTF-8 bytes) for a local Skill body or a project catalog's inline instructions. The editors show the byte count and retain oversized text for correction. The catalog limit includes any generated header, limits and source sections. If the complete export exceeds the limit, keep the Markdown download. Knowledge notes still allow 4,096 characters. Private memory also checks for sensitive content and can reject text such as an external URL.
+
+The local pilot sends the two fixed skills rendered from the pinned Git commit. Each packaged input file and each rendered instruction text must fit within 256 KiB. The selected Python source file has a separate 64 KiB limit. An explicitly selected local reference contributes its complete body as optional background. It cannot install another skill or enable its helpers.
+
+The [worker](../tools/codex_work.py) rebuilds the prompt and compares it with the frozen text and digest before invoking the CLI. It records the exact skill text and hash and a separate hash for any selected reference. The [adapter](../tools/codex_exec.py) writes the full prompt to standard input. It sets no token budget. The provider's context window and output limits still apply to the combined request. A matching receipt verifies the local handoff. It cannot show whether the model followed every instruction.
+
 ### From an execution to a reviewed reference
 
 1. **Inspect the source.** The [receipt check](../workspace/lab/pilot_memory.py) proposes a procedure and a finding after an eligible local run. On startup it also checks earlier successful runs planned with memory enabled in the same state directory. It checks the execution claim, recorded inputs, patch, test and evidence. It skips incomplete records. Reopening the same run keeps previous revisions and decisions.
@@ -68,9 +102,9 @@ The pilot rechecks the stored revision, source import, connection, evidence and 
 
 The [local tests](../workspace/tests/test_studio_dispatch.py) use synthetic tasks and a simulated executor. One test plans a documentation change using a reviewed finding from a code correction. A billing request hits the stated exception and receives no suggestion. The test checks selection and scope at planning time. Separate tests check prompt attribution, restart, replacement, withdrawal during dispatch preparation and restoration. Shared-project identity, distributed enforcement and the effect of reuse on human assessments remain open.
 
-## Authorize a single call
+## Authorize a single GitHub task
 
-Stop the planning server and review the scope file, the entire selected file at the pinned commit, both skills and the local test. Use only content the operator may send to the model provider. The tested setup uses Codex CLI 0.179.0 with a working host login, Bubblewrap with user namespaces, a merged `/usr` and `/usr/bin/python3`. The [local adapter](codex-work.md#dispatch-deliberately) requests the model recorded in the plan. Provider routing is unverified.
+Stop the planning server and review the scope file, the entire selected file at the pinned commit, both skills and the local test. Use only content the operator may send to the model provider. Use Codex CLI 0.180.0 for new runs. Historical receipts from 0.179.0 retain their recorded version. The setup requires a working host login, Bubblewrap with user namespaces, a merged `/usr` and `/usr/bin/python3`. The [local adapter](codex-work.md#dispatch-deliberately) requests the model recorded in the plan. Provider routing is unverified.
 
 ```sh
 PYTHONPATH="$work/extra" workspace/.venv/bin/python -B workspace/lab/codex_pilot.py \
@@ -84,13 +118,24 @@ Sign in again and open the confirmed task. **Run with Codex** spends the operato
 | Before the call | Verify the task owner, revision and confirmed plan. Rebuild the prompt from pinned inputs. Check the CLI and require an assertion failure on the original. Read the exact GitHub object again. A changed or closed issue, ambiguous truncated record, paused source or changed connection revision stops dispatch. |
 | Local claim | Recheck the source, session and task in SQLite and claim one execution ID per scope digest in this state directory. Concurrent claims cannot both succeed. A new directory or changed scope can authorize a separate call. This is a local limit with no distributed budget enforcement. |
 | Interruption | A previously running task becomes failed on restart with its ID preserved. Inspect the receipt before considering another call. If a hard stop leaves `operator.json` behind, verify the service has stopped and move the stale login aside before relaunching. An in-flight provider call cannot be revoked by pausing the source. |
-| Review | **Delivery** shows the diff. **Run checks**, **Inputs** and **Sources** separate the regression evidence from the model's suggested check. **Usage metrics** links to the recorded run. An operator can submit one assessment on a successful delivery with matching evidence. With `--lessons`, an explicit acceptance and opt-in allow an unsigned, disabled Case draft. |
+| Review | **Delivery** summarizes the result. Expand the code section to inspect the diff. **Run checks**, **Inputs** and **Sources** separate the regression evidence from the model's suggested check. **Usage metrics** links to the recorded run. An operator can submit one assessment on a successful delivery with matching evidence. With `--lessons`, an explicit acceptance and opt-in allow an unsigned, disabled Case draft. |
 
 ## Verify without model traffic
 
 ```sh
 (cd workspace && PYTHONPATH=tests .venv/bin/python -B -m unittest \
-  test_studio_dispatch test_github_dispatch test_pilot_lesson test_verdict_tokens test_usage)
+  test_studio_dispatch test_github_dispatch test_pilot_lesson test_verdict_tokens test_usage \
+  test_direct_studio test_pilot_documents test_pilot_learning)
 ```
 
 The [browser checks](../workspace/lab/check-codex-pilot.cjs) use synthetic data, the built Studio and the Playwright dependency in `tests/rancher-ui`. Set `CHROMIUM_EXECUTABLE_PATH` to an installed browser and run `node --test workspace/lab/check-codex-pilot.cjs`. Neither suite requires a GitHub account, a live cluster or a Codex turn.
+
+Two optional checks read existing, pinned local files. Set `HT_KAGENT_SKILL` to `.agents/skills/kagent/SKILL.md` from the kagent checkout at `e2ee2b6539091981e458979926023913e74a95ba`. Set `HT_PACKAGING_REVIEW` to the root of the [verified openSUSE distribution](engineering-skills.md#review-the-upstream-packaging-skill). Use absolute paths.
+
+```sh
+(cd workspace && PYTHONPATH=tests .venv/bin/python -B -m unittest -v \
+  test_studio_dispatch.StudioDispatch.test_pinned_kagent_text_reaches_cli_input \
+  test_catalog.CatalogTests.test_verified_packaging_entry_crosses_catalog_and_adapter_intact)
+```
+
+The kagent check saves and approves a revision in disposable local state, saves a later draft, restarts, selects the earlier revision and compares the input bytes at a simulated CLI boundary. The packaging check verifies the distribution, submits its entry point to a simulated catalog and compares the serialized adapter input with the pinned file. Neither check executes package helpers or establishes a real approval.

@@ -1,6 +1,8 @@
 # HybridTeam
 
-HybridTeam gives developers a ready-to-run environment for delegating engineering work. The organization chooses the models, curates the skills and controls the tools and permissions available to each project. A developer describes the outcome, inspects the proposed configuration and runs it on shared Kubernetes infrastructure. The task keeps the artifact, the tools actually called and the reported model usage together for review.
+HybridTeam helps organizations delegate work to AI agents and decide whether to accept the result. A task connects the requested outcome, the approved capabilities, the work performed and the evidence available to the reviewer. The owner can inspect the agent's claims, see what was checked independently and identify what still needs a decision.
+
+Teams curate models, skills, knowledge, tools and agent configurations. The managed project runs engineering tasks on Kubernetes under project permissions. The [local Studio pilot](docs/studio-codex.md) also accepts document tasks directly and can [suggest a skill or a finding](docs/codex-learning.md) from a delivery. A separate review determines what future tasks can reuse.
 
 A request to review a pagination function can start with the function and its contract. A request to write a migration guide needs the old and new interfaces and an intended audience. The elicitor can suggest an acceptance check, such as showing the old and new command side by side. The developer can edit the check or request an additional skill, inspect the revised plan, then run it. The finished task keeps the artifact, the runtime session and the owner's assessment together. [Product walkthrough and responsibilities](docs/product.md)
 
@@ -13,6 +15,8 @@ A request to review a pagination function can start with the function and its co
 Explore the Studio with synthetic project data. [Sign in](docs/images/login-desktop.png) · [Reviewed Case suggestion](docs/images/studio-case-check.png) · [Case draft](docs/images/studio-case-draft.png) · [Usage metrics](docs/images/studio-usage.png) · [Dark theme](docs/images/studio-dark.png) · [Mobile layout](docs/images/studio-mobile.png)
 
 ## Try it
+
+**To start from a task**, open [Studio with a local Codex account](docs/studio-codex.md#start-a-document-task-without-a-repository). Describe a decision, guide or procedure and provide the facts the author should use. [Look up related work](docs/project-retrieval.md) before confirming the brief. Inspect the delivery, evidence and limits before recording your assessment.
 
 **To check what the proposed agent can deliver**, review the [delivery contract](docs/task-contract.md) before dispatch. Inspect [what each component contributes](docs/composition.md) and [whether an approved Case changed the choice](docs/catalog.md#scope-for-engineering-work). After execution, [inspect conflicting observations and missing evidence](docs/delivery-evidence.md#start-with-exceptions) before recording your decision.
 

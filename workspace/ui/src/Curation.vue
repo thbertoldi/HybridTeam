@@ -2,6 +2,7 @@
 import { computed, nextTick, onActivated, ref } from 'vue'
 import { ArrowUpRight, BookOpen, Download, FileCode2, LockKeyhole, Plus } from 'lucide-vue-next'
 import { api, catalogLink, label, taskLink, useAction, when } from './shared.js'
+import { maxSkillBytes, utf8Bytes } from './skillText.js'
 import MemorySuggestions from './MemorySuggestions.vue'
 import SkillStarters from './SkillStarters.vue'
 
@@ -69,7 +70,7 @@ function tryRequest() {
   lookupError.value = ''
   act(async () => {
     try {
-      result.value = await api('memory/suggest', { text })
+      result.value = await api('memory/suggest', { text, explain: true })
     } catch (e) {
       lookupError.value = e.message
     }
@@ -185,8 +186,10 @@ const markdown = computed(() => {
     : []
   return [...head, '# ' + title.trim(), '',
     ...(isSkill.value ? [] : ['Project knowledge draft · ' + version, '', applies.trim(), '']),
-    body.trim(), '', '## Limits', '', exception.trim(), '', '## Source', '', source.trim(), ''].join('\n')
+    isSkill.value ? body : body.trim(), '', '## Limits', '', exception.trim(), '', '## Source', '', source.trim(), ''].join('\n')
 })
+const instructionBytes = computed(() => utf8Bytes(draft.value.body))
+const oversizedExport = computed(() => isSkill.value && utf8Bytes(markdown.value) > maxSkillBytes)
 const problem = computed(() => {
   const d = draft.value
   if (![d.name, d.title, d.version, d.applies, d.body, d.exception, d.source, ...(isSkill.value ? [d.capability] : [])]
@@ -199,7 +202,8 @@ const problem = computed(() => {
   if (!/^\d+\.\d+\.\d+$/.test(d.version)) return 'Use a version such as 1.0.0.'
   if (isSkill.value && (/[<>]/.test(d.applies) || !/^[a-z][a-z0-9.-]*$/.test(d.capability)))
     return 'Check the capability and remove angle brackets from the description.'
-  if (isSkill.value && markdown.value.length > 4096) return 'Shorten the skill to fit the 4,096 character catalog limit.'
+  if (isSkill.value && instructionBytes.value > maxSkillBytes)
+    return 'Instructions exceed the 256 KiB inline limit. Your text is intact.'
   return ''
 })
 const catalog = computed(() => {
@@ -256,13 +260,13 @@ const catalog = computed(() => {
               <textarea v-model="query" required maxlength="1500" rows="3" :disabled="busy"
                 placeholder="Report token usage by verdict" @input="result = null; lookupError = ''"></textarea>
             </label>
-            <small>Checks approved local revisions only. No task is created and no model is called.</small>
+            <small>Search reviewed references by meaning and wording. No task is created.</small>
             <button class="btn" type="submit" :disabled="busy || !query.trim()">Find suggestions</button>
           </form>
           <p v-if="lookupError" role="alert" class="error">{{ lookupError }}</p>
           <template v-if="result">
             <p v-if="!result.suggestions.length" role="status">No matching approved revision. Drafts are excluded.</p>
-            <MemorySuggestions v-else :matches="result.suggestions" :references="result.references" />
+            <MemorySuggestions :retrieval="result.retrieval" :matches="result.suggestions" :references="result.references" />
           </template>
         </details>
       </section>
@@ -322,8 +326,9 @@ const catalog = computed(() => {
         <p v-if="saved.restoredFrom">Restored from R{{ findRevision(saved, saved.restoredFrom)?.revision }}</p>
         <template v-if="source">
           <a :href="taskLink(source.task)">Open source delivery <ArrowUpRight :size="14" /></a>
-          <p>{{ source.agent }} · {{ source.test }}</p>
-          <p>Original assertion failed · Candidate passed</p>
+          <p>{{ source.agent }}<template v-if="source.test"> · {{ source.test }}</template></p>
+          <p v-if="source.kind === 'document'">Document and execution receipt preserved. Check the content against the task.</p>
+          <p v-else>Original assertion failed · Candidate passed</p>
           <details v-if="saved.state === 'draft' && !published">
             <summary>{{ related ? 'Compare an existing item from this check' : 'What should be kept?' }}</summary>
             <template v-if="related">
@@ -372,8 +377,9 @@ const catalog = computed(() => {
           <textarea v-model="draft.applies" required rows="2" maxlength="512"></textarea>
         </label>
         <label>{{ isSkill ? 'Instructions for the agent' : 'What should the team know?' }}
-          <textarea v-model="draft.body" required rows="7" maxlength="4096"></textarea>
+          <textarea v-model="draft.body" required rows="7" :maxlength="isSkill ? undefined : 4096"></textarea>
         </label>
+        <small v-if="isSkill">Instructions use {{ instructionBytes }} of {{ maxSkillBytes }} UTF-8 bytes. Model context limits apply separately.</small>
         <label>When would this be wrong?<textarea v-model="draft.exception" required rows="2" maxlength="512"></textarea></label>
         <label>Source and revision<textarea v-model="draft.source" required rows="2" maxlength="512"></textarea></label>
         <p v-if="problem" role="status" class="meta">{{ problem }}</p>
@@ -383,6 +389,7 @@ const catalog = computed(() => {
         <pre tabindex="0" aria-label="Draft preview">{{ markdown }}</pre>
         <p v-if="isSkill">The catalog file is disabled and requires review. No skill is installed or added to a plan here.</p>
         <p v-else>Only a reviewed revision can be selected locally. Publishing to a shared project requires separate review.</p>
+        <p v-if="oversizedExport" role="status">The complete SKILL.md with metadata exceeds 256 KiB. Download the Markdown to keep it. Inline catalog export is unavailable.</p>
         <div v-if="persistent && pending !== 'withdraw'" class="review">
           <template v-if="changed(draft)">
             <p v-if="published">Saving a draft keeps R{{ published.revision }} published until you approve a replacement or withdraw it.</p>
@@ -406,7 +413,7 @@ const catalog = computed(() => {
           <a class="btn primary" :href="'data:text/markdown;charset=utf-8,' + encodeURIComponent(markdown)"
             :download="isSkill ? 'SKILL.md' : draft.name + '.md'"><Download :size="15" />
             {{ isSkill ? 'Download SKILL.md' : 'Download note' }}</a>
-          <a v-if="isSkill" class="btn" :href="'data:application/json;charset=utf-8,' + encodeURIComponent(catalog)"
+          <a v-if="isSkill && !oversizedExport" class="btn" :href="'data:application/json;charset=utf-8,' + encodeURIComponent(catalog)"
             :download="draft.name + '.json'"><Download :size="15" />Catalog draft</a>
         </div>
       </div>
@@ -437,7 +444,7 @@ const catalog = computed(() => {
 .editor .meta, .preview p { line-height: 1.5; margin-block: 10px }
 .editor .stack-form, .identifiers { gap: 14px }
 .identifiers { display: grid; grid-template-columns: minmax(0, 1fr) minmax(92px, 24%) }
-.preview pre { white-space: pre-wrap; font-size: .88rem; line-height: 1.6; max-height: none }
+.preview pre { white-space: pre-wrap; overflow: auto; font-size: .88rem; line-height: 1.6; max-height: 60vh }
 .receipt { background: var(--subtle); padding: 15px 18px; border-radius: 11px; line-height: 1.55; font-size: .9rem; margin-block: 14px; overflow-wrap: anywhere }
 .receipt p { margin: 4px 0 }
 .receipt a, .receipt summary { color: var(--accent); font-weight: 650; display: inline-block; padding-block: 6px }

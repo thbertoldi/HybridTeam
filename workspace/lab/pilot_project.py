@@ -21,7 +21,7 @@ from hybridteam_workspace.sources import Sources, activity_revision
 from hybridteam_workspace.store import now
 from lab.codex_review import ACCOUNT, NAMESPACE, CodexProject, catalog, verify_change
 
-from lab import pilot_memory
+from lab import pilot_learning, pilot_memory
 
 REPO = "thbertoldi/HybridTeam"
 SITE = {
@@ -33,6 +33,7 @@ SITE = {
 }
 SCOPE = {"site": "github", "project": REPO, "ref": "main"}
 QUESTION = "What should change in HybridTeam as a follow-up to this activity?"
+DOCUMENT_QUESTION = "Who will use the delivery, and what should they be able to do after reading it?"
 PREFIX = "hybridteam.local/"
 
 
@@ -41,8 +42,16 @@ def require(condition, message, status=409):
         raise HTTPException(status, message)
 
 
-def scope_from(path):
+def is_document(task):
+    return task.get("status", {}).get("classification") == "document"
+
+
+def scope_from(path, *, documents=False):
     scope = json.loads(path.read_text())
+    if documents and set(scope) == {"project", "model", "effort"} and scope["project"] == REPO:
+        from lab.pilot_documents import profile
+        profile(scope)
+        return scope
     expected = {
         "name",
         "project",
@@ -106,16 +115,25 @@ def bump(task):
 
 
 class PilotProject(CodexProject):
-    def __init__(self, folder, password, scope_path, *, enabled=False, memory=False, transport=None):
+    def __init__(self, folder, password, scope_path, *, enabled=False, memory=False, transport=None, documents=False):
         super().__init__(folder / "runs", password, "https://project.invalid", "codex-pilot", NAMESPACE, None)
         self.scope_path = scope_path
-        self.scope = scope_from(scope_path)
-        self.enabled = enabled
+        self.scope = scope_from(scope_path, documents=documents)
+        self.has_code = "kind" in self.scope
+        self.enabled = self.has_code and enabled
+        self.documents = documents
+        self.local_admin = False
+        self.learning = False
         self.memory = memory
         self.transport = transport
         self.grant = worker.digest(self.scope)
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.batch.mkdir(mode=0o700, exist_ok=True)
+        self.entries = {}
+        if self.has_code:
+            self.configure_code()
+
+    def configure_code(self):
         # The scope is a trusted local file. No path or command comes from the browser.
         if self.scope["kind"] == "commit":
             worker.git("merge-base", "--is-ancestor", self.scope["key"], self.scope["baseCommit"])
@@ -132,26 +150,26 @@ class PilotProject(CodexProject):
             "requiredSkills": list(worker.SKILLS),
         }
 
+    def login(self, username, password):
+        if self.local_admin:
+            require(username == "admin", "Use the local admin login.", 401)
+            username = ACCOUNT
+        return super().login(username, password)
+
     def bind(self, store):
+        if self.documents:
+            from lab import pilot_documents
+            profile = pilot_documents.profile(self.scope)
+            entries = catalog({"documents": {"status": {"plan": profile}}})
+            entries[profile["agent"]]["spec"].update(
+                displayName="Document author", description=profile["summary"],
+                capabilities=profile["requiredCapabilities"],
+            )
+            self.entries.update(entries)
         self.store = store
-        self.sources = PilotSources(self, self.transport)
-        pin = self.sources.pin
-        self.entries[pin["name"]] = {
-            "metadata": {
-                "name": pin["name"],
-                "namespace": NAMESPACE,
-                "uid": pin["uid"],
-                "generation": pin["generation"],
-                "resourceVersion": pin["uid"],
-            },
-            "spec": {
-                "category": "Integration",
-                "displayName": "HybridTeam on GitHub · local scope",
-                "version": pin["version"],
-                "settings": {"purpose": "activity", **SCOPE},
-                "description": "Public GitHub reads for the local pilot. No project approval is recorded.",
-            },
-        }
+        self.sources = PilotSources(self, self.transport) if self.has_code else Sources([], self.transport)
+        if self.has_code:
+            self.add_source()
         with store.db(write=True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS pilot_tasks(name TEXT PRIMARY KEY, data TEXT NOT NULL)")
             db.execute(
@@ -172,8 +190,50 @@ class PilotProject(CodexProject):
                 pilot_memory.initialize(self, db)
         return self.sources
 
+    def add_source(self):
+        pin = self.sources.pin
+        self.entries[pin["name"]] = {
+            "metadata": {
+                "name": pin["name"],
+                "namespace": NAMESPACE,
+                "uid": pin["uid"],
+                "generation": pin["generation"],
+                "resourceVersion": pin["uid"],
+            },
+            "spec": {
+                "category": "Integration",
+                "displayName": "HybridTeam on GitHub · local scope",
+                "version": pin["version"],
+                "settings": {"purpose": "activity", **SCOPE},
+                "description": "Public GitHub reads for the local pilot. No project approval is recorded.",
+            },
+        }
+
     def register_memory(self, app, reader):
         pilot_memory.register(app, self, reader)
+        self.learning = pilot_learning.register(app, self, reader)
+
+    def learning_usage(self, user, tasks):
+        """Keep additional calls separate from executor totals and never expose the proposal."""
+        with self.store.db() as db:
+            db.execute("BEGIN")
+            executions = {r["execution"] for r in db.execute("SELECT execution FROM pilot_learning")}
+            for task in tasks:
+                if task["status"].get("executionId") not in executions:
+                    continue
+                name = task["metadata"]["name"]
+                try:
+                    _, info = pilot_learning.verified(self, db, user, name)
+                    result = pilot_learning.describe(db, info)
+                except HTTPException:
+                    # An unverifiable proposal cannot supply trusted token counts.
+                    continue
+                yield {
+                    "task": name, "delivery": "document" if is_document(task) else "code",
+                    "deliveredAt": task["status"].get("finishedAt"),
+                    "model": info["model"], "state": result["state"],
+                    **pilot_learning.turn_usage(result.get("usage", {})),
+                }
 
     def close(self):
         self.pool.shutdown(wait=True)
@@ -185,7 +245,7 @@ class PilotProject(CodexProject):
         for task in self.items(token, "engineeringtasks"):
             meta = task["metadata"]
             annotations = meta["annotations"]
-            event = imports.get(annotations[PREFIX + "source"])
+            event = imports.get(annotations.get(PREFIX + "source"))
             if event and event["connection"] == annotations[PREFIX + "connection"]:
                 event.setdefault("localTasks", []).append(
                     {
@@ -201,15 +261,17 @@ class PilotProject(CodexProject):
         )
         return {
             "codexPilot": True,
+            "documentTasks": self.documents,
             "localMemory": self.memory,
+            "codexLearning": self.memory and self.learning,
             "memorySuggestions": self.memory,
             "codexRunEnabled": available,
-            "codexScope": {key: self.scope[key] for key in ("project", "kind", "key")},
+            "codexScope": {key: self.scope[key] for key in ("project", "kind", "key")} if self.has_code else None,
         }
 
     def check_scope(self):
         try:
-            current = scope_from(self.scope_path)
+            current = scope_from(self.scope_path, documents=self.documents)
         except (KeyError, TypeError, ValueError, OSError):
             current = None
         require(current == self.scope, "The local scope changed or was withdrawn. Stop and review it.", 403)
@@ -234,6 +296,7 @@ class PilotProject(CodexProject):
         return worker.prepare(config, self.scope["baseCommit"], worker.CLI_VERSION)[row["name"]]
 
     def source(self, db, task, *, historical=False):
+        require(self.has_code, "Imported code tasks are disabled.", 403)
         ann = task["metadata"]["annotations"]
         event = db.execute("SELECT * FROM activity WHERE id=?", (ann.get(PREFIX + "source"),)).fetchone()
         require(
@@ -258,6 +321,10 @@ class PilotProject(CodexProject):
         return cfg, dict(event)
 
     def origin(self, db, task):
+        if is_document(task):
+            require(self.documents and not task["metadata"]["annotations"].get(PREFIX + "source"),
+                    "Direct document execution is disabled.", 403)
+            return None
         return self.origin_for(*self.source(db, task))
 
     @staticmethod
@@ -292,22 +359,25 @@ class PilotProject(CodexProject):
     def create_task(self, data):
         self.check_scope()
         spec, meta = data["spec"], data["metadata"]
-        require(len(spec["request"]) <= 1500, "Shorten the request to 1,500 characters.", 422)
+        direct = self.documents and not meta["annotations"].get(PREFIX + "source")
+        question = DOCUMENT_QUESTION if direct else QUESTION
+        require(direct or len(spec["request"]) <= 1500, "Shorten the request to 1,500 characters.", 422)
         with self.store.db(write=True) as db:
             require(
                 not db.execute("SELECT 1 FROM pilot_tasks WHERE name=?", (meta["name"],)).fetchone(),
                 "Task already exists.",
             )
-            self.source(db, data)
+            if not direct:
+                self.source(db, data)
             meta.update(uid=str(uuid4()), resourceVersion="1", generation=1, creationTimestamp=worker.now())
             data["status"] = {
                 "phase": "Clarifying",
-                "classification": "engineering",
+                "classification": "document" if direct else "engineering",
                 "observedGeneration": 1,
-                "question": {"id": "outcome", "text": QUESTION},
+                "question": {"id": "outcome", "text": question},
                 "dialogue": [
                     {"role": "user", "text": spec["request"]},
-                    {"role": "assistant", "text": QUESTION},
+                    {"role": "assistant", "text": question},
                 ],
             }
             db.execute("INSERT INTO pilot_tasks VALUES (?,?)", (meta["name"], json.dumps(data)))
@@ -352,12 +422,28 @@ class PilotProject(CodexProject):
         try:
             if not re.fullmatch(r"studio-[a-f0-9-]{36}", name) or folder.is_symlink():
                 raise ValueError
+            if is_document(task):
+                from lab import pilot_documents
+                pilot_documents.verify(folder, task)
+                return
             verify_change(folder / "task.json", task["status"])
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
-            raise HTTPException(409, "The saved patch and execution receipt cannot be verified.") from exc
+            item = "document" if is_document(task) else "patch"
+            raise HTTPException(409, f"The saved {item} and execution receipt cannot be verified.") from exc
 
     def compose(self, task, origin, db):
         spec, status = task["spec"], task["status"]
+        if is_document(task):
+            from lab import pilot_documents
+            req = spec["requirements"]
+            require(self.documents and origin is None and req.get("source") == "brief"
+                    and req.get("preferredAgent") == "codex-document-author" and not req.get("requiredSkills"),
+                    "Use the direct document profile with supplied materials.", 422)
+            ref = pilot_memory.reference(self, db, spec.get("referenceDigest"))
+            try:
+                return pilot_documents.prepare(task, {**self.scope, "memory": self.memory}, ref)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise HTTPException(422, "Check the document brief and materials.") from exc
         require(
             spec["requirements"] == self.requirements,
             "Use the file, profile and skills in the local scope.",
@@ -400,13 +486,22 @@ class PilotProject(CodexProject):
         require(spec["requestedBy"] == ACCOUNT, "Only the local operator can change this task.", 403)
         if fields.get("action") == "elicit" and p == "Clarifying":
             answer = fields["answers"][-1]["answer"]
-            require(len(answer) <= 1500, "Keep the outcome within 1,500 characters.", 422)
+            direct = is_document(task)
+            require(len(answer) <= (3000 if direct else 1500), "Shorten the requested outcome.", 422)
             status["dialogue"].append({"role": "user", "text": answer})
             status.update(
                 phase="AwaitingConfirmation",
                 answerCount=1,
-                brief=self.brief(answer),
-                suggestedRequirements=self.requirements,
+                brief={
+                    "outcome": answer,
+                    "context": spec["request"] if len(spec["request"]) <= 3000 else "",
+                    "constraints": "Use only the supplied information. Flag assumptions and missing evidence.",
+                    "acceptance": "",
+                } if direct else self.brief(answer),
+                suggestedRequirements={
+                    "source": "brief", "materials": "", "preferredAgent": "codex-document-author",
+                    "requiredSkills": [],
+                } if direct else self.requirements,
             )
             status.pop("question", None)
         elif fields.get("action") == "plan" and p in ("AwaitingConfirmation", "Planned"):
@@ -449,33 +544,40 @@ class PilotProject(CodexProject):
     def dispatch(self, user, task, confirmed):
         meta, status = task["metadata"], task["status"]
         name = meta["name"]
-        require(self.enabled, "Dispatch is disabled. Start the pilot with an explicit run allowance.", 403)
+        direct = is_document(task)
+        self.check_scope()
+        require(self.documents if direct else self.enabled,
+                "Dispatch is disabled. Start the pilot with an explicit run allowance.", 403)
+        grant = worker.digest({"document": meta["uid"]}) if direct else self.grant
         require(
             confirmed and confirmed == status["plan"]["fingerprint"],
             "Inspect the current plan before dispatch.",
         )
         with self.store.db() as db:
-            cfg, event = self.source(db, task)
+            if not direct:
+                cfg, event = self.source(db, task)
             require(
-                not db.execute("SELECT 1 FROM pilot_runs WHERE grant=?", (self.grant,)).fetchone(),
+                not db.execute("SELECT 1 FROM pilot_runs WHERE grant=?", (grant,)).fetchone(),
                 "This local scope has used its one run.",
             )
         old = deepcopy(status["plan"])
         with self.store.db() as db:
-            job = self.compose(task, self.origin_for(cfg, event), db)
-        require(status["plan"] == old, "The plan inputs changed. Rebuild the plan before dispatch.")
+            job = self.compose(task, self.origin(db, task), db)
+        require(status["plan"] == old and old.get("scopeSha256") == grant,
+                "The plan inputs changed. Rebuild the plan before dispatch.")
         try:
             version = subprocess.check_output(
                 ["codex", "--version"], timeout=10, text=True, env=worker.cli_environment()
             ).strip()
             require(version == worker.CLI_VERSION, "The installed Codex CLI changed.")
             require(
-                not worker.regression(self.scope["file"], job.source, job.test),
+                direct or not worker.regression(self.scope["file"], job.source, job.test),
                 "The original file already passes this check.",
             )
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             raise HTTPException(409, "Cannot validate the local executor or original regression.") from exc
-        self.sources.recheck_github(cfg, event)
+        if not direct:
+            self.sources.recheck_github(cfg, event)
         execution = "ht-" + uuid4().hex
         with self.store.db(write=True) as db:
             fresh = self.read(db, name, meta)
@@ -483,7 +585,7 @@ class PilotProject(CodexProject):
             require(
                 phase(fresh) == "Planned"
                 and fresh["status"]["plan"] == old
-                and self.origin(db, fresh) == old["origin"],
+                and self.origin(db, fresh) == old.get("origin"),
                 "The task or source changed before dispatch.",
             )
             require(
@@ -497,7 +599,7 @@ class PilotProject(CodexProject):
                 403,
             )
             try:
-                db.execute("INSERT INTO pilot_runs VALUES (?,?)", (self.grant, execution))
+                db.execute("INSERT INTO pilot_runs VALUES (?,?)", (grant, execution))
             except sqlite3.IntegrityError as exc:
                 raise HTTPException(409, "This scope has already been claimed.") from exc
             task["spec"]["action"] = "run"
@@ -520,14 +622,19 @@ class PilotProject(CodexProject):
                 require(
                     phase(current) == "Running"
                     and current["status"]["executionId"] == execution
-                    and self.origin(db, current) == task["status"]["plan"]["origin"]
+                    and self.origin(db, current) == task["status"]["plan"].get("origin")
                     and db.execute(
                         "SELECT 1 FROM sessions WHERE id=? AND owner=? AND expires>?",
                         (session_id, ACCOUNT, now()),
                     ).fetchone(),
                     "The source or session changed after dispatch.",
                 )
-            worker.work(job, path, execution_id=execution)
+            self.check_scope()
+            if is_document(task):
+                from lab import pilot_documents
+                pilot_documents.work(job, path, execution_id=execution)
+            else:
+                worker.work(job, path, execution_id=execution)
         except (OSError, ValueError, KeyError, RuntimeError, HTTPException, sqlite3.Error):
             task["status"].update(
                 phase="Failed",
@@ -538,6 +645,6 @@ class PilotProject(CodexProject):
             current = self.read(db, name)
             if phase(current) == "Running" and current["status"]["executionId"] == execution:
                 self.write(db, task)
-        if self.memory and phase(task) == "Succeeded":
+        if self.memory and not is_document(task) and phase(task) == "Succeeded":
             with self.store.db(write=True) as db:
                 pilot_memory.capture(self, db, self.read(db, name))

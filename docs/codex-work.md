@@ -32,7 +32,7 @@ The profile `codex-patch-author` requests `gpt-6.3-astra` at `max` reasoning eff
 
 ## Dispatch deliberately
 
-This command consumes the operator's Codex allowance. It uses the existing host login and the tested CLI 0.179.0. See [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/) and the [CLI adapter](../tools/codex_exec.py). Copy the digest of the plan you reviewed.
+This command consumes the operator's Codex allowance. It uses the existing host login and the tested CLI 0.180.0. See [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/) and the [CLI adapter](../tools/codex_exec.py). Copy the digest of the plan you reviewed.
 
 ```sh
 python3 -B tools/codex_work.py "$batch" --base "$base" \

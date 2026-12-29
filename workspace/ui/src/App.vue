@@ -54,7 +54,8 @@ const nav = [
 ]
 const navigation = computed(() => {
   if (localCodexReview) return nav.filter((item) => ['studio', 'catalog', 'usage'].includes(item.id))
-  if (codexPilot.value) return nav.filter((item) => ['studio', 'catalog', 'activity', 'usage', 'connections'].includes(item.id)
+  if (codexPilot.value) return nav.filter((item) => ['studio', 'catalog', 'usage'].includes(item.id)
+    || (session.value.codexScope !== null && ['activity', 'connections'].includes(item.id))
     || (item.id === 'curation' && localCuration.value))
   return nav.filter((item) => item.id !== 'curation' &&
     (session.value?.readTasks !== false || ['catalog', 'permissions'].includes(item.id)))

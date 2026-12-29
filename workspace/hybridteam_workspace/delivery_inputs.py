@@ -9,16 +9,23 @@ def digest(value):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def skill_sent(component, run):
+def _skill_delivery(component, run):
     settings = component.get("settings", {})
-    text = (settings.get("instructions") or settings.get("instruction") or "").strip()
-    return bool(text) and any(
-        item.get("name") == component.get("name")
-        and item.get("version") == component.get("version")
-        and item.get("instructions") == text
-        and item.get("sha256") == digest(text)
-        for item in run.get("skills") or []
-    )
+    text = settings.get("instructions") or settings.get("instruction") or ""
+    if not text.strip():
+        return "planned", None
+    checksum = digest(text)
+    matches = [item for item in run.get("skills") or []
+               if item.get("name") == component.get("name") and item.get("version") == component.get("version")]
+    if not matches:
+        return "planned", checksum
+    if len(matches) != 1 or matches[0].get("instructions") != text or matches[0].get("sha256") != checksum:
+        return "mismatch", checksum
+    return "sent", checksum
+
+
+def skill_sent(component, run):
+    return _skill_delivery(component, run)[0] == "sent"
 
 
 def project_reads(plan, run, record):
@@ -189,11 +196,12 @@ def delivery_inputs(task, matched):
     for item in plan.get("components") or []:
         if item.get("category") != "Skill" or not item.get("name"):
             continue
-        sent = skill_sent(item, run)
+        role, checksum = _skill_delivery(item, run)
         rows.append(
             {
                 "label": item.get("displayName") or item["name"],
-                "role": "sent" if sent else "planned",
+                "role": role,
+                "sha256": checksum,
                 "entry": item["name"],
                 "version": item.get("version"),
                 "generation": item.get("generation"),

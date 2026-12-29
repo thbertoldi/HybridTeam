@@ -1,6 +1,7 @@
 """Exercise the local Studio with a synthetic issue, regression and Codex response."""
 
 import json
+import os
 import sqlite3
 import tempfile
 import time
@@ -603,6 +604,59 @@ class StudioDispatch(unittest.TestCase):
         with self.studio():
             self.assertEqual(len(self.get("memory")), 1)
 
+    def test_long_skill_round_trip_and_receipt_with_a_pending_edit(self):
+        self.check_skill_transport("Check the last visible row. ∆\n" * 6000 + "  End of procedure.  \n", "Fixture")
+
+    @unittest.skipUnless(os.environ.get("HT_KAGENT_SKILL"), "Set HT_KAGENT_SKILL to the pinned SKILL.md")
+    def test_pinned_kagent_text_reaches_cli_input(self):
+        text = Path(os.environ["HT_KAGENT_SKILL"]).read_bytes().decode("utf-8")
+        self.assertEqual(worker.sha(text), "b38aada7ef644848e4a9995a9654bf4f85cb000afb58a3f9266bccc7f550ff99")
+        self.check_skill_transport(text, "kagent at e2ee2b6539091981e458979926023913e74a95ba")
+
+    def check_skill_transport(self, text, source):
+        import codex_exec
+
+        doc = {
+            "kind": "Skill", "title": "Check a sandbox", "name": "check-sandbox", "version": "1.0.0",
+            "capability": "tests.design", "body": text, "source": source, "applies": "Review a sandbox plan.",
+            "exception": "No permission to run tools.",
+        }
+        with self.studio():
+            self.post("memory/save", 422, document={**doc, "body": "é\n" * 90000})
+            self.post("memory/save", 422, document={**doc, "body": text + "Bearer private"})
+            entry = self.decide(self.post("memory/save", document=doc))
+            self.post("memory/save", document=dict(doc, body="A later draft."), previous=entry["digest"],
+                      previousState="approve")
+        with self.studio():
+            current = self.get("memory")[0]
+            self.assertEqual(current["history"][0]["document"]["body"], text)
+            self.assertEqual(current["publishedDigest"], entry["digest"])
+            planned = self.pin(self.plan(), entry["digest"])
+            plan = planned["status"]["plan"]
+            self.assertEqual(plan["memoryReference"]["body"], text)
+            proposal, _ = self.execute.return_value
+            events = [
+                {"type": "thread.started"}, {"type": "turn.started"},
+                {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(proposal)}},
+                {"type": "turn.completed"},
+            ]
+            self.execute.side_effect = codex_exec.execute
+            with patch.object(codex_exec.subprocess, "run") as cli:
+                cli.return_value.stdout = "\n".join(json.dumps(event) for event in events).encode()
+                done = self.finish(planned)
+            cli.assert_called_once()
+            sent = cli.call_args.kwargs["input"].decode("utf-8")
+            payload = json.loads(sent.rsplit("\n", 1)[1])
+            self.assertEqual(payload["reviewedReference"]["body"].encode(), text.encode())
+            self.assertEqual(payload["reviewedReference"]["digest"], entry["digest"])
+            self.assertEqual([s["name"] for s in payload["skills"]], worker.SKILLS)
+            receipt = done["status"]["run"]
+            self.assertEqual(receipt["promptSha256"], worker.sha(sent))
+            self.assertEqual(receipt["promptSha256"], plan["promptSha256"])
+            self.assertEqual(receipt["referenceDigest"], entry["digest"])
+            self.assertEqual(receipt["referenceSha256"], worker.digest(payload["reviewedReference"]))
+            self.assertEqual(receipt["toolCalls"], [])
+
     def test_upgrade_keeps_visible_approvals_without_reactivating_old_ones(self):
         with self.studio():
             source = self.finish(self.plan())
@@ -631,7 +685,7 @@ class StudioDispatch(unittest.TestCase):
     def test_reference_suggestions_are_read_only_local_and_explicit(self):
         with self.studio(enabled=False) as session:
             self.assertTrue(session["memorySuggestions"])
-            for text in (" ", "x" * 1501, None):
+            for text in (" ", "x" * 8001, None):
                 self.post("memory/suggest", 422, text=text)
             self.post("memory/suggest", 422, text="token verdict", approved=True)
             doc = {

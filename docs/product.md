@@ -1,6 +1,10 @@
 # HybridTeam and the execution platform
 
-HybridTeam addresses a decision an engineering team makes before opening an agent session. For this piece of work, what would count as a successful delivery, which configuration can produce it and what access does the project authorize? The task preserves that decision so the owner can review what the executor actually delivered.
+HybridTeam aims to let an organization complete more work without a proportional increase in human supervision. The unit of work is a task. The owner specifies the outcome, agrees on evidence and authorizes an agent configuration. The review starts with what the agent delivered, what an independent source confirms and which claims still need a decision. A reviewer can open the underlying document, test, patch or runtime record when needed.
+
+For example, an author summarized a bilingual search comparison in the local Studio. Its first guide attributed an irrelevant suggestion to a request that should have received no result. The underlying records showed a correct result accompanied by an irrelevant second suggestion. Both methods had stayed silent on all eight requests without targets. The distinction changes what a team should fix. A second task corrected the guide using the supplied records. A [learning proposal](codex-learning.md) turned this observation into a draft procedure for scoring expected matches, extra suggestions and silence separately.
+
+The author and learning turns ran through the [local pilot](studio-codex.md). A reviewer found the error by reading the original evidence. A separate decision on the delivery and on the proposed revision still determines eligibility for reuse. Measure [active review time and total cost per accepted delivery](delivery-cost.md), including rework and missed errors, to test the benefit.
 
 ## A task from the developer's perspective
 

@@ -14,6 +14,8 @@ Open **Project → Usage metrics** in Task Studio. Select a model or a tool to s
 
 ![Studio with synthetic data showing token coverage, a tool call and links to the corresponding tasks](images/studio-usage.png)
 
+In the [local pilot](studio-codex.md), **Learning calls** lists additional requests for [learning proposals](codex-learning.md) separately. Open a row to review the source delivery. When learning is enabled, `GET /api/usage` includes a separate `learning` list for verifiable records. It exposes the task identifier, delivery type and time, requested model, state and available token counts. These counts stay outside executor totals and Prometheus metrics. A missing count leaves the cost unknown. Model labels marked `requested` describe the choice sent to the CLI. The actual provider route remains unverified.
+
 ## Studio usage API
 
 `GET /api/usage` returns one row per nonempty `status.run` receipt, including failed runs with evidence. Rows are ordered by `status.finishedAt`, newest first. Missing or invalid completion timestamps appear last as `null`. An empty project returns `{"receipts":[]}`. An unauthenticated request returns 401 and a permission denial returns 403.

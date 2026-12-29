@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUpRight, ChevronRight, RotateCw, Search, Wrench } from 
 import { api, labels, taskLink, useAction, when } from './shared.js'
 
 const receipts = ref(null)
+const learning = ref([])
 const { busy, error, act } = useAction()
 const query = ref(''), coverage = ref(''), model = ref(''), tool = ref('')
 const evaluation = ref('')
@@ -41,6 +42,7 @@ function refresh() {
     const result = await api('usage')
     if (!Array.isArray(result.receipts)) throw Error('Usage data is unavailable.')
     receipts.value = result.receipts
+    learning.value = result.learning || []
     if (model.value && !overview.value.models.some((row) => row.key === model.value)) model.value = ''
     if (tool.value && !overview.value.tools.some((row) => row.name === tool.value)) tool.value = ''
   })
@@ -60,6 +62,7 @@ function totals(runs) {
   }
 }
 
+const learningUsage = computed(() => totals(learning.value))
 const overview = computed(() => {
   const groups = new Map(), tools = new Map()
   const counts = { Complete: 0, Partial: 0, Unreported: 0 }
@@ -129,6 +132,15 @@ function showRuns(selection = {}) {
       {{ error }} {{ receipts ? 'Showing the last successful snapshot.' : '' }}
       <button class="text-btn" @click="refresh">Try again</button>
     </p>
+    <details v-if="learning.length" class="panel">
+      <summary>Learning calls · {{ learning.length }} outside the executor totals</summary>
+      <p>Reported separately · {{ count(learningUsage.input) }} input · {{ count(learningUsage.output) }} output</p>
+      <p v-for="row in learning" :key="row.task">
+        <a :href="taskLink(row.task)">{{ row.delivery === 'document' ? 'Document' : 'Code change' }} · {{ when(row.deliveredAt) }}</a>
+        · {{ row.state }} · {{ row.model }} requested ·
+        {{ count(row.inputTokens) }} input · {{ count(row.outputTokens) }} output
+      </p>
+    </details>
     <p v-if="!receipts && busy" role="status">Loading executor receipts…</p>
     <div v-else-if="receipts && !receipts.length" class="panel empty-usage">
       <h2>No executor receipts yet</h2>

@@ -226,3 +226,11 @@
  .ev-facts .lab-fact { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap }
  .lab-fact strong svg { display: block }
 }
+
+.ev-outcome-line { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-bottom: 8px; line-height: 1.45 }
+.ev-outcome-line strong { font-size: .91rem; min-width: 134px }
+.ev-outcome-line span { flex: 1 1 280px }
+.ev-overview .ev-context { padding: 6px 0; border-top: 1px solid var(--line) }
+.ev-overview .ev-context > span { color: var(--ink) }
+.ev-overview .ev-context button { text-align: left }
+.ev-overview .ev-muted { line-height: 1.5 }

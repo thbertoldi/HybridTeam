@@ -13,7 +13,7 @@ The OBS procedure can suggest what to inspect. The [Studio build-history check](
 
 ## Try the workflow
 
-1. In the [local pilot](studio-codex.md#start-with-planning-only), open **Curation → Engineering templates**, select **OpenTelemetry**, then **Inspect instructions and limits**. Choose **Create skill draft**, edit the procedure and **Preview draft**. Each copy keeps earlier edits. Download **SKILL.md** or **Catalog draft**. The JSON is disabled and has no review.
+1. In the [local pilot](studio-codex.md#start-github-planning-only), open **Curation → Engineering templates**, select **OpenTelemetry**, then **Inspect instructions and limits**. Choose **Create skill draft**, edit the procedure and **Preview draft**. Each copy keeps earlier edits. Download **SKILL.md** or **Catalog draft**. The JSON is disabled and has no review.
 2. With `--lessons`, **Save private revision** records a pending item. A local review can make a revision available as an optional [project memory reference](project-memory.md). The local Codex profile keeps its existing execution skills. A private decision has no authority in another project.
 3. In a configured project, a curator opens **Agent catalog → Register component → Skill → Start from an engineering template**. **Fill from template** is available on a blank form. Check that the instruction header, ID, description and version agree after editing. **Save for review** writes a [project component](catalog.md). To offer the revision, select **Offer this revision after approval** before saving. Changing the saved specification requires review of the new generation.
 4. For execution, a reviewer must approve the enabled skill. A curator pins it alongside a compatible model, harness and runtime in an executor profile. Review the changed profile separately. Check the task plan and the actual run inputs before attributing use. These templates provide written deliverables. They do not configure or invoke external tools.
@@ -32,7 +32,7 @@ The first pipeline declares a filter for a synthetic attribute but leaves it out
 
 ## Review the upstream packaging skill
 
-The [openSUSE project](https://github.com/openSUSE/openSUSE-packaging-skill/tree/f24258e2c9494f75f1e878cd9b8f53aa83c5ddaf) distributes the entire `skills/opensuse-packaging` directory under [Apache-2.0](https://github.com/openSUSE/openSUSE-packaging-skill/blob/f24258e2c9494f75f1e878cd9b8f53aa83c5ddaf/LICENSE). Revision `v4.12.1` includes 87 files. The entry point alone has 39,634 characters. A catalog setting holds at most 4,096. The OBS and IBS templates are independent planning procedures. They do not replace the upstream package.
+The [openSUSE project](https://github.com/openSUSE/openSUSE-packaging-skill/tree/f24258e2c9494f75f1e878cd9b8f53aa83c5ddaf) distributes the entire `skills/opensuse-packaging` directory under [Apache-2.0](https://github.com/openSUSE/openSUSE-packaging-skill/blob/f24258e2c9494f75f1e878cd9b8f53aa83c5ddaf/LICENSE). Revision `v4.12.1` includes 87 files. Its entry point has 39,634 characters (39,997 UTF-8 bytes) and fits the [Studio inline instruction limit](studio-codex.md#large-skill-revisions). Registering the entry point leaves its scripts and reference files outside the catalog. The OBS and IBS templates are independent planning procedures. They do not replace the upstream package.
 
 Prepare a private review directory from a local checkout. The clone below is only needed if the sources are missing. The [verifier](../tools/stage_packaging_skill.py) itself works offline.
 

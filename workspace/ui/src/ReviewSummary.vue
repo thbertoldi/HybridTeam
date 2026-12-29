@@ -9,6 +9,12 @@ defineEmits(['inspect'])
 const report = computed(() => props.task.deliveryReview)
 const run = computed(() => props.task.status.run)
 const contract = computed(() => props.task.status.plan?.deliveryContract)
+const outcome = computed(() => contract.value?.objective || props.task.spec.brief?.outcome)
+const model = computed(() => props.task.status.plan?.components?.find(c => c.category === 'Model'))
+const original = computed(() => run.value?.checks?.find(c => c.label === 'Original · ' + props.task.status.plan?.check?.module))
+const documentChecked = computed(() => report.value.digest && run.value?.document?.artifact &&
+  ['Confirmed inputs', 'Document format', 'Saved proposal'].every(label =>
+    run.value?.checks?.some(c => c.label === label && c.passed === true)))
 const failed = computed(() => run.value?.checks?.filter(check => check.passed === false) || [])
 const responses = computed(() => run.value?.evidence?.filter(item => item.httpStatus) || [])
 const mismatch = computed(() => report.value.inputs?.some(input => input.role === 'mismatch'))
@@ -18,7 +24,8 @@ const verifiers = {
 const rows = computed(() => report.value.criteria.map(criterion => {
   const signal = criterion.signal || { kind: 'unavailable' }
   const item = report.value.items.find(entry => entry.id === signal.item)
-  const kind = signal.kind === 'missing' && props.regression ? 'regression' : signal.kind
+  const kind = signal.kind === 'missing' && props.regression ? 'regression'
+    : signal.kind === 'missing' && documentChecked.value ? 'document' : signal.kind
   const comparison = item?.content.kind === 'test' ? excerpts(item.content) : null
   return { criterion, item, kind, comparison, rank: states[kind][0] }
 }).sort((a, b) => a.rank - b.rank))
@@ -33,6 +40,7 @@ const states = {
   observation: [2, 'Review observation'],
   material: [2, 'Review material'],
   regression: [2, 'Regression check'],
+  document: [2, 'Review content'],
 }
 function preview(text) {
   const value = text.replace(/\s+/g, ' ').trim()
@@ -59,6 +67,7 @@ function excerpts({ expected, observed }) {
   return [part('Expected', a), part('Observed', b)]
 }
 function source(row) {
+  if (row.kind === 'document') return 'Read document'
   if (row.kind === 'regression') return 'Runtime'
   if (row.kind === 'unavailable') return 'Receipt'
   if (!row.item) return 'Inspect gap'
@@ -68,6 +77,7 @@ function source(row) {
   return 'Owner attachment'
 }
 function target(row) {
+  if (row.kind === 'document') return 'result'
   if (row.kind === 'regression') return 'checks'
   if (row.kind === 'unavailable') return 'source'
   return 'support'
@@ -76,13 +86,39 @@ function target(row) {
 
 <template>
   <section v-if="run" class="ev-overview" aria-label="Review by criterion">
+    <div v-if="outcome && outcome !== task.spec.request" class="ev-outcome-line">
+      <strong>Expected outcome</strong>
+      <span>{{ outcome }}</span>
+    </div>
     <div class="ev-context">
       <button type="button" :disabled="disabled" @click="$emit('inspect', 'result')">
         Agent claims <ArrowDown :size="15" aria-hidden="true" />
       </button>
       <span v-if="run.missingInput">The agent requested more input.</span>
+      <span v-else-if="run.document?.summary">{{ run.document.summary }}</span>
       <span v-else-if="run.result">{{ preview(run.result.split('```')[0].replace(/^#{1,6} /gm, '')) || 'The agent returned a proposal.' }}</span>
       <span v-else>No output recorded.</span>
+    </div>
+    <div v-if="regression || documentChecked" class="ev-context">
+      <button type="button" :disabled="disabled" @click="$emit('inspect', 'checks')">
+        Verification <ArrowDown :size="15" aria-hidden="true" />
+      </button>
+      <span v-if="documentChecked">The returned text matches the saved copy. Format and inputs were checked. The content still needs independent review.</span>
+      <span v-else-if="original?.passed === true && original.observed === 'Assertion failed' && regression.passed === true">
+        The original failed the same test that the proposed change passed. The check ran in isolation. Deployment is unverified.
+      </span>
+      <span v-else>Candidate check · {{ regression.passed === true ? 'Passed' : regression.passed === false ? 'Failed' : 'Unknown' }}. Check the baseline before judging the change.</span>
+    </div>
+    <div v-if="run.document?.limits?.length" class="ev-context">
+      <button type="button" :disabled="disabled" @click="$emit('inspect', 'result')">Limits <ArrowDown :size="15" aria-hidden="true" /></button>
+      <span>{{ run.document.limits[0] }}</span>
+    </div>
+    <div v-if="run.model" class="ev-context">
+      <button type="button" :disabled="disabled" @click="$emit('inspect', 'source')">Execution <ArrowDown :size="15" aria-hidden="true" /></button>
+      <span>{{ run.agent || task.status.plan?.agent }} · {{ run.modelProvider || 'Provider unknown' }} · {{ run.model }}
+        <template v-if="model?.settings?.effort"> · {{ model.settings.effort }} effort</template>
+        <template v-if="run.modelSource === 'requested'"> · Requested model, provider routing unverified</template>
+      </span>
     </div>
     <div v-if="failed.length || responses.length" class="ev-context">
       <button type="button" :disabled="disabled" @click="$emit('inspect', 'checks')">
@@ -128,7 +164,7 @@ function target(row) {
       </li>
     </ol>
     <p v-if="task.status.evaluation" class="ev-muted">Owner decision · {{ task.status.evaluation.verdict }} · {{ task.status.evaluation.by }}</p>
-    <p v-else class="ev-muted">Owner decision pending. Compare the sources and decide whether to accept the delivery or request changes.</p>
+    <p v-else class="ev-muted">Owner decision pending. Compare the sources and decide whether to accept the delivery or request changes. Reuse requires a separate review.</p>
   </section>
 
   <details v-if="contract" class="ev-contract" :open="!run">
