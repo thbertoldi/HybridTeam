@@ -156,6 +156,49 @@ class EvidenceApi(unittest.TestCase):
     def upload(self, item):
         return self.client.post(URL + "/evidence", json=item)
 
+    def test_agent_claims_delivery_contract_and_transport_are_not_criterion_observations(self):
+        status = self.task["status"]
+        status["plan"]["deliveryContract"] = {
+            "deliverable": "Observed tests",
+            "evidence": [{"kind": "observed-run", "description": "Record actual results."}],
+        }
+        status["run"].update(
+            result="Author: passed. Reviewer: passed.\n```test-cases\nZero | 0 | accepted\n```",
+            checks=[{"label": "Artifact returned", "passed": True}],
+            evidence=[{"operation": "read_ci_report", "httpStatus": 200, "outcome": "Allowed"}],
+        )
+        report = self.report()
+        self.assertEqual(report["proposals"][0]["kind"], "cases")
+        self.assertEqual([c["signal"] for c in report["criteria"]], [{"kind": "missing"}] * 2)
+        self.assertNotIn("evaluation", status)
+        status["plan"]["deliveryContract"]["evidence"] = []
+        self.assertNotEqual(self.report()["digest"], report["digest"])
+
+    def test_differing_text_takes_priority_but_never_decides_the_result(self):
+        def attach(content, kind):
+            self.assertEqual(self.upload(self.attachment(content)).status_code, 200)
+            report = self.report()
+            first, second = report["criteria"]
+            self.assertEqual(first["signal"], {"kind": "missing"})
+            self.assertEqual(second["signal"], {"kind": kind, "item": report["items"][-1]["id"]})
+
+        attach({"kind": "pull-request", "url": OWNER_LINKS["pull-request"]}, "links-only")
+        attach(FLOW, "material")
+        attach({"kind": "test", "expected": "0", "observed": "0"}, "observation")
+        # A literal difference can be benign. Keep the full observation for human review.
+        attach({"kind": "test", "expected": "0", "observed": "Zero"}, "text-differs")
+        prior = self.report()
+        self.assertEqual(
+            self.upload(self.attachment({"kind": "measurement", "before": 1, "after": 0, "unit": "ms"})).status_code,
+            200,
+        )
+        self.assertEqual(self.report()["criteria"], prior["criteria"])
+        self.assertNotIn("evaluation", self.task["status"])
+        self.task["status"]["executionId"] = "different"
+        report = self.report()
+        self.assertTrue(report["unavailable"])
+        self.assertEqual([c["signal"] for c in report["criteria"]], [{"kind": "unavailable"}] * 2)
+
     def test_inputs_distinguish_origin_planning_dispatch_and_an_unverified_skill(self):
         t, status = self.task, self.task["status"]
         t["metadata"]["annotations"] = {
@@ -343,6 +386,7 @@ class EvidenceApi(unittest.TestCase):
         self.assertNotIn(PNG, str(info))
         item = info["items"][0]
         self.assertFalse(item["content"]["draftPreserved"])
+        self.assertEqual(info["criteria"][1]["signal"], {"kind": "unexpected-lab", "item": item["id"]})
         self.assertEqual(self.client.get(URL + "/evidence/" + item["id"] + "/after").status_code, 200)
         self.assertEqual(self.task["status"]["run"]["checks"], [])
         self.assertNotIn("evaluation", self.task["spec"])

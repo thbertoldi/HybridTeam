@@ -4,6 +4,12 @@ Open a project task. **Evidence to look for** explains how to check the planned 
 
 For example, a change to an issue importer can have three criteria. Compare the screens before and after a source change. Check that a stale draft receives HTTP 409. Measure p95 latency under the same load. Each benefits from a different kind of evidence, even within one task.
 
+## Start with exceptions
+
+Read **Agent claims** and **Runtime** separately. A receipt from the destination only describes that request. The review lists criteria with differing test values or unexpected lab results first, then missing evidence, then other observations. Select a row to inspect its source or add what is missing. A textual difference can mean two equivalent answers. A matching observation can still use the wrong revision. The task owner decides.
+
+On a planned task, **Delivery contract** describes the expected artifact and [how it could be checked](task-contract.md). The summary keeps the original criterion numbers when ordering the evidence. An unavailable receipt prevents the summary from asserting that evidence was checked.
+
 ## Choose a view
 
 | Work | What Studio shows | What to verify |
@@ -94,6 +100,8 @@ Append a route to the printed address to go directly to an example.
 
 | Route | Try this |
 | --- | --- |
+| `/#/task/migration` | Check a migration guide against a command that returns an unknown option. |
+| `/#/task/regression` | Inspect a test observation that contradicts the delivery and another criterion with no observation. |
 | `/#/task/draft` | Attach a screenshot pair under the first criterion. Switch to the second for a test observation and the third for latency. |
 | `/#/task/design` | Compare proposed tests to the runtime checks. |
 | `/#/task/guide` | Inspect a document and flow as a reader of another person's task. |

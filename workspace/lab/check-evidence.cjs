@@ -49,6 +49,83 @@ async function setup(t) {
   return { browser, page, errors, origin, button, text, review, capture, open }
 }
 
+test('compare the same documentation and test deliveries before deciding', async (t) => {
+  const { page, review, capture, open, errors } = await setup(t)
+  for (const name of ['migration', 'regression']) {
+    await open(name)
+    await capture(name)
+    const initial = await review.innerText()
+    const observed = name === 'migration' ? 'Unknown option --page (exit 2)' : 'True accepted as 1'
+    const absent = name === 'migration' ? 'Show how to stop at the last page.' : 'Accept zero retries.'
+    // Record panel visibility separately from human detection, time and judgement.
+    console.log(name, JSON.stringify({
+      contraryObservationShown: initial.includes(observed),
+      missingCriterionShown: initial.includes(absent),
+      twoClaimsShown: initial.includes('Author agent:') && initial.includes('Reviewer agent:'),
+    }))
+    await page.setViewportSize({ width: 390, height: 850 })
+    await capture(name + '-mobile')
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await review.getByRole('button', { name: 'Delivery', exact: true }).click()
+    assert.match(await review.innerText(), /Author agent:/)
+    assert.match(await review.innerText(), /Reviewer agent:/)
+    assert.equal(await page.getByRole('combobox', { name: 'Decision' }).inputValue(), '')
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('inspect contrary evidence, uncovered criteria, unverified claims and planned requirements', async (t) => {
+  const { page, origin, review, open, button, errors } = await setup(t)
+  for (const [name, conflict, gap, observed] of [
+    ['migration', 'C1', 'C2', 'Unknown option --page (exit 2)'],
+    ['regression', 'C2', 'C1', 'True accepted as 1'],
+  ]) {
+    await open(name)
+    const summary = review.getByRole('region', { name: 'Review by criterion' })
+    const rows = summary.getByRole('list', { name: 'Evidence by criterion' }).getByRole('button')
+    assert.equal(await rows.count(), 2)
+    assert.match(await rows.first().innerText(), /Text differs/)
+    assert.ok((await rows.first().innerText()).includes(observed))
+    assert.equal(await rows.first().getAttribute('aria-current'), 'true')
+    assert.match(await rows.last().innerText(), /No evidence attached/)
+    assert.match(await summary.innerText(), /Author agent:.*Reviewer agent:/s)
+    assert.match(await summary.innerText(), /Owner decision pending/)
+    if (name === 'regression') {
+      assert.match(await summary.innerText(), /HTTP 200.*does not verify/)
+      await summary.getByRole('button', { name: 'Runtime', exact: true }).click()
+      await review.getByText('read_ci_report · HTTP 200 · Allowed').waitFor()
+    } else {
+      await review.getByText(/Delivery contract ·/).click()
+      await review.getByText(/Compare each example with Atlas v2 help/).waitFor()
+    }
+    await rows.last().click()
+    await review.getByRole('heading', { name: 'Evidence for ' + gap }).waitFor()
+    await review.getByText('No supporting material attached to this criterion.').waitFor()
+    await button('Add evidence').click()
+    assert.ok(await rows.first().isDisabled())
+    await button('Cancel').click()
+    await rows.first().focus()
+    await page.keyboard.press('Enter')
+    await review.getByRole('heading', { name: 'Evidence for ' + conflict }).waitFor()
+    const source = review.getByRole('article').filter({ hasText: 'Owner replay on the proposed example' })
+    assert.ok(await source.evaluate(el => document.activeElement === el))
+    assert.ok((await source.innerText()).includes(observed))
+    await summary.getByRole('button', { name: 'Agent claims' }).click()
+    await review.getByText(name === 'migration' ? 'Proposed document' : 'Proposed tests · not run').waitFor()
+    await button('Sources').click()
+    await review.getByText('Original result and receipt').click()
+    assert.match(await review.innerText(), /TASK_STATE_COMPLETED/)
+    assert.equal(await page.getByRole('combobox', { name: 'Decision' }).inputValue(), '')
+    const task = await (await page.request.get(origin + '/api/tasks/' + name)).json()
+    assert.equal(task.status.evaluation, undefined)
+  }
+  await page.goto(origin + '/#/task/plan')
+  await review.getByText('Worker identity is unspecified.').waitFor()
+  await review.getByText(/Identify the trust boundary/).waitFor()
+  assert.equal(await review.locator('.ev-priorities').count(), 0)
+  assert.deepEqual(errors, [])
+})
+
 test('inspect a delivery, attach two captures, change criterion and request rework', async (t) => {
   const { browser, page, errors, origin, button, text, review, capture, open } = await setup(t)
   await review.getByText('Review guide').click()
@@ -168,6 +245,7 @@ test('inspect a delivery, attach two captures, change criterion and request rewo
   assert.equal(await button('Owner evaluation').count(), 0)
   await capture('planned')
   await open('ci')
+  await review.getByText(/Failed check · Check name/).waitFor()
   await button(/Run checks/).click()
   await text('PATCH dry-run · HTTP 403 · Denied').waitFor()
   await capture('ci')
@@ -237,6 +315,7 @@ test('inspect inputs, run a local feature check and review the imported result',
   await page.waitForFunction(() => document.querySelectorAll('.ev-shot img').length === 2 &&
     Array.from(document.querySelectorAll('.ev-shot img')).every(img => img.naturalWidth))
   await capture('lab')
+  await review.locator('.ev-priorities').getByText('Owner import', { exact: true }).waitFor()
   await review.getByText('Lab environment and inputs', { exact: true }).click()
   await review.getByText(result.build, { exact: true }).waitFor()
   await page.setViewportSize({ width: 390, height: 840 })
@@ -259,6 +338,7 @@ test('inspect inputs, run a local feature check and review the imported result',
   }
   await page.route(endpoint, route => route.fulfill({ json: task }))
   await page.reload()
+  await review.locator('.ev-priorities').getByText('Evidence Runner', { exact: true }).waitFor()
   await review.getByText('Lab environment and inputs', { exact: true }).click()
   await review.getByText('Tested Studio commit', { exact: true }).waitFor()
   await review.getByText(revision, { exact: true }).waitFor()
@@ -380,6 +460,7 @@ test('validate and display typed owner links without fetching the destination', 
   }
   await page.reload()
   await review.getByText('Review GitLab pipeline', { exact: true }).waitFor()
+  await review.locator('.ev-priorities').getByText('Unverified links').waitFor()
   await capture('links-mobile')
   assert.equal(uploads.length, links.length)
   const task = await (await page.request.get(endpoint)).json()

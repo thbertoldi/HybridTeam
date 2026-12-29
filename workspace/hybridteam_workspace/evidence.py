@@ -139,6 +139,29 @@ def verified_record(key, row):
     return None
 
 
+def criterion_signal(items):
+    """Point to the most useful source to inspect. Never infer a verdict from free text."""
+    observation = material = None
+    for item in items:
+        content = item["content"]
+        kind = content["kind"]
+        if kind == "test" and content["expected"] != content["observed"]:
+            return {"kind": "text-differs", "item": item["id"]}
+        if kind == "lab" and (
+            content["httpStatus"] != 409 or not content["draftPreserved"] or content["submissions"] != 0
+        ):
+            return {"kind": "unexpected-lab", "item": item["id"]}
+        if kind in ("test", "lab", "measurement"):
+            observation = observation or {"kind": "observation", "item": item["id"]}
+        elif kind in ("screenshots", "flow"):
+            material = material or {"kind": "material", "item": item["id"]}
+    if observation or material:
+        return observation or material
+    if items:
+        return {"kind": "links-only", "item": items[0]["id"]}
+    return {"kind": "missing"}
+
+
 def review(task, store):
     status, spec = task["status"], task["spec"]
     brief = spec.get("brief") or status.get("brief") or {}
@@ -164,6 +187,10 @@ def review(task, store):
     )
     unavailable = mismatch or ids is None or len(items) != len(ids)
     digest = fingerprint([key, ids]) if key and not unavailable else None
+    if run:
+        for criterion in criteria:
+            linked = [item for item in items if item["criterion"] == criterion["id"]]
+            criterion["signal"] = criterion_signal(linked) if digest else {"kind": "unavailable"}
     recorded = (task["metadata"].get("annotations") or {}).get(REVIEWED)
     planner = key and any(
         c.get("category") == "Skill"

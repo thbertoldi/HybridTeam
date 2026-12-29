@@ -1,11 +1,12 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { BookOpen, ClipboardCheck, FileCheck2, Layers3, Paperclip, Plus, Files, CircleAlert, ChevronDown } from 'lucide-vue-next'
 import { when } from './shared.js'
 import { evidenceLink } from './evidenceLinks.js'
 import ReviewAttachment from './ReviewAttachment.vue'
 import ReviewGallery from './ReviewGallery.vue'
 import ReviewItem from './ReviewItem.vue'
+import ReviewSummary from './ReviewSummary.vue'
 import ReviewInputs from './ReviewInputs.vue'
 import ReviewText from './ReviewText.vue'
 import './delivery-review.css'
@@ -28,7 +29,8 @@ const guidance = {
   general: ['Engineering', 'Compare the returned work to the confirmed criteria. Identify what still needs checking.', 'test'],
 }
 const profiles = computed(() => report.value.profiles.map(k => guidance[k] || guidance.general))
-const criterionId = ref(report.value.criteria[0]?.id || '')
+const firstDifference = report.value.criteria.find(c => ['text-differs', 'unexpected-lab'].includes(c.signal?.kind))
+const criterionId = ref(firstDifference?.id || report.value.criteria[0]?.id || '')
 const criterion = computed(() => report.value.criteria.find(c => c.id === criterionId.value))
 const relevant = computed(() => {
   if (criterion.value?.topics.length) return criterion.value.topics
@@ -40,7 +42,7 @@ const suggested = computed(() => plannedChecks.value[0]?.[1] || guidance[relevan
 const attachments = computed(() => report.value.items.filter(i => i.criterion === criterionId.value))
 const section = ref(attachments.value.length ? 'support' : 'result')
 const gallery = ref()
-const covered = computed(() => report.value.criteria.filter(c => report.value.items.some(item => item.criterion === c.id)).length)
+const views = ref()
 const adding = ref(false)
 const checks = computed(() => run.value?.checks || [])
 const patch = computed(() => run.value?.codeChange)
@@ -64,10 +66,11 @@ const missing = computed(() => {
   const gaps = []
   if (includes('ui') && !kinds.has('screenshots')) gaps.push('No before and after captures attached.')
   if (includes('performance') && !kinds.has('measurement')) gaps.push('No measured comparison attached.')
-  if ((includes('tests') || includes('change')) && !kinds.has('test') && !regression.value)
+  if ((includes('tests') || includes('change')) && !kinds.has('test') && !regression.value &&
+      props.task.status.plan?.deliveryContract?.family !== 'test-proposal')
     gaps.push('No test observation attached.')
-  if ((includes('infrastructure') || includes('design')) && !kinds.has('flow') && !report.value.proposals.some(p => p.kind === 'flow'))
-    gaps.push('No flow diagram recorded.')
+  if ((includes('infrastructure') || includes('design')) && !kinds.has('flow'))
+    gaps.push('No separate flow diagram attached.')
   return gaps.join(' ')
 })
 const materials = computed(() => props.task.spec.requirements?.materials)
@@ -110,6 +113,15 @@ function origin(item) {
 function toAssessment() {
   document.getElementById('owner-evaluation')?.focus()
 }
+async function inspect(view, id, item) {
+  if (adding.value) return
+  if (id) criterionId.value = id
+  section.value = view
+  await nextTick()
+  const target = (item && document.getElementById('review-item-' + item)) || views.value
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView({ block: 'start' })
+}
 function saved() {
   adding.value = false
   section.value = 'support'
@@ -117,10 +129,10 @@ function saved() {
 }
 watch(() => report.value.digest, () => { adding.value = false })
 watch(adding, value => emit('editing', value))
-watch(criterionId, () => {
+function switchCriterion() {
   adding.value = false
   section.value = attachments.value.length ? 'support' : 'result'
-})
+}
 </script>
 
 <template>
@@ -144,10 +156,11 @@ watch(criterionId, () => {
         {{ regression ? (regression.passed === true ? 'Regression passed' : 'Regression failed') : 'Inspect checks' }}
       </button>
     </div>
-    <div class="ev-summary" v-else-if="run && report.criteria.length">
-      <strong>{{ covered }} of {{ report.criteria.length }} criteria with evidence</strong>
-      <span v-for="c in report.criteria" :key="c.id" :class="{ present: report.items.some(i => i.criterion === c.id) }"></span>
-    </div>
+    <p v-if="report.unavailable" class="error" role="alert">Some evidence is unavailable for this execution. Check the project store and reload before reviewing.</p>
+    <p v-else-if="report.reviewedDigest && report.reviewedDigest !== report.digest" class="error" role="alert">The saved assessment refers to a different evidence revision.</p>
+    <p v-else-if="run && !report.digest" class="notice">This receipt has no matching execution ID. Attachments are unavailable.</p>
+    <ReviewSummary :task="task" :selected="criterionId" :disabled="adding" :regression="regression || undefined"
+      @inspect="inspect" />
     <details class="ev-help" :open="!run">
       <summary>Review guide <ChevronDown :size="15" aria-hidden="true"/></summary>
       <div v-for="([label, advice]) in profiles" :key="label" class="ev-guidance">
@@ -156,23 +169,19 @@ watch(criterionId, () => {
     </details>
     <p v-if="!run" class="ev-muted">The current executor can return a proposal or a report. External captures and measurements require a separate source.</p>
     <template v-else>
-      <p v-if="report.unavailable" class="error" role="alert">Some evidence is unavailable for this execution. Check the project store and reload before reviewing.</p>
-      <p v-else-if="report.reviewedDigest && report.reviewedDigest !== report.digest" class="error" role="alert">The saved assessment refers to a different evidence revision.</p>
-      <p v-else-if="!report.digest" class="notice">This receipt has no matching execution ID. Attachments are unavailable.</p>
-      <div class="ev-question" :class="{ gap: missing }">
+      <div v-if="report.criteria.length !== 1 || plannedChecks.length || missing" class="ev-question">
         <label v-if="report.criteria.length > 1">Acceptance criterion
-          <select v-model="criterionId" :disabled="adding">
-            <option v-for="(c, i) in report.criteria" :key="c.id" :value="c.id">{{ i + 1 }} of {{ report.criteria.length }} · {{ report.items.filter(item => item.criterion === c.id).length }} attached</option>
+          <select v-model="criterionId" :disabled="adding" @change="switchCriterion">
+            <option v-for="c in report.criteria" :key="c.id" :value="c.id">{{ c.id }} · {{ c.text }}</option>
           </select>
         </label>
-        <small v-else>Acceptance criterion</small>
-        <p class="ev-outcome">{{ criterion?.text || 'No confirmed acceptance criterion recorded.' }}</p>
+        <p v-else-if="!criterion" class="ev-outcome">No confirmed acceptance criterion recorded.</p>
         <p v-for="([, type, advice], i) in plannedChecks" :key="i">
           <strong>Agent suggestion · {{ type }}</strong> — {{ advice }}
         </p>
         <p v-if="missing" class="ev-missing" role="status"><CircleAlert :size="17" aria-hidden="true"/>{{ missing }}</p>
       </div>
-      <div class="ev-nav" role="group" aria-label="Review views">
+      <div ref="views" class="ev-nav" role="group" tabindex="-1" aria-label="Review views">
         <button v-for="[id, label, icon, count] of tabs" :key="id" type="button" :aria-pressed="section === id"
           :disabled="adding && section !== id" @click="section = id">
           <component :is="icon" :size="16" aria-hidden="true" />{{ label }} <span v-if="count !== undefined">{{ count }}</span>
@@ -214,7 +223,8 @@ watch(criterionId, () => {
         <ReviewAttachment v-if="canAdd && adding" :task="task" :criterion="criterionId" :suggested="suggested"
           @cancel="adding = false" @refresh="emit('refresh')" @saved="saved" />
         <p v-if="!attachments.length && !adding" class="ev-muted">No supporting material attached to this criterion.</p>
-        <article v-for="item in attachments" :key="item.id" class="ev-card">
+        <article v-for="item in attachments" :id="'review-item-' + item.id" :key="item.id" class="ev-card"
+          tabindex="-1" :aria-label="item.title">
           <h3>{{ item.title }}</h3>
           <small class="ev-origin">
             <strong>{{ origin(item) }}</strong><template v-if="!item.runner"> · {{ item.by }}</template> · {{ when(item.at) }}
@@ -222,6 +232,9 @@ watch(criterionId, () => {
           <ReviewItem :task-name="task.metadata.name" :item="item.id" :title="item.title" :content="item.content"
             :runner="item.runner" @expand="(id, side) => gallery.open(id, side)" />
           <p class="preserve">{{ item.note }}</p>
+          <small v-if="item.content.kind === 'test' && item.content.expected !== item.content.observed">
+            Expected and observed text differ. Decide whether the difference matters for this criterion.
+          </small>
         </article>
         <p v-if="attachments.length" class="ev-muted">Supporting material is separate from runtime checks and the owner’s decision.</p>
       </div>

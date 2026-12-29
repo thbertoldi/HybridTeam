@@ -1,0 +1,132 @@
+<script setup>
+import { computed } from 'vue'
+import { ArrowDown, CircleAlert, Files, Search } from 'lucide-vue-next'
+
+const props = defineProps({
+  task: Object, selected: String, disabled: Boolean, regression: Object,
+})
+defineEmits(['inspect'])
+const report = computed(() => props.task.deliveryReview)
+const run = computed(() => props.task.status.run)
+const contract = computed(() => props.task.status.plan?.deliveryContract)
+const failed = computed(() => run.value?.checks?.filter(check => check.passed === false) || [])
+const responses = computed(() => run.value?.evidence?.filter(item => item.httpStatus) || [])
+const mismatch = computed(() => report.value.inputs?.some(input => input.role === 'mismatch'))
+const verifiers = {
+  'owner-review': 'Owner review', 'authorized-runner': 'Authorized runner', 'confirm-test-scope': 'Clarify test scope',
+}
+const rows = computed(() => report.value.criteria.map(criterion => {
+  const signal = criterion.signal || { kind: 'unavailable' }
+  const item = report.value.items.find(entry => entry.id === signal.item)
+  const kind = signal.kind === 'missing' && props.regression ? 'regression' : signal.kind
+  return { criterion, item, kind, rank: states[kind][0] }
+}).sort((a, b) => a.rank - b.rank))
+
+// Order exceptions first while keeping the original criterion numbers for cross-reference.
+const states = {
+  'text-differs': [0, 'Text differs'],
+  'unexpected-lab': [0, 'Unexpected result'],
+  unavailable: [1, 'Unavailable'],
+  missing: [1, 'No evidence attached'],
+  'links-only': [1, 'Unverified links'],
+  observation: [2, 'Review observation'],
+  material: [2, 'Review material'],
+  regression: [2, 'Regression check'],
+}
+function preview(text) {
+  const value = text.replace(/\s+/g, ' ').trim()
+  return value.length > 160 ? value.slice(0, 159) + '…' : value
+}
+function source(row) {
+  if (row.kind === 'regression') return 'Runtime'
+  if (row.kind === 'unavailable') return 'Receipt'
+  if (!row.item) return 'Inspect gap'
+  if (row.item.runner) return 'Evidence Runner'
+  if (row.item.content.kind === 'lab') return 'Owner import'
+  if (row.item.content.kind === 'test') return 'Owner test'
+  return 'Owner attachment'
+}
+function target(row) {
+  if (row.kind === 'regression') return 'checks'
+  if (row.kind === 'unavailable') return 'source'
+  return 'support'
+}
+</script>
+
+<template>
+  <section v-if="run" class="ev-overview" aria-label="Review by criterion">
+    <div class="ev-context">
+      <button type="button" :disabled="disabled" @click="$emit('inspect', 'result')">
+        Agent claims <ArrowDown :size="15" aria-hidden="true" />
+      </button>
+      <span v-if="run.missingInput">The agent requested more input.</span>
+      <span v-else-if="run.result">{{ preview(run.result.split('```')[0].replace(/^#+ /, '')) || 'The agent returned a proposal.' }}</span>
+      <span v-else>No output recorded.</span>
+    </div>
+    <div v-if="failed.length || responses.length" class="ev-context">
+      <button type="button" :disabled="disabled" @click="$emit('inspect', 'checks')">
+        Runtime <ArrowDown :size="15" aria-hidden="true" />
+      </button>
+      <span>
+        <strong v-if="failed.length" class="ev-runtime-failure">Failed check · {{ failed[0].label }}{{ failed.length > 1 ? ' (+' + (failed.length - 1) + ')' : '' }}</strong>
+        <template v-if="responses.length"> Destination only · HTTP {{ responses.map(item => item.httpStatus).join(', ') }}. The response does not verify the delivery.</template>
+      </span>
+    </div>
+    <div v-if="mismatch" class="ev-context">
+      <button type="button" :disabled="disabled" @click="$emit('inspect', 'inputs')">
+        Inspect input <ArrowDown :size="15" aria-hidden="true" />
+      </button>
+      <strong class="ev-runtime-failure">An input differs from the execution receipt.</strong>
+    </div>
+    <ol v-if="rows.length" class="ev-priorities" aria-label="Evidence by criterion">
+      <li v-for="row in rows" :key="row.criterion.id">
+        <button type="button" :disabled="disabled" :aria-current="selected === row.criterion.id ? 'true' : undefined"
+          :class="{ current: selected === row.criterion.id }"
+          @click="$emit('inspect', target(row), row.criterion.id, row.item?.id)">
+          <span class="ev-signal" :class="['priority-' + row.rank]">
+            <component :is="row.rank === 0 ? CircleAlert : row.rank === 1 ? Search : Files" :size="16" aria-hidden="true" />
+            {{ states[row.kind][1] }}
+          </span>
+          <span>
+            <strong>{{ row.criterion.id }} · {{ row.criterion.text }}</strong>
+            <span v-if="row.item?.content.kind === 'test'" class="ev-comparison">
+              <span><b>Expected</b> {{ preview(row.item.content.expected) }}</span>
+              <span><b>Observed</b> {{ preview(row.item.content.observed) }}</span>
+            </span>
+            <span v-else-if="row.item?.content.kind === 'lab'" class="ev-comparison">
+              HTTP {{ row.item.content.httpStatus }} · Draft {{ row.item.content.draftPreserved ? 'preserved' : 'lost' }}
+              · New tasks {{ row.item.content.submissions }}
+            </span>
+            <span v-else-if="row.kind === 'regression'" class="ev-comparison">{{ regression.observed || 'No result recorded' }}</span>
+            <span v-else-if="row.kind === 'links-only'" class="ev-comparison">Open the source to check the result.</span>
+            <span v-else-if="row.item" class="ev-comparison">Attached · {{ row.item.title }}</span>
+          </span>
+          <span class="ev-inspect">{{ source(row) }} <ArrowDown :size="15" aria-hidden="true" /></span>
+        </button>
+      </li>
+    </ol>
+    <p v-if="task.status.evaluation" class="ev-muted">Owner decision · {{ task.status.evaluation.verdict }} · {{ task.status.evaluation.by }}</p>
+    <p v-else class="ev-muted">Owner decision pending. Compare the sources and decide whether to accept the delivery or request changes.</p>
+  </section>
+
+  <details v-if="contract" class="ev-contract" :open="!run">
+    <summary>Delivery contract · {{ contract.deliverable }}{{ contract.gaps?.length ? ' · Gaps recorded' : '' }}</summary>
+    <dl class="ev-source">
+      <dt>Objective</dt><dd>{{ contract.objective }}</dd>
+      <dt v-if="contract.inputs?.length">Inputs</dt>
+      <dd v-if="contract.inputs?.length"><div v-for="input in contract.inputs" :key="input.source">{{ input.label }}</div></dd>
+      <dt>Requested operation</dt><dd>{{ contract.requestedOperation }}</dd>
+      <dt>Allowed operations</dt><dd>{{ contract.allowedOperations?.join(', ') || 'None recorded' }}</dd>
+      <dt v-if="contract.constraints">Constraints</dt><dd v-if="contract.constraints">{{ contract.constraints }}</dd>
+      <dt>Acceptance criteria</dt><dd>{{ contract.acceptance || 'None recorded' }}</dd>
+      <dt>Planned evidence</dt>
+      <dd>
+        <div v-for="(item, index) in contract.evidence" :key="index">{{ item.description }} · {{ verifiers[item.verifier] || item.verifier }}</div>
+        <span v-if="!contract.evidence?.length">None specified</span>
+      </dd>
+      <dt v-if="contract.gaps?.length">Open questions</dt>
+      <dd v-if="contract.gaps?.length"><div v-for="gap in contract.gaps" :key="gap">{{ gap }}</div></dd>
+    </dl>
+    <small>These checks describe the plan. Review the observations separately.</small>
+  </details>
+</template>

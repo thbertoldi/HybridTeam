@@ -1,5 +1,6 @@
 """Run Studio on loopback with synthetic receipts and a disposable downstream project."""
 
+import os
 from copy import deepcopy
 from pathlib import Path
 
@@ -62,9 +63,76 @@ def task(name, outcome, acceptance, caps, result, *, owner="fixture"):
     }
 
 
+def decision_examples(store):
+    """Two claims of success, one contrary observation and one untested requirement per task."""
+    from hybridteam_workspace.evidence import (
+        ATTACHMENTS,
+        Attachment,
+        review,
+        stage_evidence,
+    )
+
+    guide = task(
+        "migration",
+        "Document the migration to Atlas CLI v2",
+        "Show the next page of results.\nShow how to stop at the last page.",
+        ["docs.write"],
+        "# Page through Atlas results\nRun atlas list --page 2 for the next page.\n"
+        "Author agent: Both examples work.\nReviewer agent: Verified the guide.",
+    )
+    guide["spec"]["requirements"]["materials"] = (
+        "Atlas v2 help\n  atlas list [--cursor TOKEN]\nUse nextCursor until the value is empty."
+    )
+    guide["status"]["plan"]["deliveryContract"] = {
+        "version": "1",
+        "definitionVersion": "1",
+        "family": "migration-guide",
+        "objective": guide["spec"]["brief"]["outcome"],
+        "constraints": guide["spec"]["brief"]["constraints"],
+        "inputs": [{"source": "requirements.materials", "label": "Atlas v2 help"}],
+        "requestedOperation": "Write a migration guide",
+        "allowedOperations": ["Use the supplied information", "Return an artifact in this task"],
+        "deliverable": "Migration guide with working examples",
+        "acceptance": guide["spec"]["brief"]["acceptance"],
+        "evidence": [{
+            "kind": "source-comparison",
+            "description": "Compare each example with Atlas v2 help.",
+            "verifier": "owner-review",
+        }],
+        "gaps": [],
+    }
+    tests = task(
+        "regression",
+        "Check the retry limit validator",
+        "Accept zero retries.\nReject Boolean retry counts.",
+        ["tests.design"],
+        "Author agent: Both tests passed.\nReviewer agent: All cases verified.\n"
+        "```test-cases\nZero retries | 0 | Accepted\nBoolean count | True | Rejected\n```",
+    )
+    tests["spec"]["requirements"]["materials"] = "Retry limits must be nonnegative integers, excluding booleans."
+    tests["status"]["run"]["evidence"] = [
+        {"operation": "read_ci_report", "httpStatus": 200, "outcome": "Allowed", "toolCallId": "fixture-read",
+         "namespace": "engineering", "resource": "report"}
+    ]
+    for delivery, criterion, title, expected, observed in [
+        (guide, "C1", "Atlas v2 terminal", "Page 2 returned", "Unknown option --page (exit 2)"),
+        (tests, "C2", "Retry validator replay", "True rejected", "True accepted as 1"),
+    ]:
+        body = Attachment(
+            uid=delivery["metadata"]["uid"], revision=delivery["metadata"]["resourceVersion"],
+            digest=review(delivery, store)["digest"], criterion=criterion, title=title,
+            note="Owner replay on the proposed example. Synthetic build 17.",
+            content={"kind": "test", "expected": expected, "observed": observed},
+        )
+        item_id = stage_evidence(delivery, store, "fixture", body)
+        delivery["metadata"]["annotations"] = {ATTACHMENTS: item_id}
+    return guide, tests
+
+
 class ReviewProject(FixtureRancher):
     def __init__(self, *args):
         from hybridteam_workspace.delivery_inputs import digest
+        from hybridteam_workspace.store import Store
 
         super().__init__(*args)
         ui = task(
@@ -184,7 +252,30 @@ class ReviewProject(FixtureRancher):
                 }
             ],
         )
-        self.tasks = {t["metadata"]["name"]: t for t in (ui, design, speed, guide, change, planned, ci)}
+        store = Store(
+            os.environ["HT_DATA"], os.environ["HT_WORKSPACE_KEY"],
+            f"{os.environ['HT_RANCHER_PUBLIC']}/{self.cluster}/{self.namespace}",
+        )
+        examples = decision_examples(store)
+        planned["status"]["plan"]["deliveryContract"] = {
+            "version": "1",
+            "definitionVersion": "1",
+            "family": "architecture-decision",
+            "objective": planned["spec"]["brief"]["outcome"],
+            "acceptance": planned["spec"]["brief"]["acceptance"],
+            "constraints": planned["spec"]["brief"]["constraints"],
+            "inputs": [],
+            "requestedOperation": "Compare designs",
+            "allowedOperations": [],
+            "deliverable": "Deployment diagram",
+            "evidence": [{
+                "kind": "decision-rationale", "description": "Identify the trust boundary.", "verifier": "owner-review",
+            }],
+            "gaps": ["Worker identity is unspecified."],
+        }
+        self.tasks = {
+            t["metadata"]["name"]: t for t in (ui, design, speed, guide, change, planned, ci, *examples)
+        }
 
     def permitted(self, token, verb, resource, *args, **kwargs):
         if verb == "patch" and resource == "engineeringtasks":
