@@ -135,6 +135,44 @@ test('inspect contrary evidence, uncovered criteria, unverified claims and plann
   assert.deepEqual(errors, [])
 })
 
+test('show a late discrepancy in a long report before opening the source', async (t) => {
+  const { page, review, origin, capture, errors } = await setup(t)
+  const url = origin + '/api/tasks/draft'
+  const prefix = 'Check project 🧭 before saving the draft. '.repeat(8)
+  for (const [criterion, expected, observed] of [
+    ['C1', prefix + 'Status 409 retained', prefix + 'Status 201 retained'],
+    ['C2', 'No action', 'No action <script>'],
+    ['C3', 'No changes', 'No changes'],
+  ]) {
+    const current = await (await page.request.get(url)).json()
+    const response = await page.request.post(url + '/evidence', {
+      headers: { Origin: origin, 'X-HybridTeam-Workspace': '1' },
+      data: {
+        uid: current.metadata.uid, revision: current.metadata.resourceVersion,
+        digest: current.deliveryReview.digest, criterion, title: 'Source comparison ' + criterion,
+        note: 'Synthetic text. No command executed.', content: { kind: 'test', expected, observed },
+      },
+    })
+    assert.equal(response.status(), 200)
+  }
+  await page.reload()
+  const rows = review.locator('.ev-priorities button')
+  await rows.first().getByText('Text differs').waitFor()
+  await capture('long-comparison')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await capture('long-comparison-mobile')
+  assert.match(await rows.first().innerText(), /Status 409 retained.*Status 201 retained/s)
+  assert.equal(await rows.first().locator('mark').count(), 2)
+  assert.match(await rows.first().innerText(), /Owner report/)
+  assert.equal(await rows.nth(1).locator('mark').textContent(), ' <script>')
+  assert.equal(await rows.nth(1).locator('script').count(), 0)
+  assert.equal(await rows.last().locator('mark').count(), 0)
+  assert.doesNotMatch(await rows.first().innerText(), /�/)
+  await rows.first().click()
+  assert.ok((await review.getByRole('article').first().innerText()).includes(prefix + 'Status 409 retained'))
+  assert.deepEqual(errors, [])
+})
+
 test('inspect a delivery, attach two captures, change criterion and request rework', async (t) => {
   const { browser, page, errors, origin, button, text, review, capture, open } = await setup(t)
   await review.getByText('Review guide').click()
@@ -186,7 +224,11 @@ test('inspect a delivery, attach two captures, change criterion and request rewo
   await page.getByLabel('Observed result').fill('<strong>Draft retained</strong>')
   await page.getByLabel('Source and conditions').fill('Synthetic manual report')
   await button('Attach evidence').click()
-  await text('<strong>Draft retained</strong>').waitFor()
+  const report = review.getByRole('article', { name: 'Pause check' })
+  await report.getByText('<strong>Draft retained</strong>', { exact: true }).waitFor()
+  assert.equal(await report.locator('.preserve strong').count(), 0)
+  assert.deepEqual(await review.locator('.ev-comparison mark').allTextContents(),
+    ['Retain the draft', '<strong>Draft retained</strong>'])
   assert.equal(await page.locator('.ev-shot').count(), 0)
   await button('Owner evaluation').click()
   await page.getByRole('combobox', { name: 'Decision' }).selectOption('needs-work')

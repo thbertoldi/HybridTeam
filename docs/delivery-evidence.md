@@ -8,6 +8,8 @@ For example, a change to an issue importer can have three criteria. Compare the 
 
 Read **Agent claims** and **Runtime** separately. A receipt from the destination only describes that request. The review lists criteria with differing test values or unexpected lab results first, then missing evidence, then other observations. Select a row to inspect its source or add what is missing. A textual difference can mean two equivalent answers. A matching observation can still use the wrong revision. The task owner decides.
 
+Choose **Source comparison or test observation** to record a source comparison or test observation. Explain how you obtained the values. **Owner report** identifies a manual attachment. The summary highlights the text between the common beginning and ending, starting the excerpt near the first difference for long reports. An ellipsis indicates omitted text. The excerpt displays line breaks as ↵ and tabs as ⇥. Open the attachment to read the complete values and conditions.
+
 On a planned task, **Delivery contract** describes the expected artifact and [how it could be checked](task-contract.md). The summary keeps the original criterion numbers when ordering the evidence. An unavailable receipt prevents the summary from asserting that evidence was checked.
 
 ## Choose a view

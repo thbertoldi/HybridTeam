@@ -94,7 +94,7 @@ function submit() {
           </optgroup>
           <option value="flow">Flow diagram</option>
           <option value="measurement">Measurement</option>
-          <option value="test">Test observation</option>
+          <option value="test">Source comparison or test observation</option>
           <option v-if="task.deliveryReview.labTarget" value="lab">Import local lab result</option>
         </select>
       </label>
@@ -146,6 +146,7 @@ function submit() {
         <label>Unit<input v-model.trim="unit" required maxlength="24" placeholder="ms" /></label>
       </template>
       <template v-else-if="kind === 'test'">
+        <p>Describe what you checked and how. A source comparison and a test run can reveal different problems.</p>
         <label>Expected result<textarea v-model.trim="expected" required rows="2" maxlength="1000"></textarea></label>
         <label>Observed result<textarea v-model.trim="observed" required rows="2" maxlength="1000"></textarea></label>
       </template>

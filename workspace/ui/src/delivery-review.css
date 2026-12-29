@@ -178,6 +178,8 @@
 .ev-inspect { color: var(--accent); font-size: .86rem }
 .ev-comparison { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--muted); font-size: .88rem; margin-top: 5px }
 .ev-comparison b { font-weight: 600; margin-right: 4px }
+.ev-excerpt { white-space: break-spaces }
+.ev-excerpt mark { background: var(--warning-soft); color: var(--ink); font-weight: 650; text-decoration: underline }
 .ev-nav, .ev-card { scroll-margin-block-start: 14px }
 .ev-nav:focus, .ev-card:focus { outline: 2px solid var(--focus); outline-offset: 4px }
 .ev-contract { margin-top: 12px; padding-block: 8px; font-size: .92rem }

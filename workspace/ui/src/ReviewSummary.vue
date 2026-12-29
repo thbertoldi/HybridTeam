@@ -19,7 +19,8 @@ const rows = computed(() => report.value.criteria.map(criterion => {
   const signal = criterion.signal || { kind: 'unavailable' }
   const item = report.value.items.find(entry => entry.id === signal.item)
   const kind = signal.kind === 'missing' && props.regression ? 'regression' : signal.kind
-  return { criterion, item, kind, rank: states[kind][0] }
+  const comparison = item?.content.kind === 'test' ? excerpts(item.content) : null
+  return { criterion, item, kind, comparison, rank: states[kind][0] }
 }).sort((a, b) => a.rank - b.rank))
 
 // Order exceptions first while keeping the original criterion numbers for cross-reference.
@@ -37,13 +38,33 @@ function preview(text) {
   const value = text.replace(/\s+/g, ' ').trim()
   return value.length > 160 ? value.slice(0, 159) + '…' : value
 }
+function excerpts({ expected, observed }) {
+  // Keep the first difference visible even when both reports start with a long log prefix.
+  const a = Array.from(expected), b = Array.from(observed)
+  const limit = Math.min(a.length, b.length)
+  let common = 0, tail = 0
+  while (common < limit && a[common] === b[common]) common++
+  while (tail < limit - common && a.at(-tail - 1) === b.at(-tail - 1)) tail++
+  const start = expected !== observed && Math.max(a.length, b.length) > 160 ? Math.max(0, common - 32) : 0
+  function part(label, text) {
+    const end = Math.min(text.length, start + 160)
+    const left = Math.min(common, end)
+    const right = Math.min(text.length - tail, end)
+    const snippet = (from, to) => text.slice(from, to).join('').replace(/\n/g, '↵').replace(/\t/g, '⇥')
+    return {
+      label, prefix: (start ? '…' : '') + snippet(start, left),
+      difference: snippet(left, right), suffix: snippet(right, end) + (end < text.length ? '…' : ''),
+    }
+  }
+  return [part('Expected', a), part('Observed', b)]
+}
 function source(row) {
   if (row.kind === 'regression') return 'Runtime'
   if (row.kind === 'unavailable') return 'Receipt'
   if (!row.item) return 'Inspect gap'
   if (row.item.runner) return 'Evidence Runner'
   if (row.item.content.kind === 'lab') return 'Owner import'
-  if (row.item.content.kind === 'test') return 'Owner test'
+  if (row.item.content.kind === 'test') return 'Owner report'
   return 'Owner attachment'
 }
 function target(row) {
@@ -60,7 +81,7 @@ function target(row) {
         Agent claims <ArrowDown :size="15" aria-hidden="true" />
       </button>
       <span v-if="run.missingInput">The agent requested more input.</span>
-      <span v-else-if="run.result">{{ preview(run.result.split('```')[0].replace(/^#+ /, '')) || 'The agent returned a proposal.' }}</span>
+      <span v-else-if="run.result">{{ preview(run.result.split('```')[0].replace(/^#{1,6} /gm, '')) || 'The agent returned a proposal.' }}</span>
       <span v-else>No output recorded.</span>
     </div>
     <div v-if="failed.length || responses.length" class="ev-context">
@@ -89,9 +110,10 @@ function target(row) {
           </span>
           <span>
             <strong>{{ row.criterion.id }} · {{ row.criterion.text }}</strong>
-            <span v-if="row.item?.content.kind === 'test'" class="ev-comparison">
-              <span><b>Expected</b> {{ preview(row.item.content.expected) }}</span>
-              <span><b>Observed</b> {{ preview(row.item.content.observed) }}</span>
+            <span v-if="row.comparison" class="ev-comparison">
+              <span v-for="part in row.comparison" :key="part.label">
+                <b>{{ part.label }}</b> <span class="ev-excerpt">{{ part.prefix }}<mark v-if="part.difference">{{ part.difference }}</mark>{{ part.suffix }}</span>
+              </span>
             </span>
             <span v-else-if="row.item?.content.kind === 'lab'" class="ev-comparison">
               HTTP {{ row.item.content.httpStatus }} · Draft {{ row.item.content.draftPreserved ? 'preserved' : 'lost' }}
