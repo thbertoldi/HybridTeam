@@ -1,0 +1,6 @@
+# Regenerate for CPython 3.12 using uv pip compile --only-binary :all: --generate-hashes --no-header --no-annotate requirements.in -o requirements.lock
+fastapi==0.166.0
+uvicorn==0.56.0
+numpy==2.2.6
+onnxruntime==1.22.1
+tokenizers==0.22.2

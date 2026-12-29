@@ -1,0 +1,5 @@
+apiVersion: v2
+name: hybridteam-retrieval
+description: Optional private search for one HybridTeam project namespace
+type: application
+version: 0.1.0

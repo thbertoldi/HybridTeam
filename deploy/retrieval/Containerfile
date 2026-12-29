@@ -1,0 +1,18 @@
+FROM docker.io/library/python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
+
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \
+    TOKENIZERS_PARALLELISM=false OPENBLAS_NUM_THREADS=1
+
+COPY deploy/retrieval/requirements.lock /app/
+RUN python -m pip install --disable-pip-version-check --no-cache-dir --no-compile \
+        --only-binary=:all: --require-hashes -r requirements.lock && python -m pip check
+
+COPY workspace/hybridteam_workspace/__init__.py \
+     workspace/hybridteam_workspace/retrieval.py \
+     workspace/hybridteam_workspace/retrieval_encoder.py \
+     workspace/hybridteam_workspace/retrieval_service.py /app/hybridteam_workspace/
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["python", "-m", "uvicorn", "hybridteam_workspace.retrieval_service:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1", "--no-access-log", "--no-proxy-headers"]

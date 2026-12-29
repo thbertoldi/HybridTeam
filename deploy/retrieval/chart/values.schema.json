@@ -1,0 +1,54 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["enabled", "image", "existingSecret", "local", "embeddings", "resources"],
+  "properties": {
+    "enabled": {"type": "boolean"},
+    "image": {"type": "string"},
+    "existingSecret": {"$ref": "#/definitions/name"},
+    "local": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claimName", "model"],
+      "properties": {
+        "claimName": {"$ref": "#/definitions/name"},
+        "model": {"enum": ["intfloat/multilingual-e5-small", "BAAI/bge-m3"]}
+      }
+    },
+    "embeddings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "revision", "existingSecret"],
+      "properties": {
+        "url": {"type": "string"},
+        "revision": {"type": "string"},
+        "existingSecret": {"$ref": "#/definitions/name"}
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requests", "limits"],
+      "properties": {
+        "requests": {"$ref": "#/definitions/resources"},
+        "limits": {"$ref": "#/definitions/resources"}
+      }
+    }
+  },
+  "definitions": {
+    "name": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+    },
+    "resources": {
+      "type": "object",
+      "required": ["cpu", "memory"],
+      "properties": {
+        "cpu": {"type": ["string", "number"], "minLength": 1, "exclusiveMinimum": 0},
+        "memory": {"type": ["string", "integer"], "minLength": 1, "exclusiveMinimum": 0}
+      }
+    }
+  }
+}

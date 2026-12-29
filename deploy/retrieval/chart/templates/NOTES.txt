@@ -1,0 +1,7 @@
+{{- if .Values.enabled }}
+Configure Studio with HYBRIDTEAM_RETRIEVAL_PROJECT={{ .Release.Namespace }} and
+HYBRIDTEAM_RETRIEVAL_URL=http://{{ .Chart.Name }}.{{ .Release.Namespace }}.svc:8080
+Read HYBRIDTEAM_RETRIEVAL_TOKEN from the token key in Secret {{ .Values.existingSecret }}.
+{{- else }}
+Project retrieval is disabled. Configure a pinned image, existingSecret and one encoder before enabling it.
+{{- end }}

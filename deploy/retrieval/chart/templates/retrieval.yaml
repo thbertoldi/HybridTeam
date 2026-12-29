@@ -1,0 +1,119 @@
+{{- if .Values.enabled }}
+{{- $local := .Values.local }}
+{{- $remote := .Values.embeddings }}
+{{- $labels := dict "app.kubernetes.io/name" .Chart.Name "app.kubernetes.io/instance" .Release.Name }}
+{{- if not (regexMatch "^[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+@sha256:[a-f0-9]{64}$" .Values.image) }}
+  {{- fail "image must be a registry/repository pinned by @sha256 digest" }}
+{{- end }}
+{{- if not .Values.existingSecret }}
+  {{- fail "existingSecret must name the project's retrieval Secret" }}
+{{- end }}
+{{- if eq (empty $local.claimName) (empty $remote.url) }}
+  {{- fail "Choose exactly one of local.claimName and embeddings.url" }}
+{{- end }}
+{{- if $remote.url }}
+  {{- $label := "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" }}
+  {{- $url := printf "^https?://%s[.]%s[.]svc([.]cluster[.]local)?(:[1-9][0-9]{0,4})?/v1/embeddings$" $label $label }}
+  {{- $port := regexFind ":[0-9]+" $remote.url | trimPrefix ":" | atoi }}
+  {{- if or (not (regexMatch $url $remote.url)) (gt $port 65535) }}
+    {{- fail "embeddings.url must be an internal service.namespace.svc URL ending in /v1/embeddings" }}
+  {{- end }}
+  {{- if or (not (regexMatch "^[a-zA-Z0-9_.:-]{1,160}$" $remote.revision)) (eq $remote.revision "latest") }}
+    {{- fail "embeddings.revision must identify the served BGE-M3 revision" }}
+  {{- end }}
+  {{- if eq $remote.existingSecret .Values.existingSecret }}
+    {{- fail "Use a separate Secret for the embedding provider" }}
+  {{- end }}
+{{- else if or $remote.revision $remote.existingSecret }}
+  {{- fail "Embedding provider settings require embeddings.url" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Chart.Name }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  replicas: 1
+  {{- if $local.claimName }}
+  strategy: {type: Recreate}
+  {{- end }}
+  selector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- toYaml $labels | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: retrieval
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8080}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          env:
+            - name: HYBRIDTEAM_RETRIEVAL_PROJECT
+              valueFrom:
+                fieldRef: {fieldPath: metadata.namespace}
+            - name: HYBRIDTEAM_RETRIEVAL_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.existingSecret | quote }}, key: token}
+            {{- if $remote.url }}
+            - {name: HYBRIDTEAM_RETRIEVAL_MODEL, value: "BAAI/bge-m3"}
+            - {name: HYBRIDTEAM_RETRIEVAL_MODEL_REVISION, value: {{ $remote.revision | quote }}}
+            - {name: HYBRIDTEAM_RETRIEVAL_EMBEDDINGS_URL, value: {{ $remote.url | quote }}}
+            {{- if $remote.existingSecret }}
+            - name: HYBRIDTEAM_RETRIEVAL_EMBEDDINGS_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ $remote.existingSecret | quote }}, key: token}
+            {{- end }}
+            {{- else }}
+            - {name: HYBRIDTEAM_RETRIEVAL_MODEL, value: {{ $local.model | quote }}}
+            - {name: HYBRIDTEAM_RETRIEVAL_MODEL_DIR, value: /models}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          {{- if $local.claimName }}
+          volumeMounts:
+            - {name: model, mountPath: /models, readOnly: true}
+      volumes:
+        - name: model
+          persistentVolumeClaim:
+            claimName: {{ $local.claimName | quote }}
+            readOnly: true
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Chart.Name }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- toYaml $labels | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+{{- end }}

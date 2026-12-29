@@ -1,0 +1,27 @@
+# Install once in the project namespace. No resources are created by default.
+enabled: false
+# Full registry/repository@sha256 digest of the retrieval image.
+image: ""
+# Existing project Secret. Studio and this service read its token key.
+existingSecret: ""
+
+# Choose exactly one of local.claimName and embeddings.url.
+local:
+  # Existing PVC with the pinned ONNX artifacts at its root.
+  claimName: ""
+  model: BAAI/bge-m3
+embeddings:
+  # Internal BGE-M3 endpoint ending in /v1/embeddings and its served revision.
+  url: ""
+  revision: ""
+  # Optional separate Secret with a token key for the embedding provider.
+  existingSecret: ""
+
+# Starting values for local BGE-M3. Size for the selected encoder and workload.
+resources:
+  requests:
+    cpu: 500m
+    memory: 4Gi
+  limits:
+    cpu: "3"
+    memory: 8Gi
