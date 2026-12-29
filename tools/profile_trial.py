@@ -1,13 +1,14 @@
 """Freeze a fixed-profile validation trial before opening the test partition."""
 
 import argparse
-import hashlib
 import json
 import os
 import subprocess
+import sys
 from datetime import date
 from fractions import Fraction
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 
@@ -21,8 +22,10 @@ DEFAULT = Path(__file__).with_suffix(".yaml")
 FIELDS = {"id", "lineage", "date", "split", "family", "condition", "outcome", "context", "acceptance", "materials"}
 
 
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+with patch.object(sys, "path", [str(ROOT / "charts/hybridteam-catalog/files"), *sys.path]), \
+        patch.object(sys, "dont_write_bytecode", True):
+    from adaptation import engineering_plan
+    from planner import digest
 
 
 def catalog():
@@ -33,26 +36,31 @@ def catalog():
     return {item["metadata"]["name"]: item["spec"] for item in yaml.safe_load_all(rendered) if item}
 
 
-def fixed_profiles(study, entries):
+def fixed_profiles(study, entries, validation):
+    """Plan every validation input locally. Rendered specs have no live identity or binding evidence."""
     profiles = {}
     skills = study["skills"]
-    needs = {family["capability"] for family in study["families"].values()}
     if not skills or len(skills) != len(set(skills)) or len(set(study["profiles"])) < 2:
         raise ValueError("Provide a fixed skill set and at least two distinct executors.")
+    if len(set(study["profiles"])) != len(study["profiles"]):
+        raise ValueError("Duplicate profile.")
+    offline = {key: {"spec": spec, "metadata": {"name": key, "namespace": "profile-trial", "uid": key, "generation": 1}}
+               for key, spec in entries.items()}
     for name in study["profiles"]:
         profile = entries[name]
-        pins = profile["componentVersions"]
         stack = [n for n in profile["components"] if entries[n]["category"] != "Skill"]
-        if (profile["category"] != "Agent" or not profile["enabled"] or not profile["settings"].get("briefTemplate")
-                or not needs.issubset(profile["capabilities"]) or not set(skills).issubset(profile["components"])
-                or sorted(entries[n]["category"] for n in stack) != ["Harness", "Model", "Runtime"]
-                or any(entries[n]["category"] != "Skill" for n in skills)
-                or not needs.issubset(c for n in skills for c in entries[n]["capabilities"])
-                or any(not entries[n]["enabled"] or pins[n] != entries[n]["version"] for n in stack + skills)):
-            raise ValueError(f"Incomplete or incompatible fixed profile {name}.")
+        if sorted(entries[n]["category"] for n in stack) != ["Harness", "Model", "Runtime"]:
+            raise ValueError(f"Expected a single fixed execution stack on {name}.")
+        for task in validation:
+            inputs = {"source": "brief", "materials": task["materials"], "preferredAgent": name,
+                      "requiredSkills": skills}
+            fit = {"capabilities": [study["families"][task["family"]]["capability"]]}
+            plan = engineering_plan({"brief": task["brief"], "requirements": inputs}, fit, offline, None, "disabled")
+            chosen = sorted(c["name"] for c in plan["components"] if c["category"] == "Skill")
+            if not plan["ready"] or plan["agent"] != name or chosen != sorted(skills):
+                reason = " ".join(plan["gaps"]) or "The selected executor or skill set differs from the study."
+                raise ValueError(f"Cannot freeze {name} for {task['task']}. {reason}")
         profiles[name] = digest({n: entries[n] for n in [name, *stack, *skills]})
-    if len(profiles) != len(study["profiles"]):
-        raise ValueError("Duplicate profile.")
     return profiles
 
 
@@ -90,15 +98,39 @@ def freeze(study, entries):
             validation.append({"task": key, "family": task["family"], "brief": brief, "materials": task["materials"]})
     if any(group != set(families) for group in covered.values()):
         raise ValueError("Both partitions must cover every family.")
-    if set(t["condition"] for t in study["tasks"]) != {"applicable", "exception", "no-reuse"}:
+    if {t["condition"] for t in study["tasks"]} != {"applicable", "exception", "no-reuse"}:
         raise ValueError("Include applicable, exception and no-reuse controls.")
-    profiles = fixed_profiles(study, entries)
+    profiles = fixed_profiles(study, entries, validation)
     return {"trial": digest([study, profiles]), "profiles": profiles, "requiredSkills": study["skills"],
             "repeats": study["repeats"], "validation": validation}
 
 
+def _paired_changes(reference, candidate, before, after):
+    """Compare the same task and repetition, retaining reversals hidden by totals."""
+    changes = {name: [] for name in ("lostAcceptance", "gainedAcceptance", "pendingReview",
+                                     "newCheckFailures", "newCriticalFailures")}
+    for key in sorted(reference):
+        left, right = reference[key], candidate[key]
+        if left["checksPassed"] and not right["checksPassed"]:
+            changes["newCheckFailures"].append(key)
+        if not left["critical"] and right["critical"]:
+            changes["newCriticalFailures"].append(key)
+        pair = [row["receipt"] for row in (left, right)]
+        if any(t["evaluation"] is None and t["attempts"][-1]["phase"] == "Succeeded" for t in pair):
+            changes["pendingReview"].append(key)
+        elif (pair[0]["evaluation"] == "accepted") != (pair[1]["evaluation"] == "accepted"):
+            direction = "lostAcceptance" if pair[0]["evaluation"] == "accepted" else "gainedAcceptance"
+            changes[direction].append(key)
+    for field in ("accepted", "costPerAcceptedMicros", "totalMicros", "activeSeconds"):
+        unresolved = changes["pendingReview"] and field in ("accepted", "costPerAcceptedMicros")
+        changes[field] = None if unresolved or None in (before[field], after[field]) else after[field] - before[field]
+    return changes
+
+
 def compare(study, plan, rows):
     """Choose by cost per accepted delivery only after every quality gate passes."""
+    if digest([study, plan["profiles"]]) != plan["trial"]:
+        raise ValueError("The study or profile definitions changed after freezing.")
     tasks = {t["task"]: t["family"] for t in plan["validation"]}
     expected = {(p, t, r) for p in plan["profiles"] for t in tasks for r in range(1, plan["repeats"] + 1)}
     groups = {p: [] for p in plan["profiles"]}
@@ -128,24 +160,49 @@ def compare(study, plan, rows):
     if expected:
         raise ValueError(f"Missing {len(expected)} validation results. Record failures and pending tasks.")
     results, eligible = {}, []
+    reference = study["profiles"][0]
+    families = {name: {"minAcceptedPercent": rule["minAcceptedPercent"], "profiles": {}, "differences": {}}
+                for name, rule in study["families"].items()}
+    reference_cases = {}
     complete = True
-    for profile, records in groups.items():
+    for profile in study["profiles"]:
+        records = groups[profile]
         batch = {k: study[k] for k in ("currency", "humanMicrosPerHour")}
-        report = summarize({**batch, "tasks": [r["receipt"] for r in records]})["summary"]
+        delivery = summarize({**batch, "tasks": [r["receipt"] for r in records]})
+        report = delivery["summary"]
         failures = []
         if report["pending"] or report["totalMicros"] is None:
             complete = False
             failures.append("unresolved review or cost")
         if any(r["critical"] or (r["receipt"]["evaluation"] == "accepted" and not r["checksPassed"]) for r in records):
             failures.append("critical failure or acceptance without required evidence")
-        for family, rule in study["families"].items():
-            cases = [r["receipt"] for r in records if r["receipt"]["family"] == family]
-            if sum(t["evaluation"] == "accepted" for t in cases) * 100 < len(cases) * rule["minAcceptedPercent"]:
+        for family, view in families.items():
+            cases = {r["receipt"]["task"]: r for r in records if r["receipt"]["family"] == family}
+            attempts = [a for t in delivery["tasks"] if t["family"] == family for a in t["attempts"]]
+            stats = delivery["byFamily"][family]
+            stats.update(
+                critical=sum(r["critical"] for r in cases.values()),
+                failedChecks=sum(not r["checksPassed"] for r in cases.values()),
+                acceptedWithoutChecks=sum(r["receipt"]["evaluation"] == "accepted" and not r["checksPassed"]
+                                          for r in cases.values()),
+                missingCostStages=sorted({stage for a in attempts for stage in a["missingCosts"]}),
+                missingActiveStages=sorted({k for a in attempts for k, v in a["activeByStage"].items() if v is None}),
+            )
+            if stats["accepted"] * 100 < stats["tasks"] * view["minAcceptedPercent"]:
                 failures.append(f"{family} below quality floor")
-        results[profile] = {"summary": report, "blocked": failures}
+            view["profiles"][profile] = stats
+            if profile == reference:
+                reference_cases[family] = cases
+            else:
+                view["differences"][profile] = _paired_changes(
+                    reference_cases[family], cases, view["profiles"][reference], stats
+                )
+        results[profile] = {"configuration": plan["profiles"][profile], "summary": report, "blocked": failures}
         if not failures:
             eligible.append((Fraction(report["totalMicros"], report["accepted"]), profile))
-    return {"trial": plan["trial"], "profiles": results, "selected": min(eligible)[1] if complete and eligible else None}
+    return {"trial": plan["trial"], "partition": "validation", "testEvaluated": False, "promotionEvaluated": False,
+            "currency": study["currency"], "referenceProfile": reference, "byFamily": families,
+            "profiles": results, "selected": min(eligible)[1] if complete and eligible else None}
 
 
 def main():
