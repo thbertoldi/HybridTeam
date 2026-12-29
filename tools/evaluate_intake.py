@@ -62,7 +62,8 @@ def render():
             chart["model"] = next(item["value"] for item in env if item["name"] == "MODEL")
         elif name == "intake-workflow" and doc["kind"] == "ConfigMap":
             files = doc["data"]
-            for module in ("workflow", "case_intake", "component_review", "elicitation", "adaptation", "planner", "run_substrate"):
+            for module in ("workflow", "case_intake", "component_review", "elicitation", "adaptation", "planner",
+                           "task_contract", "run_substrate"):
                 if files[module + ".py"].strip() != (CHART / "files" / (module + ".py")).read_text().strip():
                     raise ValueError(f"Rendered controller differs from {module}.py")
             chart["controller"] = digest(files)
@@ -204,6 +205,10 @@ def differences(result, baseline):
         comparable = dict(plan)
         del comparable["fingerprint"]
         comparable["adaptation"] = {k: v for k, v in plan["adaptation"].items() if k != "memory"}
+        # Acceptance text and its line IDs mirror the brief. Keep changes in
+        # evidence requirements and allowed operations in the operational diff.
+        comparable["deliveryContract"] = {k: v for k, v in plan["deliveryContract"].items()
+                                          if k not in ("objective", "acceptance", "criterionIds", "constraints")}
         return comparable
 
     def changed(a, b):

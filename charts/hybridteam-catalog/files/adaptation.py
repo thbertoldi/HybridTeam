@@ -3,6 +3,7 @@
 import re
 
 from planner import available, digest, evaluate, filled, select_ordered
+from task_contract import delivery_contract
 
 GUARD = "case-reviews.hybridteam.local"
 
@@ -122,6 +123,8 @@ def engineering_plan(spec, fit, entries, verify_binding, memory):
         gaps.append("Confirm the deliverable, context, operating constraints and acceptance criteria.")
     if not needs:
         gaps.append("No project skill was matched to the requested deliverable. Revise its scope or register a compatible skill.")
+    contract = delivery_contract(brief, inputs, needs, gaps, operation)
+    gaps = list(contract["gaps"])
     forced = sorted(set(inputs.get("requiredSkills", [])))
     preferred = inputs.get("preferredAgent", "")
     eligible = [p for p in profiles(entries) if not preferred or p["metadata"]["name"] == preferred]
@@ -146,8 +149,11 @@ def engineering_plan(spec, fit, entries, verify_binding, memory):
         gaps.append("No enabled project executor matches the selected profile and delivery mode.")
     result["gaps"].extend(gaps)
     ready = not result["gaps"]
+    if not ready:
+        contract["allowedOperations"] = []
     summary = ("The proposed executor will return the deliverable in this task using the confirmed brief and supplied materials."
                if ready else "Resolve the missing inputs or capabilities and rebuild the proposal.")
-    plan = {**result, "ready": ready, "summary": summary, "source": "brief", "requiredCapabilities": sorted(needs)}
+    plan = {**result, "ready": ready, "summary": summary, "source": "brief", "requiredCapabilities": sorted(needs),
+            "deliveryContract": contract}
     plan["fingerprint"] = digest({"plan": plan, "brief": brief, "requirements": inputs})
     return plan

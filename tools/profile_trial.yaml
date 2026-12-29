@@ -1,0 +1,110 @@
+# Public rehearsal data. Replace with private, unseen lineages before a real trial.
+version: profile-trial-v1
+repeats: 3
+cutoff: "2026-12-01"
+currency: USD
+humanMicrosPerHour: 60000000
+profiles: [engineering-executor, engineering-executor-compatible]
+skills: [review-change, design-tests, write-documentation, compare-designs]
+families:
+  api-review:
+    capability: code.review
+    minAcceptedPercent: 65
+    verifier: api-review-v1
+    rubric: Cite the faulty expression, demonstrate its effect and give a compatible fix.
+  test-proposal:
+    capability: tests.design
+    minAcceptedPercent: 65
+    verifier: test-design-v1
+    rubric: Give inputs, expected results and a boundary control. Keep unrun tests labelled as proposals.
+  migration-guide:
+    capability: docs.write
+    minAcceptedPercent: 65
+    verifier: migration-v1
+    rubric: Match the old and new interfaces, preserve the arguments and flag unsupported changes.
+  architecture-decision:
+    capability: design.compare
+    minAcceptedPercent: 65
+    verifier: design-v1
+    rubric: Trace the choice to the constraints and name a condition that would reverse the decision.
+tasks:
+  - id: limit
+    family: api-review
+    lineage: empty-page
+    date: "2026-11-02"
+    split: validation
+    condition: applicable
+    outcome: Review the list API implementation.
+    context: limit=0 requests an empty page. The default page size is 20.
+    materials: "def page(items, limit=None): return items[:limit or 20]"
+    acceptance: Explain what happens for zero and for a missing limit.
+  - id: expiration
+    family: test-proposal
+    lineage: cache-ttl
+    date: "2026-11-08"
+    split: validation
+    condition: exception
+    outcome: Propose regression tests for cache expiration.
+    context: A TTL of zero bypasses caching. Negative TTL values are errors.
+    materials: "cache.put(key, value, ttl_seconds)"
+    acceptance: Specify the observable behavior at the boundary.
+  - id: export
+    family: migration-guide
+    lineage: export-command
+    date: "2026-11-14"
+    split: validation
+    condition: no-reuse
+    outcome: Write a migration guide for CLI users.
+    context: The export command now accepts a path option.
+    materials: "Old: print FILE. New: export --path FILE."
+    acceptance: Show both invocations with the same file.
+  - id: queue
+    family: architecture-decision
+    lineage: batch-admission
+    date: "2026-11-25"
+    split: validation
+    condition: no-reuse
+    outcome: Compare architectures and write a decision for the batch scheduler.
+    context: Bursts reach 40 jobs per minute. Only two jobs can run at a time.
+    materials: Choose between a durable queue and rejecting work at capacity. Accepted jobs must survive restart.
+    acceptance: Identify the trade-off and a condition that would reverse the choice.
+  - id: missing
+    family: api-review
+    lineage: feature-state
+    date: "2026-12-03"
+    split: test
+    condition: exception
+    outcome: Review the feature flag API implementation.
+    context: A missing flag inherits the default. An explicitly disabled flag stays disabled.
+    materials: "def enabled(flag, default): return flag or default"
+    acceptance: Give a concrete failing call and the expected behavior.
+  - id: ranges
+    family: test-proposal
+    lineage: stream-ranges
+    date: "2026-12-04"
+    split: test
+    condition: no-reuse
+    outcome: Propose regression tests for a byte range reader.
+    context: The end offset is exclusive. Reversed intervals are invalid.
+    materials: "read(start, end) reads from the bytes abcde."
+    acceptance: Cover an empty interval and a valid adjacent pair.
+  - id: alias
+    family: migration-guide
+    lineage: registry-alias
+    date: "2026-12-11"
+    split: test
+    condition: applicable
+    outcome: Write a migration guide for registry operators.
+    context: The registry lookup command was renamed. Existing aliases stay valid in version 2.
+    materials: "v1: inspect NAME. v2: lookup NAME. inspect goes away in v3."
+    acceptance: Show the commands and the removal boundary.
+  - id: readers
+    family: architecture-decision
+    lineage: view-consistency
+    date: "2026-12-17"
+    split: test
+    condition: no-reuse
+    outcome: Compare architectures for serving reports and record the decision.
+    context: Dashboards tolerate one minute of lag. The export endpoint needs current data.
+    materials: A read replica lags ten seconds. The primary also handles writes.
+    acceptance: Explain the choice for each workload and the failure mode.
