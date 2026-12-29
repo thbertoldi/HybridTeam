@@ -8,6 +8,7 @@ import {
 import { t } from './locale.js'
 import { when, catalogLink, taskTitle, validSourceRevision } from './shared.js'
 import { workType, evidenceType } from './taskTypes.js'
+import IntakeAgent from './IntakeAgent.vue'
 import ReviewText from './ReviewText.vue'
 import './review-desk.css'
 
@@ -292,6 +293,8 @@ function sent(skill) {
     <section v-else-if="page==='request'" class="desk-secondary request-sheet">
       <h2>{{ t('Original request','Pedido original') }}</h2>
       <p>{{ spec.request }}</p>
+      <IntakeAgent v-if="status.elicitor" :info="status.elicitor" :turns="status.elicitationTurns"
+        :pinned-import="Boolean(code && source && validSourceRevision(originVersion))" />
       <div v-for="(label,key) in labels" :key="key"><h3>{{ label }}</h3><p>{{ brief[key] }}</p></div>
       <a v-if="source" :href="'#/activity?item='+encodeURIComponent(source)"><GitBranch :size="17"/> {{ t('Imported activity','Atividade importada') }}</a>
       <details v-if="status.dialogue?.length"><summary>{{ t('Conversation','Conversa') }}</summary>

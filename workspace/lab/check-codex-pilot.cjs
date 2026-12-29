@@ -101,6 +101,11 @@ async function studio(t, initial, { review = false } = {}) {
         return route.fulfill({ json: { owner: 'operator' } })
       }
       if (key === '/api/tasks') state.task = detail('Clarifying', 1)
+      else if (key === '/api/tasks/usage/elicitation' && state.session.elicitor) {
+        const elicitor = { ...state.session.elicitor, revision: body.revision, result: 'draft', usage: { inputTokens: 0 } }
+        state.task = detail('AwaitingConfirmation', 2)
+        Object.assign(state.task.status, { elicitor, elicitationTurns: [elicitor], acceptanceProposal: brief.acceptance })
+      }
       else if (key !== '/api/tasks/usage/actions') issues.push(key)
       else if (body.action === 'reply') state.task = detail('AwaitingConfirmation', 2)
       else if (body.action === 'plan') state.task = detail('Planned', 3)
@@ -959,4 +964,33 @@ test('changing the brief updates only its evidence preview and ignores out-of-or
   assert.doesNotMatch(await preview.innerText(), /Before and after images/)
   assert.deepEqual(readings.at(-1), { acceptance: 'Measure latency', report: false })
   assert.equal(posts.length, 0)
+})
+
+
+test('the elicitor sees only the confirmed reply and returns an editable draft without planning or running', async t => {
+  const { page, state, posts, button } = await studio(t, detail('Clarifying', 1))
+  state.session.elicitor = { agent: 'task-elicitor', version: '1', modelEntry: 'intake-model',
+    model: 'test-model', modelSource: 'requested', effort: 'high', skill: 'clarify-task',
+    harness: 'intake-cli', profile: digest, externalTools: 'None',
+    componentVersions: { 'intake-cli': '2', 'intake-model': 'test-model', 'clarify-task': '1' } }
+  await page.reload()
+  await page.locator('.intake-agent summary').click()
+  const info = page.locator('.intake-agent')
+  assert.equal(await info.locator('a').count(), 4)
+  assert.equal(await info.locator('a').first().getAttribute('href'), '#/catalog/task-elicitor')
+  assert.match(await info.innerText(), /No external tools/)
+  await layout(page, 320, 'intake-preview')
+  await page.getByLabel('Your reply').fill('Count reported zeros.')
+  assert.deepEqual(posts, [])
+  await button('Consult the elicitor').press('Enter')
+  await page.locator('#task-brief').waitFor()
+  assert.deepEqual(posts, [{ key: '/api/tasks/usage/elicitation', body: {
+    uid: 'fixture', revision: '1', profile: digest, confirm: true, answer: 'Count reported zeros.' } }])
+  await page.locator('.intake-turn').waitFor()
+  assert.match(await info.innerText(), /Input tokens 0/)
+  const criterion = page.locator('#task-brief textarea').nth(3)
+  assert.equal(await criterion.inputValue(), brief.acceptance)
+  await criterion.fill('Keep the value zero.')
+  await layout(page, 1280, 'intake-result')
+  assert.equal(posts.length, 1)
 })

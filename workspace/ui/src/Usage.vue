@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   ArrowDown, ArrowUpRight, ChartPie, ChevronDown, ChevronRight, CircleCheck, CircleDashed,
-  ClipboardCheck, Clock3, Cpu, Database, FileQuestion, Info, Layers, ListFilter, MessageSquareDiff,
+  ClipboardCheck, Clock3, Cpu, Database, FileQuestion, Info, Layers, ListFilter, MessageSquareDiff, MessageSquareText,
   RotateCw, Search, Wrench, X,
 } from 'lucide-vue-next'
 import { api, taskLink, useAction, when } from './shared.js'
@@ -11,6 +11,7 @@ import Status from './Status.vue'
 import UsageLearning from './UsageLearning.vue'
 
 const receipts = ref(null)
+const elicitation = ref([])
 const learning = ref(null)
 const { busy, error, act } = useAction()
 const query = ref(''), coverage = ref(''), model = ref(''), tool = ref('')
@@ -69,11 +70,13 @@ const timing = computed(() => {
 function refresh() {
   act(async () => {
     const result = await api('usage')
-    if (!Array.isArray(result.receipts) || (result.learning != null && !Array.isArray(result.learning))) {
+    if (!Array.isArray(result.receipts) || !Array.isArray(result.elicitation ?? []) || !Array.isArray(result.learning ?? [])) {
       throw Error('Invalid usage response')
     }
     const next = result.receipts.map(readings)
+    const turns = result.elicitation?.map(readings) ?? []
     learning.value = result.learning?.map(readings) ?? null
+    elicitation.value = turns
     receipts.value = next
     if (model.value && !overview.value.models.some((row) => row.key === model.value)) model.value = ''
     if (tool.value && !overview.value.tools.some((row) => row.name === tool.value)) tool.value = ''
@@ -95,6 +98,9 @@ function totals(runs) {
 }
 
 const learningUsage = computed(() => totals(learning.value))
+const intake = computed(() => ({
+  ...totals(elicitation.value), partial: elicitation.value.some(turn => level(turn) !== 'Complete'),
+}))
 const overview = computed(() => {
   const groups = new Map(), tools = new Map()
   const counts = { Complete: 0, Partial: 0, Unreported: 0 }
@@ -206,7 +212,7 @@ function showRuns(selection = {}) {
     <p v-if="!receipts && busy" role="status">{{ t('Loading executor receipts…', 'Carregando recibos de execução…') }}</p>
     <div v-else-if="receipts && !receipts.length" class="panel empty-usage">
       <h2><FileQuestion :size="20" aria-hidden="true" />{{ t('No executor receipts yet', 'Ainda não há recibos de execução') }}</h2>
-      <p>{{ t('Usage appears when this project retains an executor run.', 'O consumo aparece quando o projeto registra uma execução.') }}</p>
+      <p>{{ t('Executor totals appear when this project retains a run.', 'Os totais do executor aparecem quando o projeto registra uma execução.') }}</p>
       <a class="text-link" href="#/studio">{{ t('Open Task studio', 'Abrir tarefas') }} <ChevronRight :size="16" aria-hidden="true" /></a>
     </div>
     <div v-else-if="receipts" class="summary">
@@ -336,6 +342,40 @@ function showRuns(selection = {}) {
         </section>
       </div>
     </div>
+    <section v-if="elicitation.length" class="panel elicitation" aria-labelledby="elicitation-usage">
+      <div class="heading">
+        <h2 id="elicitation-usage"><MessageSquareText :size="19" aria-hidden="true" />
+          {{ t('Elicitation tokens', 'Tokens de elicitação') }}
+        </h2>
+        <strong>{{ intake.total == null ? t('Not reported', 'Sem dados') : count(intake.total) }}</strong>
+        <span v-if="intake.partial && intake.total != null" class="partial">{{ t('Partial total', 'Total parcial') }}</span>
+      </div>
+      <small>{{ t('Recorded clarification turns only. Executor, learning and Prometheus totals exclude these tokens.',
+        'Só os turnos de elicitação registrados. Esses tokens ficam fora dos totais de execução, aprendizado e Prometheus.') }}</small>
+      <div class="context">
+        <span>{{ t('Input', 'Entrada') }} <b>{{ count(intake.input) }}</b></span>
+        <span>{{ t('Cache in input', 'Cache na entrada') }} <b>{{ count(intake.cached) }}</b>
+          <template v-if="intake.cacheRuns && intake.cacheRuns < elicitation.length">
+            ({{ count(intake.cacheRuns) }} {{ t('of', 'de') }} {{ count(elicitation.length) }})
+          </template>
+        </span>
+        <span>{{ t('Output', 'Saída') }} <b>{{ count(intake.output) }}</b></span>
+      </div>
+      <details>
+        <summary>{{ t('Turns by task', 'Turnos por tarefa') }} ({{ count(elicitation.length) }})</summary>
+        <div v-for="(row, index) in elicitation" :key="index" class="turn">
+          <a v-if="known(row.task)" :href="taskLink(row.task)">{{ row.task }} <ArrowUpRight :size="14" aria-hidden="true" /></a>
+          <span v-else>{{ t('Unknown task', 'Tarefa desconhecida') }}</span>
+          <span>{{ t('Turn', 'Turno') }} {{ count(row.turn) }}
+            <template v-if="row.result === 'question'"> · {{ t('Question', 'Pergunta') }}</template>
+            <template v-else-if="row.result === 'draft'"> · {{ t('Proposed brief', 'Proposta de tarefa') }}</template>
+          </span>
+          <span>{{ t('Input', 'Entrada') }} <b>{{ count(row.inputTokens) }}</b></span>
+          <span>Cache <b>{{ count(row.cachedInputTokens) }}</b></span>
+          <span>{{ t('Output', 'Saída') }} <b>{{ count(row.outputTokens) }}</b></span>
+        </div>
+      </details>
+    </section>
     <UsageLearning v-if="learning" :rows="learning" :usage="learningUsage" :count="count" />
     <section v-if="receipts?.length" id="runs" aria-labelledby="run-details" class="panel runs">
       <div class="heading">
@@ -428,3 +468,18 @@ function showRuns(selection = {}) {
 </template>
 
 <style scoped src="./usage.css"></style>
+<style scoped>
+.elicitation h2 { margin-right: auto }
+.elicitation .heading { margin-bottom: 4px }
+.elicitation .context { justify-content: flex-start; gap: 8px 24px; font-size: .9rem }
+.elicitation summary { color: var(--accent); min-height: 44px; padding-block: 12px }
+.elicitation details { margin-bottom: -10px }
+.turn { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.3fr) repeat(3, minmax(0, 1fr)); gap: 8px 14px;
+  border-top: 1px solid var(--line); align-items: center; overflow-wrap: anywhere; padding-block: 6px }
+.turn a { font-weight: 620; padding-block: 12px; min-height: 44px }
+@container (max-width: 800px) {
+  .turn { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-bottom: 16px }
+  .turn > :nth-child(-n+2) { grid-column: 1 / -1 }
+  .turn b { display: block }
+}
+</style>

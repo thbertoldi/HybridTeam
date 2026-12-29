@@ -96,7 +96,17 @@ export const when = (value) =>
         minute: '2-digit',
       }).format(new Date(typeof value === 'number' ? value * 1000 : value))
     : '—'
-export const label = (entry) => entry.spec.displayName || entry.name
+const profileLabels = new Map([
+  ['task-elicitor', ['Task elicitor', 'Agente de elicitação']],
+  ['clarify-task-local', ['Clarify the task', 'Esclarecer a tarefa']],
+  ['codex-intake-cli', ['Codex CLI · Task intake', 'Codex CLI · Elicitação']],
+  ['read-linked-issue', ['Read a linked issue', 'Ler uma issue relacionada']],
+  ['allow-linked-issue-title', ['Read issue titles', 'Ler títulos de issues']],
+])
+export function label(entry) {
+  const localized = profileLabels.get(entry.name)
+  return localized && entry.spec.displayName === localized[0] ? t(...localized) : entry.spec.displayName || entry.name
+}
 export const taskTitle = (request) =>
   (request || '')
     .split('\n')[0]

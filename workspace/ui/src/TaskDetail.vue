@@ -18,6 +18,9 @@ import CaseDraft from './CaseDraft.vue'
 import CodexScope from './CodexScope.vue'
 import DeliveryReview from './DeliveryReview.vue'
 import ReviewExpectations from './ReviewExpectations.vue'
+import TaskBreakdown from './TaskBreakdown.vue'
+import IntakeAgent from './IntakeAgent.vue'
+import TaskTools from './TaskTools.vue'
 import ReviewDesk from './ReviewDesk.vue'
 import { t } from './locale.js'
 import ReviewedReference from './ReviewedReference.vue'
@@ -36,6 +39,32 @@ const pilot = computed(() => props.session.codexPilot === true)
 const direct = computed(() => pilot.value && task.value?.status?.classification === 'document')
 const fileTask = computed(() => pilot.value && !direct.value)
 const sending = ref(false)
+const intake = computed(() => pilot.value && props.session.elicitor)
+const consulting = ref(false)
+const intakeReference = ref('')
+async function consult() {
+  if (!intake.value || busy.value || !canEdit.value || phase.value !== 'Clarifying') return
+  const meta = task.value.metadata
+  consulting.value = true
+  try {
+    await act(async () => {
+      try {
+        const next = await api('tasks/' + encodeURIComponent(meta.name) + '/elicitation', {
+          uid: meta.uid, revision: meta.resourceVersion, profile: intake.value.profile, confirm: true,
+          answer: answer.value, referenceDigest: intakeReference.value || undefined,
+        })
+        if (!alive || task.value.metadata.uid !== meta.uid) return
+        assign(next, true)
+        answer.value = intakeReference.value = ''
+      } catch (e) {
+        if (e.status === 409 && alive) await refresh()
+        throw e
+      }
+    })
+  } finally { consulting.value = false }
+  await nextTick()
+  if (alive) focusSection(error.value ? 'task-error' : phase.value === 'Clarifying' ? 'reply' : 'task-brief')
+}
 const briefLabels = computed(() => t(fieldNames, {
   outcome: 'Resultado esperado', context: 'Contexto', constraints: 'Restrições', acceptance: 'Critérios de aceite',
 }))
@@ -43,6 +72,9 @@ const agentTitle = id => id==='codex-document-author' ? t(display(id),'Autor de 
   id==='codex-patch-author' ? t(display(id),'Agente de código') : display(id)
 const source = computed(() => task.value?.metadata.annotations?.['hybridteam.local/source'])
 const sourceRevision = computed(() => task.value?.metadata.annotations?.['hybridteam.local/source-revision'])
+const pinnedImport = computed(() => Boolean(fileTask.value && source.value &&
+  task.value.metadata.annotations?.['hybridteam.local/connection'] && validSourceRevision(sourceRevision.value)))
+const linkedIssues = computed(() => pinnedImport.value && intake.value?.relatedIssueTool === 'read-linked-issue')
 const status = computed(() => task.value?.status || {}),
   phase = computed(() => (task.value ? taskPhase(task.value) : 'Processing'))
 const mine = computed(() => task.value?.spec.requestedBy === props.session.owner),
@@ -401,6 +433,8 @@ async function change(action, fields = {}) {
             <h2>{{ t('Conversation','Conversa') }}</h2>
             <MessageSquare :size="20" />
           </div>
+          <IntakeAgent v-if="status.elicitor || intake" :info="status.elicitor || intake"
+            :turns="status.elicitationTurns" :preview="!status.elicitor" :pinned-import="pinnedImport" />
           <div class="messages">
             <div
               v-for="(m, i) in status.dialogue || [{ role: 'user', text: task.spec.request }]"
@@ -408,7 +442,7 @@ async function change(action, fields = {}) {
               class="message"
               :class="m.role"
             >
-              <span>{{ m.role === 'assistant' ? t('Task elicitor','Agente de elicitação') : mine ? t('You','Você') : t('Task owner','Solicitante') }}</span>
+              <span>{{ m.role === 'assistant' ? (pilot && i===1 ? t('Opening question','Pergunta inicial') : t('Task elicitor','Agente de elicitação')) : mine ? t('You','Você') : t('Task owner','Solicitante') }}</span>
               <p>{{ m.text }}</p>
             </div>
           </div>
@@ -428,12 +462,40 @@ async function change(action, fields = {}) {
             ><textarea
               id="reply"
               v-model="answer"
+              :disabled="consulting"
               rows="3"
               :maxlength="fileTask ? 1500 : direct ? 3000 : 5000"
               required
               :placeholder="t('Add the missing details…','Complete o pedido…')"
-            ></textarea
-            ><button class="btn primary" :disabled="busy || !answer.trim()">
+            ></textarea>
+            <template v-if="intake">
+              <label v-if="memory && references.length" class="intake-source">
+                {{ t('Share a reviewed reference for this turn','Compartilhar uma referência revisada neste turno') }}
+                <select v-model="intakeReference" :disabled="busy || loadingReferences">
+                  <option value="">{{ t('No reference','Sem referência') }}</option>
+                  <option v-for="ref in references" :key="ref.digest" :value="ref.digest">{{ ref.title }} · R{{ ref.revision }}</option>
+                </select>
+              </label>
+              <div class="consult-note" role="status">
+                <b>{{ consulting ? t('Preparing your brief…','Preparando a definição…') :
+                  t('One Codex call','Uma chamada ao Codex') }} · {{ intake.model }} · {{ intake.effort }}</b>
+                <span>{{ t('Send this conversation, your reply and any reference selected above. The agent can ask a question or propose a brief. Execution remains separate.',
+                  'Envia esta conversa, sua resposta e a referência selecionada. O agente pode fazer uma pergunta ou propor a definição da tarefa. A execução continua separada.') }}</span>
+                <span v-if="linkedIssues" id="linked-issue-scope">
+                  <ShieldCheck :size="17" aria-hidden="true" />
+                  {{ t('If you mention an issue like #42 in your request or a reply, Studio may share its title with the elicitor if already synced through this connection. This local lookup never contacts or changes GitHub.',
+                    'Se você citar uma issue como #42 no pedido ou em uma resposta, o Studio poderá enviar ao agente o título já sincronizado nesta conexão. A leitura é local, sem consultar nem alterar o GitHub.') }}
+                </span>
+              </div>
+              <div class="intake-actions">
+                <button type="button" class="btn primary" :aria-describedby="linkedIssues ? 'linked-issue-scope' : undefined"
+                  :disabled="busy || (!!intakeReference && !references.some(r => r.digest === intakeReference))" @click="consult">
+                  <MessageSquare :size="16" />{{ t('Consult the elicitor','Consultar agente') }}
+                </button>
+                <button type="submit" class="text-btn" :disabled="busy || !answer.trim()">{{ t('Continue manually','Continuar manualmente') }}</button>
+              </div>
+            </template>
+            <button v-else class="btn primary" :disabled="busy || !answer.trim()">
               {{ t('Send reply','Enviar resposta') }} <Send :size="15" />
             </button>
           </form>
@@ -447,6 +509,10 @@ async function change(action, fields = {}) {
         </section>
         <section v-if="status.brief || task.spec.brief" class="panel" id="task-brief" tabindex="-1">
           <h2>{{ t('Task brief','Definição da tarefa') }}</h2>
+          <p v-if="status.elicitor?.result === 'draft' && !task.spec.brief" class="meta">
+            {{ t('Proposed by the elicitor. Edit the fields and check the evidence before confirming.',
+              'Proposta do agente de elicitação. Edite os campos e confira as evidências previstas antes de confirmar.') }}
+          </p>
           <p v-if="offer && status.caseDecision?.suggestionId === offer.id" class="notice">
             <a :href="catalogLink(offer.case.name)">{{ offer.case.name }}</a>
             · revision {{ offer.case.generation }} · {{ status.caseDecision.decision }}
@@ -476,7 +542,7 @@ async function change(action, fields = {}) {
             </section>
             <p v-if="fileTask" id="brief-guidance" class="meta">{{ t('Use one acceptance criterion on a single line. Each field allows up to 1,500 characters.','Este perfil verifica um único critério de aceite, em uma linha. Cada campo comporta até 1.500 caracteres.') }}</p>
             <label v-for="(title, k) in briefLabels" :key="k">
-              {{ title }}<small v-if="k === 'acceptance' && status.acceptanceProposal && !task.spec.brief">Suggested by the elicitor. Edit or keep this check when you confirm.</small>
+              {{ title }}<small v-if="k === 'acceptance' && status.acceptanceProposal && !task.spec.brief">{{ t('Suggested by the elicitor. Edit or keep this check when you confirm.', 'Sugestão do agente. Você pode ajustar o critério antes de confirmar.') }}</small>
               <textarea v-if="fileTask && k === 'acceptance'" v-model="brief[k]" rows="5" maxlength="1500" @keydown.enter.prevent
                 :aria-describedby="overLimit ? 'criterion-error' : 'brief-guidance'" :aria-invalid="overLimit" required></textarea>
               <textarea v-else v-model="brief[k]" :rows="k==='acceptance' ? 5 : 3" :maxlength="fileTask ? 1500 : 3000" required></textarea>
@@ -578,6 +644,8 @@ async function change(action, fields = {}) {
         <CaseDraft v-if="canDraft" :managed="!pilot" :key="task.metadata.uid + ':' + task.metadata.resourceVersion" :task="task" />
       </div>
       <aside class="detail-side">
+        <TaskBreakdown v-if="!pilot" :task="task" />
+        <TaskTools v-if="!pilot" :task="task" />
         <ReviewExpectations v-if="!run && (session.reviewPreview || task.reviewPreview || task.deliveryReview?.type)"
           :task="task" :brief="proposedBrief" :live="!!session.reviewPreview && editable"
           :report="['project','supplied'].includes(requirements.source)" />
@@ -596,7 +664,7 @@ async function change(action, fields = {}) {
                 version {{ plan.adaptation.case.version }}, generation {{ plan.adaptation.case.generation }}. Approved by {{ plan.adaptation.case.approvedBy }}.</p>
               <p v-else>Composed from the project catalog. No Case contributed to this proposal.</p>
               <p v-if="plan.adaptation.case">Retained: {{ plan.adaptation.retained.join(', ') || 'none' }}.
-                Added: {{ plan.adaptation.added.join(', ') || 'none' }}. Omitted: {{ plan.adaptation.omitted.join(', ') || 'none' }}.</p>
+                {{ t('Added','Adicionados') }} · {{ plan.adaptation.added.join(', ') || '—' }}. {{ t('Omitted','Omitidos') }} · {{ plan.adaptation.omitted.join(', ') || '—' }}.</p>
               <template v-if="comparison">
                 <p v-if="comparison.effect === 'changed'">
                   Compared with the initial catalog choice ({{ comparison.agent }}), the Case changed the configuration.
@@ -692,4 +760,13 @@ async function change(action, fields = {}) {
 .case-offer small a { text-decoration: underline; }
 .case-offer strong { font-size: 1.05rem; }
 .case-offer p { margin: 0; }
+</style>
+
+<style scoped>
+.consult-note,.intake-source{display:grid;gap:6px;color:var(--muted);font-size:.93rem;line-height:1.46;grid-column:1/-1}
+.consult-note b {font-weight:630;color:var(--ink)}
+#linked-issue-scope {display:flex;align-items:start;gap:8px;border-top:1px solid var(--line);padding-top:9px;margin-top:3px}
+#linked-issue-scope svg {margin-top:3px;color:var(--accent)}
+.intake-actions{display:flex;align-items:center;gap:16px;flex-wrap:wrap;grid-column:1/-1}
+.intake-source select{max-width:100%;min-width:0}
 </style>

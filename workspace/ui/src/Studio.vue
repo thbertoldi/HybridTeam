@@ -106,7 +106,7 @@ const canStart = computed(() => props.session.author && !busy.value && !tooLong.
 function profileIcon(spec) {
   if (spec.capabilities?.includes('code.revise')) return CodeXml
   if (spec.capabilities?.includes('docs.write')) return FileText
-  if (spec.settings?.role === 'Elicitation') return MessageSquareText
+  if (spec.capabilities?.includes('task.clarify') || spec.settings?.role === 'Elicitation') return MessageSquareText
   if (spec.capabilities?.includes('engineering.deliver')) return CodeXml
   if (spec.capabilities?.includes('ci.read-report')) return ChartNoAxesColumn
   if (spec.capabilities?.includes('ci.summarize')) return FileCheck2
@@ -328,9 +328,9 @@ function start() {
       <a v-for="e in profiles" :key="e.name" class="profile-link" :href="catalogLink(e.name)">
         <span class="agent-icon"><component :is="profileIcon(e.spec)" :size="19" /></span>
         <span>
-          <strong>{{ e.name==='codex-patch-author'?tr(label(e),'Agente de código'):e.name==='codex-document-author'?tr(label(e),'Autor de documentos'):label(e) }}</strong>
+          <strong>{{ e.name==='task-elicitor'?tr(label(e),'Agente de elicitação'):e.name==='codex-patch-author'?tr(label(e),'Agente de código'):e.name==='codex-document-author'?tr(label(e),'Autor de documentos'):label(e) }}</strong>
           <small>
-            {{ e.spec.category==='Agent' && !e.spec.settings?.role ? tr('Agent','Agente') : e.spec.settings?.role || e.spec.category }}
+            {{ e.name==='task-elicitor' ? tr('Task definition','Definição de tarefas') : e.spec.category==='Agent' && !e.spec.settings?.role ? tr('Agent','Agente') : e.spec.settings?.role || e.spec.category }}
             <template v-if="e.spec.version"> · {{ e.spec.version }}</template>
           </small>
         </span>

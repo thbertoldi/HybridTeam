@@ -6,6 +6,8 @@ For example, an author summarized a bilingual search comparison in the local Stu
 
 The author and learning turns ran through the [local pilot](studio-codex.md). A reviewer found the error by reading the original evidence. A separate decision on the delivery and on the proposed revision still determines eligibility for reuse. Measure [active review time and total cost per accepted delivery](delivery-cost.md), including rework and missed errors, to test the benefit.
 
+[Task governance](task-governance.md) describes which decisions belong to the owner, project policy, component curator and execution environment. Elicitation is the starting point for agent selection. Every agent that participates in this process needs its own declared composition and authority.
+
 ## How we assess a product change
 
 Follow one task from its source to the owner's decision. A product change should let the owner answer three questions in their own words. What changed? Which observation supports the claim? What remains uncertain? The person responsible for the overall change reviews the integrated experience, including error recovery and a narrow screen. Design and engineering can work in parallel on the same task.

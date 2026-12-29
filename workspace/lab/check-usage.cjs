@@ -360,3 +360,45 @@ test('dense receipts preserve full names, large counts, keyboard access and tool
   await p.getByRole('button', { name: 'Mostrar menos ferramentas' }).click()
   await capture(p, 'consumo-denso-pt', true)
 })
+
+test('elicitation is visible before dispatch and stays separate from executor and learning totals', async t => {
+  const elicitation = [
+    { task: 'studio-example-114', result: 'question', turn: 1, inputTokens: 1020, cachedInputTokens: 1000, outputTokens: 0 },
+    { task: 'studio-example-114', result: 'draft', turn: 2, inputTokens: null, cachedInputTokens: 4, outputTokens: 13 },
+  ]
+  const learning = [{ task: 'studio-example-114', delivery: 'document', state: 'saved', inputTokens: 99, outputTokens: 9 }]
+  const p = await studio(t, [
+    { json: { receipts: [], elicitation } },
+    { json: { receipts: [receipts[0]], elicitation, learning } },
+    { json: { receipts: [], elicitation: [{ task: 'unknown', turn: 1, result: null }] } },
+    { json: { receipts: [] } },
+  ], true, 'pt-BR')
+  await p.goto(origin + '/#/usage')
+  const panel = p.getByRole('region', { name: 'Tokens de elicitação' })
+  await panel.waitFor()
+  assert.equal(await p.locator('.tokens, .learning, #runs').count(), 0)
+  assert.match(await panel.innerText(), /1.033.*Total parcial.*Cache na entrada.*1.000.*1 de 2/s)
+  assert.deepEqual(await panel.locator('.context b').allTextContents(), ['1.020', '1.000', '13'])
+  await panel.locator('summary').press('Enter')
+  assert.match(await panel.locator('.turn').first().innerText(), /Turno 1 · Pergunta.*Saída\s+0/s)
+  assert.match(await panel.locator('.turn').last().innerText(), /Turno 2 · Proposta de tarefa.*Entrada\s+Ausente.*Cache\s+Ausente/s)
+  assert.equal(await panel.locator('a').first().getAttribute('href'), '#/task/studio-example-114')
+  await p.setViewportSize({ width: 390, height: 844 })
+  await capture(p, 'consumo-elicitacao-pt')
+  await p.setViewportSize({ width: 1440, height: 960 })
+  await p.getByRole('button', { name: 'English' }).click()
+  const english = p.getByRole('region', { name: 'Elicitation tokens' })
+  assert.match(await english.innerText(), /1,033.*Partial total.*Question.*Proposed brief/s)
+  await p.getByRole('button', { name: 'Refresh' }).click()
+  await p.locator('.learning summary').click()
+  assert.match(await p.locator('.learning').innerText(), /Input\s+99.*Output\s+9/s)
+  assert.equal(await p.locator('.tokens .total').innerText(), '1,480')
+  assert.equal(await english.locator('strong').innerText(), '1,033')
+  await capture(p, 'usage-elicitation-en', true)
+  await p.getByRole('button', { name: 'Refresh' }).click()
+  await english.getByText('Not reported').waitFor()
+  assert.deepEqual(await english.locator('.context b').allTextContents(), ['Missing', 'Missing', 'Missing'])
+  assert.equal(await english.locator('a').count(), 0)
+  await p.getByRole('button', { name: 'Refresh' }).click()
+  await english.waitFor({ state: 'detached' })
+})

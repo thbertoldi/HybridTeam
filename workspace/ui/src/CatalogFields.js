@@ -36,6 +36,7 @@ const capabilities = {
   'ci.read-report': ['Read CI reports', 'Ler relatórios de CI'],
   'ci.cite-marker': ['Cite evidence markers', 'Citar marcadores de evidência'],
   'task.clarify': ['Clarify requests', 'Esclarecer pedidos'],
+  'issue.read-title': ['Read linked issue titles', 'Ler títulos de issues relacionadas'],
 }
 export const capabilityName = key => capabilities[key] ? t(...capabilities[key]) : key
 
@@ -78,6 +79,7 @@ export function fieldName(key, label) {
 }
 
 const values = {
+  role: { Elicitation: 'Elicitação', Executor: 'Execução' },
   shell: { disabled: 'Desativado', enabled: 'Ativado' },
   access: { 'read-only': 'Somente leitura', 'read-write': 'Leitura e escrita' },
   output: { 'exact replacements': 'Substituições exatas', 'structured text': 'Texto estruturado' },
@@ -142,6 +144,13 @@ export function compactFacts(spec) {
 
 // Keep names and authored content as recorded. Translate only fixed pilot copy.
 const localDescriptions = new Map([
+  ["Read a synchronized issue title from the task's pinned connection.",
+    'Lê o título sincronizado de uma issue na conexão vinculada à tarefa.'],
+  ['Only explicitly referenced issues on the same connection. No writes.',
+    'Só permite ler issues citadas explicitamente na mesma conexão.'],
+  ['Ask a question or propose an editable task brief.', 'Faz perguntas ou propõe uma definição da tarefa que a pessoa pode editar.'],
+  ['Clarify the task and propose an editable acceptance check for the developer to confirm.',
+    'Esclarece a tarefa e propõe um critério de aceite para revisão.'],
   ['Propose edits to one supplied Python file. The operator checks the patch in isolation.',
     'Propõe alterações em um arquivo Python fornecido. O operador testa a mudança em ambiente isolado.'],
   ['Draft text in Studio from the confirmed inputs. No tools or external writes.',
