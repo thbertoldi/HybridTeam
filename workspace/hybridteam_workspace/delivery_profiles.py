@@ -12,10 +12,10 @@ CAPABILITIES = {
     "tests.design": "tests",
 }
 TOPICS = {
-    "ui": r"ui|ux|screenshots?|screens?|visual diff|layouts?|front[ -]?end|user interface|telas?|capturas?|interface grafica",
+    "ui": r"ui|ux|screenshots?|screens?|visual diff|layouts?|front[ -]?end|user interface|before(?: and |-and-)after images|telas?|capturas?|interface grafica|imagens (?:de )?antes e depois",
     "performance": r"performance|benchmarks?|latency|throughput|p95|p99|desempenho|latencia|vazao",
     "infrastructure": r"infrastructure|infraestrutura|kubernetes|terraform|deployment|rollout|helm|rbac|gvisor",
-    "design": r"architecture|diagrams?|decision flow|data flow|arquitetura|diagramas?|fluxo de dados",
+    "design": r"architecture|diagrams?|flow ?charts?|decision flow|data flow|arquitetura|diagramas?|fluxogramas?|fluxo de dados",
     "tests": r"regression|regressao|unit tests?|test cases?|testes? de unidade|expected (?:output|result)",
 }
 

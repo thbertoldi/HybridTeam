@@ -6,6 +6,8 @@ For a managed run, open a project task. **Evidence to look for** explains how to
 
 For example, a change to an issue importer can have three criteria. Compare the screens before and after a source change. Check that a stale draft receives HTTP 409. Measure p95 latency under the same load. Each benefits from a different kind of evidence, even within one task.
 
+In the local document reader, a complete `flow` block with a single line of two to ten labels separated by `->` appears as a diagram. The original text is available. The diagram illustrates the proposed flow. A link to a passage, a diagram or a predicted evidence type never counts as an independent execution check. The local pilot has no manual attachment upload. Image pairs and the comparison gallery are available in the managed Studio.
+
 ## Start with exceptions
 
 Read **Agent claims** and **Runtime** separately. A receipt from the destination only describes that request. The review lists criteria with differing test values or unexpected lab results first, then missing evidence, then other observations. Select a row to inspect its source or add what is missing. A textual difference can mean two equivalent answers. A matching observation can still use the wrong revision. The task owner decides.
