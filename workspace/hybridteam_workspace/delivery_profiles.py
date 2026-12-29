@@ -39,3 +39,65 @@ def profiles(task):
             caps.update(item.get("capabilities") or [])
     result.extend(value for cap, value in CAPABILITIES.items() if cap in caps and value not in result)
     return result or ["general"]
+
+
+def expected_evidence(text, profiles):
+    if "ci" in profiles:
+        return ["report"]
+    subjects = topics(text)
+    if not subjects:
+        work = {
+            "change": ["patch", "test"],
+            "docs": ["document"],
+            "review": ["findings"],
+            "tests": ["test"],
+        }
+        for profile in profiles:
+            if profile in work:
+                return work[profile]
+        subjects = profiles
+    by_topic = {
+        "ui": "screenshots",
+        "performance": "measurement",
+        "infrastructure": "flow",
+        "design": "flow",
+        "tests": "test",
+    }
+    kinds = (by_topic[key] for key in subjects if key in by_topic)
+    return list(dict.fromkeys(kinds)) or ["artifact"]
+
+
+def contract_preview(task, brief=None, *, report=False):
+    """Explain the review, without changing a plan or granting any capabilities."""
+    spec, status = task["spec"], task.get("status") or {}
+    plan = status.get("plan") or {}
+    run = status.get("run") or {}
+    brief = (spec.get("brief") or status.get("brief") or {}) if brief is None else brief
+    view = profiles({"spec": {**spec, "brief": brief}, "status": status})
+    if report or "ci" in view:
+        kind = "ci"
+    elif run.get("codeChange") or plan.get("agent") == "codex-patch-author":
+        kind = "change"
+    elif run.get("document") or status.get("classification") == "document":
+        kind = "docs"
+    elif status.get("reviewType") == "change":
+        kind = "change"
+    else:
+        capabilities = set(plan.get("requiredCapabilities") or (status.get("fit") or {}).get("capabilities") or [])
+        kind = next((name for key, name in CAPABILITIES.items() if key in capabilities), view[0])
+    work = [kind] if kind != "general" else view
+    # The single-file executor has one contractual check. Topic words inside code
+    # requirements (e.g. enum values) cannot turn that check into a screenshot.
+    fixed_test = kind == "change" and (
+        status.get("reviewType") == "change" or plan.get("agent") == "codex-patch-author"
+    )
+    default = expected_evidence("", work)
+    criteria = []
+    for line in filter(None, map(str.strip, brief.get("acceptance", "").splitlines())):
+        criteria.append({
+            "id": f"C{len(criteria) + 1}",
+            "text": line,
+            "topics": [] if kind == "ci" or fixed_test else topics(line),
+            "expected": default if fixed_test else expected_evidence(line, work),
+        })
+    return {"type": kind, "expected": default, "criteria": criteria}

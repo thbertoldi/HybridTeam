@@ -100,14 +100,35 @@ def catalog(tasks):
             raise HTTPException(422, "A task lists the same component more than once.")
         agent = plan.get("agent")
         if agent and agent not in components:
-            components[agent] = {
+            # A batch can share a profile across files. Keep its declared configuration
+            # separate from each task's summary, materials, check module and receipt.
+            profile = {
                 "name": agent,
                 "category": "Agent",
                 "displayName": agent,
                 "version": plan.get("agentVersion") or "Version unreported",
+                "components": sorted(components),
                 "componentVersions": {name: c["version"] for name, c in components.items()},
                 "description": "Local Codex profile recorded in this batch.",
             }
+            capabilities = plan.get("requiredCapabilities")
+            if capabilities:
+                if not isinstance(capabilities, list) or not all(isinstance(c, str) for c in capabilities):
+                    raise HTTPException(422, "Invalid local profile capabilities.")
+                profile["capabilities"] = sorted(set(capabilities))
+            settings = {}
+            for category, fields in (
+                ("Model", ("requestedModel", "effort")),
+                ("Harness", ("shell", "access", "output", "externalTools")),
+                ("Runtime", ("mode", "test")),
+            ):
+                matches = [c for c in components.values() if c["category"] == category]
+                if len(matches) == 1:
+                    values = matches[0].get("settings") or {}
+                    settings.update({key: values[key] for key in fields if key in values})
+            if settings:
+                profile["settings"] = settings
+            components[agent] = profile
         for name, component in components.items():
             spec = {
                 k: component[k]
@@ -118,6 +139,8 @@ def catalog(tasks):
                     "settings",
                     "description",
                     "capabilities",
+                    "components",
+                    "componentConditions",
                     "componentVersions",
                     "reference",
                 )

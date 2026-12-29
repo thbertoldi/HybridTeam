@@ -217,6 +217,7 @@ def task_summary(task):
         "agent": plan.get("agent"),
         "executionId": status.get("executionId"),
         "runtimeAgent": (status.get("run") or {}).get("agent"),
+        "workType": status.get("reviewType") or status.get("classification"),
         "accepted": (status.get("evaluation") or {}).get("verdict") if current != "Processing" else None,
         "scheduled": meta.get("annotations", {}).get("hybridteam.local/automation"),
         "origin": meta.get("annotations", {}).get("hybridteam.local/source"),

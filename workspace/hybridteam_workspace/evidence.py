@@ -12,7 +12,7 @@ from fastapi import Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .delivery_inputs import delivery_inputs, skill_sent
-from .delivery_profiles import profiles, topics
+from .delivery_profiles import contract_preview, profiles
 from .rancher import SOURCE_KEYS, phase
 from .store import now
 
@@ -125,15 +125,54 @@ def criterion_signal(items):
     return {"kind": "missing"}
 
 
+def document_passages(document, criteria):
+    """Return reading aids only. A unique excerpt in a receipt says nothing about its correctness."""
+    text = document.get("artifact")
+    if not isinstance(text, str):
+        return {}
+    valid = {c["id"] for c in criteria}
+    passages = {}
+    if "criterionLinks" in document:
+        links = document["criterionLinks"]
+        if not isinstance(links, list):
+            return {}
+        for link in links:
+            if not isinstance(link, dict):
+                continue
+            key, quote = link.get("criterion"), link.get("quote")
+            if not isinstance(key, str) or key not in valid:
+                continue
+            if key in passages or not isinstance(quote, str) or not quote.strip():
+                passages[key] = None
+                continue
+            start = text.find(quote)
+            passages[key] = (
+                {"text": quote, "source": "agent"}
+                if start >= 0 and text.find(quote, start + 1) < 0 else None
+            )
+    elif "```" not in text:
+        # Historical documents may explicitly name a criterion in a section heading.
+        # Never pair a checklist with criteria by array position.
+        headers = list(re.finditer(r"(?m)^#{1,3}[ \t]+([^\r\n]+)", text))
+        for index, header in enumerate(headers):
+            marker = re.match(r"(C[1-9][0-9]*)\b", header.group(1))
+            if not marker or (key := marker.group(1)) not in valid:
+                continue
+            end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
+            passage = text[header.start():end].strip()
+            passages[key] = (
+                {"text": passage, "source": "heading"}
+                if key not in passages and text[header.end():end].strip() else None
+            )
+    return {key: value for key, value in passages.items() if value}
+
+
 def review(task, store):
     status, spec = task["status"], task["spec"]
     brief = spec.get("brief") or status.get("brief") or {}
-    lines = [line.strip() for line in brief.get("acceptance", "").splitlines() if line.strip()]
+    preview = contract_preview(task, brief)
     views = profiles(task)
-    criteria = [
-        {"id": f"C{i}", "text": line, "topics": topics(line) if views != ["ci"] else []}
-        for i, line in enumerate(lines, 1)
-    ]
+    criteria = preview["criteria"]
     key = binding(task)
     ids = references(task)
     items = []
@@ -151,7 +190,11 @@ def review(task, store):
     unavailable = mismatch or ids is None or len(items) != len(ids)
     digest = fingerprint([key, ids]) if key and not unavailable else None
     if run:
+        document = run.get("document")
+        passages = document_passages(document, criteria) if digest and isinstance(document, dict) else {}
         for criterion in criteria:
+            if passage := passages.get(criterion["id"]):
+                criterion["passage"] = passage
             linked = [item for item in items if item["criterion"] == criterion["id"]]
             criterion["signal"] = criterion_signal(linked) if digest else {"kind": "unavailable"}
     recorded = (task["metadata"].get("annotations") or {}).get(REVIEWED)
@@ -165,6 +208,8 @@ def review(task, store):
     examples = proposals(run.get("result"), ids_for_plan) if not run.get("missingInput") else []
     return {
         "profiles": views,
+        "type": preview["type"],
+        "expected": preview["expected"],
         "inputs": delivery_inputs(task, bool(key)),
         "labTarget": fingerprint(["lab-v1", key]) if key and not unavailable else None,
         "criteria": criteria,

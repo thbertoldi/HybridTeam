@@ -11,6 +11,7 @@ from hybridteam_workspace.catalog import MAX_SKILL_BYTES
 from hybridteam_workspace.draft_case import SENSITIVE, InvalidDraft
 from hybridteam_workspace.evidence import ATTACHMENTS, HEX, fingerprint, review
 from hybridteam_workspace.rancher import phase
+from hybridteam_workspace.request_language import portuguese
 from hybridteam_workspace.retrieval import search
 from lab.codex_review import ACCOUNT
 from lab.pilot_lesson import verify_acceptance, verify_candidate
@@ -140,7 +141,7 @@ def evidence(project, db, task):
     }
 
 
-def suggestions(source):
+def suggestions(source, *, pt=False):
     """Use recorded assertions and trusted test recipes, never free-form executor text."""
     module = source["file"].split("/")[-1]
     test = source["test"]
@@ -161,11 +162,12 @@ def suggestions(source):
     )
     limit = "A passing regression check alone cannot establish deployment, integration or owner acceptance."
     # This version of the project check verifies specific edge cases. A changed check loses that inference.
-    if (module, test, source["testDigest"]) == (
+    usage_test = (module, test, source["testDigest"]) == (
         "metrics.py",
         "test_verdict_tokens",
         "a8a84cf9791b9b39376b9978c06e9be8103c8da8b440cfe9123def4f97ea0971",
-    ):
+    )
+    if usage_test:
         context = "Reconciling HybridTeam token totals after changing verdict or receipt handling."
         skill += (
             "\n\nInclude a zero, missing direction, invalid count and stale verdict. Compare per-direction "
@@ -176,9 +178,29 @@ def suggestions(source):
             "visible and an absent token direction produced no sample."
         )
         limit = "This checks reported counts. It cannot establish prices or the cost of a later correction."
+    if pt:
+        context = f"Alterações em {module} cobertas por {test}."
+        skill = (
+            f"Execute {test} na versão original de {module} e na proposta, com as mesmas entradas. "
+            "Confira se uma asserção falhou no original. Registre falhas de importação ou isolamento separadamente. "
+            "Confirme que a versão exata da proposta passou antes de comunicar a correção."
+        )
+        fact = f"Uma asserção de {test} falhou na versão original de {module}. A versão proposta passou no mesmo teste."
+        limit = "O teste isolado não comprova integração, publicação ou aceite pelo responsável."
+        if usage_test:
+            context = "Conferir o consumo de tokens após alterações nos pareceres ou nos recibos."
+            skill += (
+                "\n\nTeste zero, direção ausente, contagem inválida e parecer desatualizado. "
+                "Compare o consumo por direção entre as visões de parecer e modelo. Conte uma vez a entrada em cache."
+            )
+            fact += (
+                " Nos recibos testados, o parecer desatualizado ficou sem classificação, o zero continuou visível "
+                "e a direção ausente ficou sem amostra."
+            )
+            limit = "O teste verifica contagens informadas. Faltam os preços e o custo de correções posteriores."
     for kind, title, body in (
-        ("Skill", f"Test changes to {module}", skill),
-        ("Knowledge", f"Regression results for {module}", fact),
+        ("Skill", f"Testar alterações em {module}" if pt else f"Test changes to {module}", skill),
+        ("Knowledge", f"Regressão em {module}" if pt else f"Regression results for {module}", fact),
     ):
         yield Document(
             kind=kind,
@@ -189,7 +211,8 @@ def suggestions(source):
             body=body,
             applies=context,
             exception=limit,
-            source=f"{test} on {module} · base {source['base'][:12]} · run {source['execution']}",
+            source=(f"{test} em {module} · base {source['base'][:12]} · execução {source['execution']}" if pt
+                    else f"{test} on {module} · base {source['base'][:12]} · run {source['execution']}"),
         ).model_dump()
 
 
@@ -216,7 +239,7 @@ def capture(project, db, task):
         return
     try:
         origin = evidence(project, db, task)
-        for doc in suggestions(origin):
+        for doc in suggestions(origin, pt=portuguese(task["spec"].get("request", ""))):
             key = fingerprint([origin["uid"], origin["execution"], doc["kind"]])
             if not db.execute(
                 "SELECT 1 FROM pilot_notes WHERE item=?", (key,)

@@ -18,6 +18,7 @@ REFERENCE = {"digest": "c" * 64, "revision": 2, "title": "Intake", "body": "Reco
 PROPOSAL = {
     "summary": "The procedure separates intake from inspection.",
     "artifact": "# Intake\n1. Record the batch ID.\n2. Inspect the seal.",
+    "criterionLinks": [],
     "reviewCriteria": ["Compare the first step with the intake record.", "Check who can inspect the seal."],
     "limits": ["The inspection role still needs confirmation."],
 }
@@ -156,6 +157,7 @@ class DocumentWorker(unittest.TestCase):
         self.answer = {
             "summary": "Intake\u00a0summary",
             "artifact": artifact,
+            "criterionLinks": [],
             "reviewCriteria": ["Confirm the 10\u202fkg weight."],
             "limits": ["The scale’s accuracy is unknown."],
         }
@@ -230,12 +232,20 @@ class DocumentWorker(unittest.TestCase):
         original = "b78eac5a8f02050221b3e33b2236b44a42b613706de20d7b7f4ec76465887552"
         self.assertNotEqual(plan["promptSha256"], original)
 
+        run["document"].pop("criterionLinks")
+        run["documentSha256"] = documents.digest(run["document"])
+        plan["schemaSha256"] = documents.digest(documents._PREVIOUS_SCHEMA)
+        (self.root / "document.json").write_bytes(documents._document(run["document"], documents._PREVIOUS_SCHEMA))
+
         def save_snapshot(checksum):
             plan["promptSha256"] = run["promptSha256"] = checksum
             unsigned = {k: v for k, v in plan.items() if k != "fingerprint"}
             plan["fingerprint"] = run["planFingerprint"] = fingerprint(unsigned)
             saved.write_text(json.dumps(self.task))
 
+        inputs = self.invoke.call_args.kwargs["input"].decode().splitlines()[-1]
+        save_snapshot(documents.digest(documents._PREVIOUS_INSTRUCTION + "\n" + inputs))
+        documents.verify(self.root, self.task)
         save_snapshot(original)
         documents.verify(self.root, self.task)
         self.invoke.assert_called_once()
@@ -300,7 +310,7 @@ class DocumentWorker(unittest.TestCase):
     def test_invalid_proposals_retain_consumption_without_publishing_a_document(self):
         for key, value in (
             ("summary", " "), ("artifact", "\x00"), ("reviewCriteria", []),
-            ("limits", [True]), ("checks", [{"passed": True}]), ("edits", []),
+            ("criterionLinks", [{"criterion": "C1", "quote": True}]), ("limits", [True]), ("checks", [{"passed": True}]), ("edits", []),
         ):
             with self.subTest(key=key):
                 self.answer = {**PROPOSAL, key: value}

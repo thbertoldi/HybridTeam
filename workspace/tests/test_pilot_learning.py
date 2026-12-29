@@ -38,6 +38,7 @@ ABSTAIN = {
 DOCUMENT = {
     "summary": "A release checklist",
     "artifact": "Collect the evidence.\nRecord unresolved assumptions.",
+    "criterionLinks": [],
     "reviewCriteria": ["Verify each item has an owner."],
     "limits": ["No rollout has taken place."],
 }

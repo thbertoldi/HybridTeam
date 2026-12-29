@@ -58,6 +58,8 @@ def application(folder, dist, origin, scope, *, enabled=False, memory=False, tra
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         static = Path(stage)
         page = (dist / "index.html").read_text()
+        if os.getenv("HT_STUDIO_LOCALE") == "pt-BR":
+            page = page.replace('<html lang="en">', '<html lang="pt-BR">')
         marker = '<meta name="hybridteam-codex-pilot" content="local">'
         (static / "index.html").write_text(page.replace("</head>", marker + "</head>", 1))
         shutil.copytree(dist / "assets", static / "assets")

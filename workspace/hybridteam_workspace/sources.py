@@ -137,6 +137,27 @@ def github_issue(data):
     )
 
 
+def public_activity(kind, project, records):
+    """Limit public imports to web links on the selected project, without local run associations."""
+    if kind == "github":
+        web = f"https://github.com/{project}"
+        pages = {"commit": "commit", "issue": "issues", "pull request": "pull"}
+    elif kind == "gitlab":
+        web = f"https://gitlab.com/{project}/-"
+        pages = {"commit": "commit", "issue": "issues", "merge request": "merge_requests"}
+    else:
+        raise HTTPException(422, "Unknown public provider.")
+    for record in records:
+        page = pages.get(record["kind"])
+        key = record["key"]
+        pattern = r"[a-f0-9]{40}|[a-f0-9]{64}" if page == "commit" else r"[1-9][0-9]{0,18}"
+        if not page or not re.fullmatch(pattern, key):
+            raise HTTPException(502, "The provider returned an invalid activity identifier.")
+        record["url"] = f"{web}/{page}/{key}"
+        record["references"] = []
+    return records
+
+
 def forge_api(base):
     """Accept an operator's HTTPS origin or API v1 base, including a deployment prefix."""
     try:
@@ -220,6 +241,9 @@ class Sources:
         self.sites = {s["id"]: s for s in sites}
         self.transport = transport
         self.tls = httpx.create_ssl_context(trust_env=False)
+
+    def is_public_forge(self, site_id):
+        return False
 
     def options(self):
         return [

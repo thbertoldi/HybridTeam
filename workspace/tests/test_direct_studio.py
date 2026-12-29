@@ -23,6 +23,7 @@ SCOPE = {"project": "thbertoldi/HybridTeam", "model": "fixture-model", "effort":
 DOCUMENT = {
     "summary": "A procedure for intake at the warehouse.",
     "artifact": "# Parcel intake\nRecord the batch identifier.\nInspect the seal.",
+    "criterionLinks": [],
     "reviewCriteria": ["Compare the batch with the intake record."],
     "limits": ["The seal inspector is unconfirmed."],
 }
@@ -369,3 +370,28 @@ class DirectStudio(unittest.TestCase):
             self.assertEqual(self.suggestions(), [])
             self.assertEqual(self.get("memory")[0]["state"], "withdraw")
             self.assertEqual(len(self.turns), 3)
+
+    def test_expectations_follow_edits_without_changing_the_task_or_contacting_an_agent(self):
+        with self.studio():
+            task = self.post("tasks", 201, key=str(uuid4()), request="Escreva um guia de decisão.")
+            path = "tasks/" + task["metadata"]["name"]
+            self.assertIn("Quem", task["status"]["question"]["text"])
+            self.assertEqual(self.get(path)["reviewPreview"]["type"], "docs")
+            self.act(task, "reply", answer="Apoiar a leitura do resultado.")
+            before = self.get(path)
+            endpoint = path + "/review-preview"
+            preview = self.post(endpoint, outcome="Guia", acceptance="Medir latência.\nComparar a tela.\nLer o guia.")
+            self.assertEqual(preview["type"], "docs")
+            self.assertEqual([row["expected"] for row in preview["criteria"]],
+                             [["measurement"], ["screenshots"], ["document"]])
+            self.post(endpoint, 422, outcome="Guia", acceptance="x" * 3001)
+            self.assertEqual(self.get(path), before)
+            self.assertEqual(self.turns, [])
+            with patch.dict(DOCUMENT, criterionLinks=[{"criterion": "C2", "quote": "Inspect the seal."}]):
+                result = self.finish(self.plan(before))
+            first, second = result["deliveryReview"]["criteria"]
+            self.assertNotIn("passage", first)
+            self.assertEqual(second["passage"]["text"], "Inspect the seal.")
+            self.assertEqual(second["signal"]["kind"], "missing")
+            self.post(endpoint, 409, outcome="Changed after execution", acceptance="New criterion.")
+            self.assertEqual(len(self.turns), 1)

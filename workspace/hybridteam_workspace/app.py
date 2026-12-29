@@ -19,8 +19,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .automation import INTERVALS, Scheduler, approved_request, contract
 from .catalog import catalog_router
-from .draft_case import InvalidDraft, draft_case, public as public_case_field
-from .task_scope import valid_terms
+from .delivery_profiles import contract_preview
+from .draft_case import InvalidDraft, draft_case
+from .draft_case import public as public_case_field
 from .evidence import (
     ATTACHMENTS,
     HEX,
@@ -35,6 +36,7 @@ from .permissions import register_access
 from .rancher import Rancher, phase, same_submission, task_summary
 from .sources import Sources, activity_revision, resolve_activity
 from .store import Store, digest, now
+from .task_scope import valid_terms
 
 
 class Input(BaseModel):
@@ -45,6 +47,12 @@ class Login(Input):
     username: str = Field(min_length=1, max_length=160)
     password: str = Field(min_length=1, max_length=1024)
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+
+class ReviewPreview(Input):
+    outcome: str = Field(max_length=3000)
+    acceptance: str = Field(max_length=3000)
+    report: bool = False
 
 
 class Start(Input):
@@ -333,6 +341,7 @@ def create_app(*, pilot=None):
         return {
             "readTasks": read_tasks,
             "catalogViews": True,
+            "reviewPreview": read_tasks,
             "experienceSearch": read_tasks and (pilot is not None or rancher.permitted(token, "list", "catalogentries")),
             "editTasks": (
                 read_tasks and rancher.permitted(token, "get", "engineeringtasks")
@@ -375,7 +384,18 @@ def create_app(*, pilot=None):
         task = rancher.task(user["token"], name)
         if phase(task) == "Planned" or (phase(task) in ("Succeeded", "Failed") and task["status"].get("run")):
             return {**task, "deliveryReview": review(task, store)}
+        if phase(task) in ("Clarifying", "AwaitingConfirmation", "Blocked"):
+            return {**task, "reviewPreview": contract_preview(task)}
         return task
+
+    @app.post("/api/tasks/{name}/review-preview")
+    def preview_criteria(name: str, body: ReviewPreview, user=Depends(session)):
+        task = rancher.task(user["token"], name)
+        if task["spec"]["requestedBy"] != user["owner"]:
+            raise HTTPException(403, "Only the task owner can preview changes to the brief.")
+        if phase(task) not in ("AwaitingConfirmation", "Planned", "Blocked"):
+            raise HTTPException(409, "The brief can no longer be edited.")
+        return contract_preview(task, {"outcome": body.outcome, "acceptance": body.acceptance}, report=body.report)
 
     if pilot is None:
         register_evidence(app, rancher, store, session)
@@ -565,6 +585,8 @@ def create_app(*, pilot=None):
         pin = body.catalogRevision.model_dump() if body.catalogRevision else None
         if pin:
             sources.require_revision(rancher, user["token"], pin, body.model_dump())
+        elif pilot is not None and sources.is_public_forge(body.site):
+            body.project, body.ref = sources.verify_public(body.site, body.project, body.ref)
         elif site["kind"] != "git":
             raise HTTPException(422, "Select an approved activity source from the project catalog.")
         key = uuid.uuid4().hex

@@ -17,22 +17,16 @@ sys.path.insert(0, str(ROOT / "tools"))
 import codex_work as worker
 from hybridteam_workspace.evidence import REVIEWED
 from hybridteam_workspace.rancher import phase
-from hybridteam_workspace.sources import Sources, activity_revision
+from hybridteam_workspace.request_language import portuguese
+from hybridteam_workspace.sources import activity_revision
 from hybridteam_workspace.store import now
 from lab.codex_review import ACCOUNT, NAMESPACE, CodexProject, catalog, verify_change
+from lab.pilot_sources import REPO, SCOPE, PilotSources
+from lab.pilot_sources import SITE as SITE
 
 from lab import pilot_learning, pilot_memory
 
-REPO = "thbertoldi/HybridTeam"
-SITE = {
-    "id": "github",
-    "kind": "github",
-    "name": "GitHub",
-    "base": "https://api.github.com",
-    "projects": {REPO: {}},
-}
-SCOPE = {"site": "github", "project": REPO, "ref": "main"}
-QUESTION = "What should change in HybridTeam as a follow-up to this activity?"
+QUESTION = "What should change in the project as a result of this activity?"
 DOCUMENT_QUESTION = "Who will use the delivery, and what should they be able to do after reading it?"
 PREFIX = "hybridteam.local/"
 
@@ -79,33 +73,6 @@ def scope_from(path, *, documents=False):
     ):
         raise ValueError("Choose a single public HybridTeam commit or issue and a specific local scope.")
     return scope
-
-
-class PilotSources(Sources):
-    """Resolve the launcher's local allowlist without inventing a catalog approval."""
-
-    def __init__(self, project, transport):
-        super().__init__([SITE], transport)
-        self.project = project
-        self.pin = {
-            "name": "github-hybridteam",
-            "version": "1.0.0",
-            "generation": 1,
-            "uid": worker.digest(SCOPE),
-        }
-
-    def catalog_options(self, rancher, token):
-        rancher.who(token)
-        return [{**SCOPE, "displayName": "HybridTeam on GitHub · local scope", "catalogRevision": self.pin}]
-
-    def require_revision(self, rancher, token, revision, scope):
-        rancher.who(token)
-        require(
-            revision == self.pin and all(scope.get(k) == v for k, v in SCOPE.items()),
-            "This connection is outside the local GitHub scope.",
-            403,
-        )
-        self.project.check_scope()
 
 
 def bump(task):
@@ -167,7 +134,7 @@ class PilotProject(CodexProject):
             )
             self.entries.update(entries)
         self.store = store
-        self.sources = PilotSources(self, self.transport) if self.has_code else Sources([], self.transport)
+        self.sources = PilotSources(self, self.transport)
         if self.has_code:
             self.add_source()
         with store.db(write=True) as db:
@@ -261,9 +228,11 @@ class PilotProject(CodexProject):
         )
         return {
             "codexPilot": True,
+            "publicForges": self.sources.is_public_forge("public-github"),
             "documentTasks": self.documents,
             "localMemory": self.memory,
             "codexLearning": self.memory and self.learning,
+            "caseExport": self.memory and self.has_code,
             "memorySuggestions": self.memory,
             "codexRunEnabled": available,
             "codexScope": {key: self.scope[key] for key in ("project", "kind", "key")} if self.has_code else None,
@@ -361,6 +330,9 @@ class PilotProject(CodexProject):
         spec, meta = data["spec"], data["metadata"]
         direct = self.documents and not meta["annotations"].get(PREFIX + "source")
         question = DOCUMENT_QUESTION if direct else QUESTION
+        if portuguese(spec["request"]):
+            question = ("Quem vai usar o resultado e o que deve conseguir fazer com ele?" if direct
+                        else "O que precisa mudar no projeto a partir dessa atividade?")
         require(direct or len(spec["request"]) <= 1500, "Shorten the request to 1,500 characters.", 422)
         with self.store.db(write=True) as db:
             require(
@@ -373,6 +345,7 @@ class PilotProject(CodexProject):
             data["status"] = {
                 "phase": "Clarifying",
                 "classification": "document" if direct else "engineering",
+                "reviewType": "docs" if direct else "change",
                 "observedGeneration": 1,
                 "question": {"id": "outcome", "text": question},
                 "dialogue": [
@@ -495,7 +468,9 @@ class PilotProject(CodexProject):
                 brief={
                     "outcome": answer,
                     "context": spec["request"] if len(spec["request"]) <= 3000 else "",
-                    "constraints": "Use only the supplied information. Flag assumptions and missing evidence.",
+                    "constraints": ("Use as informações fornecidas. Indique suposições e evidências que faltam."
+                                    if portuguese(spec["request"]) else
+                                    "Use only the supplied information. Flag assumptions and missing evidence."),
                     "acceptance": "",
                 } if direct else self.brief(answer),
                 suggestedRequirements={
