@@ -177,18 +177,52 @@ def verify_model(url, model, reference):
     return digest
 
 
+def elicitor_configuration(entries, model):
+    """Resolve only the composition supported by this tool-free harness, before any provider request."""
+    profile = entries.get("task-elicitor", {})
+    agent = profile.get("spec", {})
+    namespace = profile.get("metadata", {}).get("namespace")
+    settings = agent.get("settings", {})
+    model_entry = settings.get("modelEntry")
+    if (not namespace or not isinstance(model_entry, str) or not model_entry
+            or settings.get("role") != "Elicitation" or settings.get("externalTools") != "None"):
+        raise ValueError("The task elicitor requires an explicit project model and no external tools.")
+    parts = {
+        model_entry: ("Model", "text.generate"),
+        "elicitation-harness": ("Harness", "task.dialogue"),
+        "clarify-task": ("Skill", "task.clarify"),
+    }
+    pins = agent.get("componentVersions", {})
+    if (len(parts) != 3 or model_entry == "task-elicitor" or sorted(agent.get("components", [])) != sorted(parts)
+            or set(pins) != set(parts)):
+        raise ValueError("The elicitor must declare exactly its pinned model, harness and clarification skill.")
+    revisions = {}
+    for name, (category, capability) in {"task-elicitor": ("Agent", "task.clarify"), **parts}.items():
+        entry = entries.get(name, {})
+        meta, spec = entry.get("metadata", {}), entry.get("spec", {})
+        if (meta.get("name") != name or not meta.get("uid") or not meta.get("generation")
+                or meta.get("namespace") != namespace or meta.get("deletionTimestamp")
+                or spec.get("enabled") is not True or spec.get("category") != category
+                or capability not in spec.get("capabilities", []) or not spec.get("version")
+                or (name in parts and pins[name] != spec["version"])):
+            raise ValueError("The project elicitor and its pinned model, harness and skill must be enabled and compatible.")
+        revisions[name] = {"uid": meta["uid"], "generation": meta["generation"], "version": spec["version"]}
+    binding = entries[model_entry]["spec"]
+    if (binding.get("settings", {}).get("provider") != "Ollama" or binding["settings"].get("model") != model
+            or entries["elicitation-harness"]["spec"].get("settings", {}).get("externalTools") != "None"):
+        raise ValueError("The elicitation model or tool policy differs from the catalog binding.")
+    skill = entries["clarify-task"]["spec"]
+    instruction = skill.get("settings", {}).get("instructions") or skill.get("settings", {}).get("instruction")
+    if not isinstance(instruction, str) or not instruction.strip():
+        raise ValueError("The confirmed clarification skill has no executable instructions.")
+    receipt = {"agent": "task-elicitor", "version": agent["version"], "skill": "clarify-task",
+               "skillVersion": skill["version"], "harness": "elicitation-harness", "modelEntry": model_entry,
+               "componentVersions": dict(pins), "components": revisions, "externalTools": "None"}
+    return receipt, binding, instruction
+
+
 def elicit(spec, previous, entries, url, model, *, case_namespace=None):
-    profile = entries.get("task-elicitor", {}).get("spec", {})
-    model_entry = profile.get("settings", {}).get("modelEntry", "qwen-coder")
-    available = {name: entries.get(name, {}).get("spec", {}) for name in
-                 ("task-elicitor", "elicitation-harness", "clarify-task", model_entry)}
-    if any(not item.get("enabled") for item in available.values()) or any(
-            profile.get("componentVersions", {}).get(name) != available[name].get("version")
-            for name in ("elicitation-harness", "clarify-task", model_entry)):
-        raise ValueError("The project elicitor and its pinned model, harness and skill must be enabled.")
-    binding = available[model_entry]
-    if binding.get("category") != "Model" or binding.get("settings", {}).get("model") != model:
-        raise ValueError("The configured elicitation model differs from the catalog binding.")
+    receipt, binding, instruction = elicitor_configuration(entries, model)
     model_digest = verify_model(url, model, binding.get("reference", ""))
     spec_answers = spec.get("answers", [])
     processed = previous.get("answerCount", 0)
@@ -197,10 +231,6 @@ def elicit(spec, previous, entries, url, model, *, case_namespace=None):
         if len(spec_answers) != processed + 1 or spec_answers[-1]["questionId"] != previous.get("question", {}).get("id"):
             raise ValueError("That answer does not match the current question. Reload the task before replying.")
         dialogue.append({"role": "user", "text": spec_answers[-1]["answer"]})
-    skill = available["clarify-task"]
-    instruction = skill.get("settings", {}).get("instructions") or skill.get("settings", {}).get("instruction")
-    if not instruction:
-        raise ValueError("The confirmed clarification skill has no executable instructions.")
     passages, conversation = owner_passages(dialogue)
     inputs = {"ownerPassages": {str(i): text for i, text in enumerate(passages, 1)},
               "conversation": conversation}
@@ -241,9 +271,7 @@ brief. Do not ask a question or introduce a new fact, permission, deliverable or
     offer = missing == ["acceptance"] and 0 < len(proposal) <= 3000
     result = {"dialogue": dialogue, "brief": brief, "answerCount": len(spec_answers),
               "classification": extracted.get("classification", "engineering"),
-              "elicitor": {"agent": "task-elicitor", "version": profile["version"], "skill": "clarify-task",
-                           "skillVersion": skill["version"], "harness": "elicitation-harness",
-                           "modelEntry": model_entry, "modelDigest": model_digest, **usage}}
+              "elicitor": {**receipt, "modelDigest": model_digest, **usage}}
     if missing and not offer:
         question = extracted.get("question", "").strip() or QUESTIONS[missing[0]]
         if missing[0] == "acceptance" or any(m["role"] == "assistant" and m["text"] == question for m in dialogue):

@@ -18,6 +18,8 @@ from lab.pilot_documents import SCHEMA as DOCUMENT_SCHEMA
 from lab.pilot_learning import SCHEMA as LEARNING_SCHEMA
 from lab.pilot_project import worker
 
+from lab import pilot_elicitation as intake
+
 ORIGIN = f"http://{HOST}:4321"
 SCOPE = {"project": "thbertoldi/HybridTeam", "model": "fixture-model", "effort": "high"}
 DOCUMENT = {
@@ -69,7 +71,9 @@ class DirectStudio(unittest.TestCase):
         schema = json.loads(Path(args[args.index("--output-schema") + 1]).read_text())
         prompt = options["input"].decode()
         self.assertNotIn(self.password, prompt)
-        if schema == DOCUMENT_SCHEMA:
+        if schema == intake.SCHEMA:
+            answer = self.intake_answer
+        elif schema == DOCUMENT_SCHEMA:
             answer = DOCUMENT
         else:
             self.assertEqual(schema, LEARNING_SCHEMA)
@@ -198,6 +202,107 @@ class DirectStudio(unittest.TestCase):
             self.fail("Followed admin symlink")
         self.assertFalse((self.state / "operator.json").exists())
         self.assertFalse(self.turns)
+
+    def ask_elicitor(self, task, expected=200, **changes):
+        meta = task["metadata"]
+        fields = {"uid": meta["uid"], "revision": meta["resourceVersion"], "confirm": True,
+                  "profile": self.get("session")["elicitor"]["profile"]}
+        return self.post("tasks/" + meta["name"] + "/elicitation", expected, **{**fields, **changes})
+
+    def test_governed_intake_requires_each_turn_and_owner_confirmation(self):
+        os.environ["HT_CODEX_ELICITATION"] = "1"
+        with self.studio():
+            profile = self.get("session")["elicitor"]
+            parts = {item["name"]: item["spec"] for item in self.get("catalog")}
+            self.assertEqual(parts[profile["agent"]]["componentVersions"], profile["componentVersions"])
+            self.assertEqual({parts[name]["category"] for name in profile["componentVersions"]},
+                             {"Model", "Skill", "Harness"})
+            start = self.post("tasks", 201, key=str(uuid4()), request="Define the return process.")
+            self.ask_elicitor(start, 422, confirm=False)
+            self.ask_elicitor(start, 409, profile="f" * 64)
+            self.ask_elicitor(start, 409, referenceDigest="b" * 64)
+            self.ask_elicitor(start, 422, tools=["write"])
+            self.assertFalse(self.turns)
+            self.intake_answer = dict(kind="question", question="Who receives the parcel?",
+                                      outcome="", context="", constraints="", acceptance="")
+            asked = self.ask_elicitor(start)
+            self.assertEqual(asked["status"]["phase"], "Clarifying")
+            self.assertEqual(asked["status"]["question"]["text"], self.intake_answer["question"])
+            self.ask_elicitor(start, 409)
+            self.assertEqual(len(self.turns), 1)
+            self.intake_answer = dict(kind="draft", question="", outcome="Draft a return procedure.",
+                                      context="Clerks at the front desk.", constraints="Use provided text.",
+                                      acceptance="Show who signs.\nDescribe the receipt.")
+            draft = self.ask_elicitor(asked, answer="A front desk clerk.")
+            self.assertEqual(self.turns[-1]["reply"], "A front desk clerk.")
+            self.assertEqual(draft["status"]["phase"], "AwaitingConfirmation")
+            self.assertEqual(len(draft["status"]["elicitationTurns"]), 2)
+            self.assertEqual(draft["status"]["elicitor"]["usage"]["inputTokens"], 40)
+            accounting = self.get("usage")["elicitation"]
+            self.assertEqual([(item["turn"], item["inputTokens"]) for item in accounting], [(1, 40), (2, 40)])
+            self.assertNotIn("front desk", json.dumps(accounting))
+            self.assertNotIn("plan", draft["status"])
+            self.assertNotIn("brief", draft["spec"])
+            self.ask_elicitor(draft, 409)
+            planned = self.plan(draft)
+            self.assertEqual(planned["spec"]["brief"]["acceptance"], "\n".join(CRITERIA))
+            self.assertEqual(len(self.turns), 2)
+            self.assertEqual(self.finish(planned)["status"]["elicitor"]["profile"], profile["profile"])
+
+    def test_unsupported_reply_is_never_applied_or_retried(self):
+        os.environ["HT_CODEX_ELICITATION"] = "1"
+        with self.studio():
+            task = self.post("tasks", 201, key=str(uuid4()), request="Write a procedure.")
+            self.intake_answer = {"kind": "draft", "grant": True}
+            self.ask_elicitor(task, 502)
+            self.ask_elicitor(task, 409)
+            self.assertEqual(len(self.turns), 1)
+            manual = self.act(task, "reply", answer="Record the receipt.")
+            self.assertEqual(manual["status"]["phase"], "AwaitingConfirmation")
+            self.assertNotIn("elicitor", manual["status"])
+
+    def test_withdrawal_during_version_lookup_stops_before_sending_the_prompt(self):
+        os.environ["HT_CODEX_ELICITATION"] = "1"
+        with self.studio():
+            task = self.post("tasks", 201, key=str(uuid4()), request="Describe a project process.")
+            def revoke(*args, **kwargs):
+                self.scope.unlink()
+                return worker.CLI_VERSION
+            with patch.object(subprocess, "check_output", side_effect=revoke):
+                self.ask_elicitor(task, 403, answer="Private text.")
+            self.assertFalse(self.turns)
+
+    def test_unplannable_brief_does_not_replace_the_conversation(self):
+        os.environ["HT_CODEX_ELICITATION"] = "1"
+        with self.studio():
+            task = self.post("tasks", 201, key=str(uuid4()), request="Draft a guide.")
+            self.intake_answer = dict(kind="draft", question="", outcome="Guide", context="x" * 3001,
+                                      constraints="No external sources.", acceptance="Describe the procedure.")
+            self.ask_elicitor(task, 409)
+            current = self.get("tasks/" + task["metadata"]["name"])
+            self.assertEqual(current["status"], task["status"])
+
+    def test_manual_followup_preserves_the_assisted_answer(self):
+        os.environ["HT_CODEX_ELICITATION"] = "1"
+        with self.studio():
+            task = self.post("tasks", 201, key=str(uuid4()), request="Describe an inspection.")
+            self.intake_answer = dict(kind="question", question="Who signs?", outcome="",
+                                      context="", constraints="", acceptance="")
+            asked = self.ask_elicitor(task, answer="For intake staff.")
+            draft = self.act(asked, "reply", answer="The supervisor.")
+            self.assertEqual(draft["status"]["answerCount"], 2)
+            self.assertEqual(draft["spec"]["answers"], [
+                {"questionId": "outcome", "answer": "For intake staff."},
+                {"questionId": asked["status"]["question"]["id"], "answer": "The supervisor."},
+            ])
+            self.assertEqual(len(self.turns), 1)
+
+    def test_intake_requires_operator_activation(self):
+        with self.studio():
+            self.assertIsNone(self.get("session")["elicitor"])
+            task = self.post("tasks", 201, key=str(uuid4()), request="Review a procedure.")
+            self.post("tasks/" + task["metadata"]["name"] + "/elicitation", 405, confirm=True)
+            self.assertFalse(self.turns)
 
     def test_admin_login_and_restart_revoke_old_sessions(self):
         with self.studio():

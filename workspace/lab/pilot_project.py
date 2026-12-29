@@ -24,7 +24,7 @@ from lab.codex_review import ACCOUNT, NAMESPACE, CodexProject, catalog, verify_c
 from lab.pilot_sources import REPO, SCOPE, PilotSources
 from lab.pilot_sources import SITE as SITE
 
-from lab import pilot_learning, pilot_memory
+from lab import pilot_elicitation, pilot_learning, pilot_memory
 
 QUESTION = "What should change in the project as a result of this activity?"
 DOCUMENT_QUESTION = "Who will use the delivery, and what should they be able to do after reading it?"
@@ -134,6 +134,7 @@ class PilotProject(CodexProject):
             )
             self.entries.update(entries)
         self.store = store
+        self.elicitor = pilot_elicitation.install(self)
         self.sources = PilotSources(self, self.transport)
         if self.has_code:
             self.add_source()
@@ -228,6 +229,7 @@ class PilotProject(CodexProject):
         )
         return {
             "codexPilot": True,
+            "elicitor": self.elicitor,
             "publicForges": self.sources.is_public_forge("public-github"),
             "documentTasks": self.documents,
             "localMemory": self.memory,
@@ -450,6 +452,14 @@ class PilotProject(CodexProject):
         job.task = task
         return job
 
+    def register_elicitation(self, app, reader):
+        if self.elicitor:
+            pilot_elicitation.register(app, self, reader)
+
+    def requirements_for(self, task):
+        return ({"source": "brief", "materials": "", "preferredAgent": "codex-document-author",
+                 "requiredSkills": []} if is_document(task) else self.requirements)
+
     def update(self, name, data):
         fields = data["spec"]
         with self.store.db() as db:
@@ -464,7 +474,7 @@ class PilotProject(CodexProject):
             status["dialogue"].append({"role": "user", "text": answer})
             status.update(
                 phase="AwaitingConfirmation",
-                answerCount=1,
+                answerCount=status.get("answerCount", 0) + 1,
                 brief={
                     "outcome": answer,
                     "context": spec["request"] if len(spec["request"]) <= 3000 else "",
@@ -473,10 +483,7 @@ class PilotProject(CodexProject):
                                     "Use only the supplied information. Flag assumptions and missing evidence."),
                     "acceptance": "",
                 } if direct else self.brief(answer),
-                suggestedRequirements={
-                    "source": "brief", "materials": "", "preferredAgent": "codex-document-author",
-                    "requiredSkills": [],
-                } if direct else self.requirements,
+                suggestedRequirements=self.requirements_for(task),
             )
             status.pop("question", None)
         elif fields.get("action") == "plan" and p in ("AwaitingConfirmation", "Planned"):

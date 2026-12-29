@@ -1,11 +1,15 @@
 """Regression checks for interpreting a read-only brief before dispatch."""
 
+from copy import deepcopy
 from io import BytesIO
 import json
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "charts/hybridteam-catalog/files"))
 from elicitation import classify_brief, elicit, verify_model
@@ -21,14 +25,25 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(classify_brief("", "", {**brief, "outcome": "Summarize the CI result and open a Jira ticket."})
                          ["classification"], "unsupported")
 
+    @classmethod
+    def setUpClass(cls):
+        chart = Path(__file__).resolve().parents[1] / "charts/hybridteam-catalog"
+        objects = yaml.safe_load_all(subprocess.check_output([
+            "helm", "template", "intake", str(chart), "--set", "workflow.enabled=true,workflow.projectNamespace=intake",
+            "--show-only", "templates/project-components.yaml",
+        ]))
+        cls.catalog = {e["metadata"]["name"]: e for e in objects if e and e["kind"] == "CatalogEntry"}
+        for name, entry in cls.catalog.items():
+            entry["metadata"].update(uid="test-" + name, generation=1)
+
     def setUp(self):
-        self.entries = {name: {"spec": {"enabled": True, "version": "1", "settings": {}}}
-                        for name in ("task-elicitor", "qwen-coder", "elicitation-harness", "clarify-task")}
+        self.entries = deepcopy(self.catalog)
         self.digest = "d" * 64
         self.reference = "ollama://demo-model@sha256:" + self.digest
-        self.entries["qwen-coder"]["spec"].update(category="Model", reference=self.reference, settings={"model": "demo-model"})
+        model = self.entries["qwen-coder"]["spec"]
+        model["reference"] = self.reference
+        model["settings"]["model"] = "demo-model"
         self.profile = self.entries["task-elicitor"]["spec"]
-        self.profile["componentVersions"] = {name: "1" for name in self.entries if name != "task-elicitor"}
         self.entries["clarify-task"]["spec"]["settings"]["instructions"] = "Ask for missing task details."
         self.request = "Write a migration note. The flag changed. Return plain text."
         self.reply = {"brief": {"outcome": [1], "context": [2], "constraints": [3], "acceptance": [1]},
@@ -86,6 +101,9 @@ class BriefTests(unittest.TestCase):
 
     def test_dedicated_model_must_match_project_pin_and_be_enabled(self):
         self.entries["separate"] = self.entries.pop("qwen-coder")
+        self.entries["separate"]["metadata"]["name"] = "separate"
+        self.profile["components"].remove("qwen-coder")
+        self.profile["components"].append("separate")
         self.profile["settings"]["modelEntry"] = "separate"
         pins = self.profile["componentVersions"]
         pins["separate"] = pins.pop("qwen-coder")
@@ -94,6 +112,40 @@ class BriefTests(unittest.TestCase):
             self.entries["separate"]["spec"].update(enabled=active, version=revision)
             with self.assertRaisesRegex(ValueError, "must be enabled"):
                 self.turn()
+
+    def test_uses_the_exact_published_composition(self):
+        receipt = self.turn()["elicitor"]
+        self.assertEqual(receipt["componentVersions"], self.profile["componentVersions"])
+        self.assertEqual(receipt["externalTools"], "None")
+        self.assertEqual(receipt["components"]["clarify-task"]["uid"], "test-clarify-task")
+        self.assertNotIn("instructions", str(receipt))
+        self.assertNotIn(self.request, str(receipt))
+
+    def test_incompatible_composition_stops_before_network_access(self):
+        def corruptions(profile, harness, skill):
+            return {
+                "undeclared skill": lambda: profile["components"].remove("clarify-task"),
+                "duplicate": lambda: profile["components"].append("clarify-task"),
+                "other purpose": lambda: profile["settings"].update(role="Executor"),
+                "tool added": lambda: profile["components"].append("read-ci-report"),
+                "extra pin": lambda: profile["componentVersions"].update({"read-ci-report": "1"}),
+                "wrong type": lambda: skill["spec"].update(category="Tool"),
+                "other project": lambda: skill["metadata"].update(namespace="other"),
+                "retired": lambda: skill["metadata"].update(deletionTimestamp="2026-12-29T12:00:00Z"),
+                "no instructions": lambda: skill["spec"].update(settings={}),
+                "wrong capability": lambda: skill["spec"].update(capabilities=["ci.read-report"]),
+                "tool access": lambda: harness["settings"].update(externalTools="Any"),
+            }
+
+        for name in corruptions(None, None, None):
+            entries = deepcopy(self.entries)
+            with self.subTest(name=name), patch("elicitation.verify_model") as verify, patch("elicitation.model_turn") as chat:
+                corruptions(entries["task-elicitor"]["spec"], entries["elicitation-harness"]["spec"],
+                            entries["clarify-task"])[name]()
+                with self.assertRaises(ValueError):
+                    elicit({"request": self.request}, {}, entries, "", "demo-model")
+                verify.assert_not_called()
+                chat.assert_not_called()
 
     def test_digest_check_fails_before_sending_the_task(self):
         def tags(digest):

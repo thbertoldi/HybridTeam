@@ -4,6 +4,20 @@ A developer can start with a request in their own words. If the task lacks a goa
 
 In the Orbit CLI demonstration, the owner supplied a flag rename, its JSON argument and permission to use the task text. The elicitor suggested checking that the note names both flags and the argument. The owner could ask for an example of each invocation before confirming. The initial suggestion stays in the task record. Confirming saves the owner’s wording and builds the plan. **Run in Substrate** starts execution as a separate action.
 
+## Inspect who clarified the task
+
+The managed controller resolves the enabled project profile named `task-elicitor`. Its declared components and version pins must match its model, harness and skill. It checks the role, category, capability, project, revision and tool policy before contacting the model. This harness accepts no external tools. The task records the agent, resolved component identities and model digest. Open the configuration in the conversation to compare the recorded versions to the current catalog.
+
+The [local Studio pilot](studio-codex.md) supports an optional operator-scoped Codex elicitor. Set `HT_CODEX_ELICITATION=1` on the pilot process. **Consult the elicitor** confirms one potentially billable call. Each turn sends the conversation, reply, delivery mode and any explicitly selected reviewed reference. A turn may ask another question or propose an editable brief. The owner can continue manually instead. A turn cannot run the task, approve a reference or issue a tool grant. The optional reference applies to one turn. Choose any execution reference separately when confirming the brief.
+
+The pilot rechecks the current task, session, scope, model configuration, CLI and selected reference before a call. A revision admits at most one attempt. A late response cannot replace a newer brief. On failure the user can continue manually. **Request** preserves the elicitation record with a completed delivery, and **Usage** separates recorded elicitation turns from execution. The operator-selected model is the requested model. The pilot does not attest which model actually served it.
+
+## Read a related issue
+
+For a task started from the pinned GitHub connection, the pilot catalog adds the `read-linked-issue` Tool and `allow-linked-issue-title` Permission. In the request or an answer, mention a standalone issue number such as `#42`. Studio can supply its synchronized title on a confirmed turn. The lookup uses only the same enabled connection. It ignores other repositories, pull requests, links, model suggestions, the origin itself and direct document tasks. It never follows URLs or passes issue bodies or credentials to the model. A missing reference adds no context.
+
+The source shown in the conversation records what Studio supplied, including the activity and revision. The link opens the current imported item. A title is neither proof that the agent used it nor a claim about the live tracker. Studio checks the snapshot again before applying the result. The CLI cannot call the tracker. This read permission cannot post a comment or modify anything on the tracker. A write would need its own authorization. The managed controller does not consume these local records.
+
 ## Offer an acceptance check from a reviewed Case
 
 In a project with organizational memory enabled, the controller can offer one additional check when the draft brief is ready. The ordinary brief still works if memory is disabled, the admission guard is unavailable or the controller cannot identify one applicable approved revision. The intake model receives no Case narrative or evidence. A project reviewer controls the proposed question, reason and check.

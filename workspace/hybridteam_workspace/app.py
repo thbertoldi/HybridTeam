@@ -261,8 +261,10 @@ def create_app(*, pilot=None):
         return user
 
     register_experience(app, rancher, reader, pilot)
-    if pilot is not None and pilot.memory:
-        pilot.register_memory(app, reader)
+    if pilot is not None:
+        pilot.register_elicitation(app, reader)
+        if pilot.memory:
+            pilot.register_memory(app, reader)
 
     def curator(user=Depends(reader)):
         rancher.require_source_manager(user["token"])
@@ -373,8 +375,12 @@ def create_app(*, pilot=None):
 
     @app.get("/api/usage")
     def usage(user=Depends(reader)):
+        from .metrics import elicitation_usage
+
         tasks = rancher.items(user["token"], "engineeringtasks")
         result = {"receipts": usage_receipts(tasks)}
+        if turns := elicitation_usage(tasks):
+            result["elicitation"] = turns
         if pilot is not None and pilot.learning:
             result["learning"] = list(pilot.learning_usage(user, tasks))
         return result

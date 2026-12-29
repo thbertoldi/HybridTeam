@@ -124,6 +124,32 @@ def usage_receipts(tasks):
     return [row for _, row in rows]
 
 
+def elicitation_usage(tasks):
+    """Project only recorded clarification turns, including tasks without a run."""
+    rows = []
+    for task in tasks or ():
+        status = task.get("status") if isinstance(task, dict) else None
+        turns = status.get("elicitationTurns") if isinstance(status, dict) else None
+        if not isinstance(turns, list):
+            continue
+        meta = task.get("metadata")
+        name = usage_label(meta.get("name") if isinstance(meta, dict) else None)
+        for index, turn in enumerate(turns, 1):
+            if not isinstance(turn, dict) or not turn:
+                continue
+            samples = dict(token_samples(turn))
+            result = turn.get("result")
+            row = {
+                "task": name, "turn": index, "result": result if result in ("question", "draft") else None,
+                "inputTokens": samples.get("input"), "outputTokens": samples.get("output"),
+            }
+            cached = cached_input_tokens(turn)
+            if cached is not None:
+                row["cachedInputTokens"] = cached
+            rows.append(row)
+    return rows
+
+
 def receipt_metrics(tasks):
     tokens = Counter()
     delivery_tokens = Counter()

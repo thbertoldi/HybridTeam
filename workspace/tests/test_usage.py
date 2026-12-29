@@ -63,6 +63,43 @@ class UsageAPITest(unittest.TestCase):
         self.rancher.items.side_effect = HTTPException(403, "Revoked.")
         self.assertEqual(self.client.get("/api/usage").status_code, 403)
 
+    def test_only_recorded_elicitation_turns_survive_before_and_after_dispatch(self):
+        self.login()
+        question = {"result": "question", "model": "private", "referenceDigest": "private",
+                    "usage": {"inputTokens": 40, "cachedInputTokens": 30, "outputTokens": 0}}
+        draft = {"result": "draft", "inputDigest": "private", "usage": {"inputTokens": 0, "cachedInputTokens": 0}}
+        status = {"phase": "AwaitingConfirmation", "dialogue": [{"text": "private"}],
+                  "elicitationTurns": [question, draft], "elicitor": draft}
+        self.rancher.items.return_value = [{"metadata": {"name": "task-1"}, "status": status}]
+        expected = [
+            {"task": "task-1", "turn": 1, "result": "question", "inputTokens": 40,
+             "cachedInputTokens": 30, "outputTokens": 0},
+            {"task": "task-1", "turn": 2, "result": "draft", "inputTokens": 0,
+             "cachedInputTokens": 0, "outputTokens": None},
+        ]
+        self.assertEqual(self.client.get("/api/usage").json(), {"receipts": [], "elicitation": expected})
+        self.assertEqual(self.client.get("/api/metrics").text, receipt_metrics([]))
+        status.update(phase="Succeeded", run={"usage": {"inputTokens": 2, "outputTokens": 3}})
+        snapshot = self.client.get("/api/usage").json()
+        self.assertEqual(snapshot["elicitation"], expected)
+        self.assertEqual(snapshot["receipts"][0]["inputTokens"], 2)
+        self.assertNotIn("private", json.dumps(snapshot))
+
+    def test_legacy_or_malformed_turns_never_supply_inferred_tokens(self):
+        self.login()
+        status = {"elicitor": {"usage": {"inputTokens": 99}}, "elicitationTurns": "private"}
+        self.rancher.items.return_value = [{"metadata": {"name": "private note"}, "status": status}]
+        self.assertEqual(self.client.get("/api/usage").json(), {"receipts": []})
+        status["elicitationTurns"] = [
+            {"result": "question"}, None, {"result": "private", "usage": {"inputTokens": False, "outputTokens": -1}},
+            {"usage": {"cachedInputTokens": 9, "inputTokens": 8, "outputTokens": "7"}}
+        ]
+        self.assertEqual(self.client.get("/api/usage").json(), {"receipts": [], "elicitation": [
+            {"task": "unknown", "turn": 1, "result": "question", "inputTokens": None, "outputTokens": None},
+            {"task": "unknown", "turn": 3, "result": None, "inputTokens": None, "outputTokens": None},
+            {"task": "unknown", "turn": 4, "result": None, "inputTokens": 8, "outputTokens": None},
+        ]})
+
     def test_example_receipt_and_private_fields(self):
         self.login()
         sample = json.loads(SAMPLE.read_text())
