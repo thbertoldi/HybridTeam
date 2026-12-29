@@ -39,6 +39,23 @@ const saved = computed(() => draft.value._saved)
 const counts = computed(() => drafts.value.filter(item => item._saved).length)
 const source = computed(() => saved.value?.origin)
 const changed = item => !item._saved || Object.entries(item._saved.document).some(([k,v]) => item[k] !== v)
+const findRevision = (item, digest) => digest && (digest === item.digest ? item : item.history.find(r => r.digest === digest))
+const publication = item => findRevision(item, item?.publishedDigest)
+const published = computed(() => publication(saved.value))
+const conflicts = ref(new Set())
+const conflicting = computed(() => saved.value && conflicts.value.has(saved.value.item) && changed(draft.value))
+const related = computed(() => {
+  if (!source.value?.file || !source.value?.test || saved.value.state !== 'draft' || published.value) return
+  return drafts.value.find(item => {
+    const row = item._saved
+    return row && row.item !== saved.value.item && item.kind === draft.value.kind && !row.blocked &&
+      row.origin?.file === source.value.file && row.origin.test === source.value.test && publication(row)
+  })
+})
+const fields = { title: 'Title', name: 'ID', version: 'Version', capability: 'Capability',
+  applies: 'Applies to', body: 'Text', exception: 'Exception', source: 'Source' }
+const differences = computed(() => published.value
+  ? Object.keys(fields).filter(key => draft.value[key] !== published.value.document[key]) : [])
 const pending = ref('')
 const query = ref('')
 const result = ref(null)
@@ -71,10 +88,11 @@ function load() {
     for (const row of entries) {
       const existing = drafts.value.find(d => d._saved?.item === row.item)
       if (existing && changed(existing)) {
-        if (row.digest !== existing._saved.digest || row.state !== existing._saved.state)
-          message.value = 'An edited item changed elsewhere. Download your edits before reloading.'
+        if (row.digest !== existing._saved.digest) conflicts.value.add(row.item)
+        existing._saved = row
         continue
       }
+      conflicts.value.delete(row.item)
       if (existing) Object.assign(existing, row.document, { _saved: row })
       else drafts.value.splice(counts.value, 0, { ...row.document, _saved: row })
     }
@@ -87,24 +105,31 @@ function load() {
 }
 onActivated(load)
 
-function store(action) {
+function store(action, restore) {
   const current = draft.value
   result.value = null
   const { _saved, ...document } = current
+  const withdrawing = action === 'withdraw'
+  const keepEdits = withdrawing && changed(current)
+  const target = withdrawing ? published.value : _saved
   message.value = ''
   act(async () => {
     const updated = action === 'save'
-      ? await api('memory/save', { document, previous: _saved?.digest, previousState: _saved?.state })
-      : await api('memory/decision', { digest: _saved.digest, action })
-    Object.assign(current, updated.document, { _saved: updated })
+      ? await api('memory/save', { document: restore?.document ?? document, previous: _saved?.digest,
+        previousState: _saved?.state, restore: restore?.digest })
+      : await api('memory/decision', { digest: target.digest, action })
+    pending.value = ''
+    if (keepEdits && updated.digest !== _saved.digest) conflicts.value.add(updated.item)
+    if (!keepEdits) Object.assign(current, updated.document)
+    current._saved = updated
     if (!_saved) {
       drafts.value.splice(drafts.value.indexOf(current), 1)
       drafts.value.unshift(current)
       index.value = 0
     }
-    pending.value = ''
-    preview.value = true
-    message.value = action === 'save' ? 'Revision saved locally. Review it before reuse.' : states[updated.state]
+    if (!keepEdits) preview.value = true
+    message.value = action === 'save' ? 'Revision saved locally. Review it before reuse.' :
+      withdrawing ? 'R' + target.revision + ' withdrawn. No earlier revision was activated.' : states[updated.state]
   })
 }
 
@@ -112,6 +137,11 @@ function select(i) {
   index.value = i
   preview.value = Boolean(saved.value && !changed(draft.value))
   pending.value = message.value = error.value = ''
+}
+function discardEdits() {
+  conflicts.value.delete(saved.value.item)
+  Object.assign(draft.value, saved.value.document)
+  select(index.value)
 }
 function add(kind) {
   drafts.value.push({ kind, title: '', name: '', version: '1.0.0', capability: '',
@@ -209,6 +239,9 @@ const catalog = computed(() => {
             <span><small>{{ item.kind }} · {{ item.version }}</small>{{ item.title || 'Untitled draft' }}
               <small v-if="item._saved">R{{ item._saved.revision }} · {{ changed(item) ? 'Unsaved changes' :
                 (item._saved.state === 'approve' && item._saved.blocked ? 'Unavailable' : states[item._saved.state]) }}</small>
+              <small v-if="item._saved && publication(item._saved) && publication(item._saved) !== item._saved">
+                Published R{{ publication(item._saved).revision }} · {{ item._saved.blocked ? 'Unavailable' : 'Local use' }}
+              </small>
             </span>
           </button>
         </template>
@@ -256,15 +289,57 @@ const catalog = computed(() => {
       </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-if="message" role="status" class="notice">{{ message }}</p>
+      <div v-if="conflicting" class="notice" role="alert">
+        A newer revision was saved elsewhere. Download your edits from the preview before discarding them.
+        <button class="btn" :disabled="busy" @click="discardEdits">Discard edits and load latest</button>
+      </div>
       <div v-if="saved" class="receipt">
-        <strong>Revision {{ saved.revision }} · {{ states[saved.state] }}</strong>
+        <div class="publication">
+          <template v-if="published">
+            <strong>Published locally · R{{ published.revision }} · {{ saved.blocked ? 'Unavailable' : 'Available for selection' }}</strong>
+            <p v-if="published.digest !== saved.digest">{{ published.document.title }} · {{ published.document.version }}</p>
+            <details v-if="differences.length">
+              <summary>Compare published R{{ published.revision }} with {{ changed(draft) ? 'your edits' : 'R' + saved.revision }}</summary>
+              <div v-for="key in differences" :key="key" class="comparison">
+                <strong>{{ fields[key] }}</strong>
+                <p><b>Published</b> · {{ published.document[key] }}</p>
+                <p><b>{{ changed(draft) ? 'Unsaved' : 'Latest' }}</b> · {{ draft[key] }}</p>
+              </div>
+            </details>
+            <template v-if="pending === 'withdraw'">
+              <p>Remove R{{ published.revision }} from selection and block pending runs that use it? Earlier revisions stay inactive. Sent requests cannot be recalled.</p>
+              <div class="actions">
+                <button class="btn primary" :disabled="busy" @click="store('withdraw')">Confirm withdrawal</button>
+                <button class="btn" :disabled="busy" @click="pending = ''">Cancel</button>
+              </div>
+            </template>
+            <button v-else class="btn" :disabled="busy" @click="pending = 'withdraw'">Withdraw revision</button>
+          </template>
+          <strong v-else>No revision published locally</strong>
+        </div>
+        <strong>Latest revision {{ saved.revision }} · {{ states[saved.state] }}</strong>
         <p>{{ saved.author }} · {{ when(saved.created) }}</p>
+        <p v-if="saved.restoredFrom">Restored from R{{ findRevision(saved, saved.restoredFrom)?.revision }}</p>
         <template v-if="source">
           <a :href="taskLink(source.task)">Open source delivery <ArrowUpRight :size="14" /></a>
           <p>{{ source.agent }} · {{ source.test }}</p>
           <p>Original assertion failed · Candidate passed</p>
+          <details v-if="saved.state === 'draft' && !published">
+            <summary>{{ related ? 'Compare an existing item from this check' : 'What should be kept?' }}</summary>
+            <template v-if="related">
+              <p>Same file and check · {{ publication(related._saved).document.title }}</p>
+              <p>Applies to · {{ publication(related._saved).document.applies }}</p>
+              <p>Exception · {{ publication(related._saved).document.exception }}</p>
+              <button class="btn" :disabled="busy" @click="select(drafts.indexOf(related))">Open existing item</button>
+            </template>
+            <p>Edit an existing item if this changes its rule. Keep this proposal separately if its scope differs. Dismiss it to retain only the history.</p>
+          </details>
         </template>
         <p v-if="saved.blocked" class="blocked">{{ saved.blocked }}. Unavailable for reuse.</p>
+        <button v-if="['withdraw', 'dismiss'].includes(saved.state)" class="btn"
+          :disabled="busy || !!pending || !!saved.blocked || changed(draft)" @click="store('save', saved)">
+          Restore R{{ saved.revision }} as draft
+        </button>
         <details>
           <summary>Provenance &amp; review history</summary>
           <p class="hash">Revision digest · {{ saved.digest }}</p>
@@ -275,8 +350,12 @@ const catalog = computed(() => {
           <details v-for="row in saved.history" :key="row.digest">
             <summary>Revision {{ row.revision }} · {{ states[row.state || 'draft'] }} · {{ row.author }}</summary>
             <p>{{ when(row.created) }} · {{ row.digest }}</p>
+            <p v-if="row.restoredFrom">Restored from R{{ findRevision(saved, row.restoredFrom)?.revision }}</p>
             <p v-for="review in row.reviews" :key="review.action">{{ states[review.action] }} · {{ review.actor }} · {{ when(review.created) }}</p>
             <pre tabindex="0">{{ JSON.stringify(row.document, null, 2) }}</pre>
+            <button class="btn" :disabled="busy || !!pending || !!saved.blocked || changed(draft)" @click="store('save', row)">
+              Restore R{{ row.revision }} as draft
+            </button>
           </details>
         </details>
       </div>
@@ -304,16 +383,16 @@ const catalog = computed(() => {
         <pre tabindex="0" aria-label="Draft preview">{{ markdown }}</pre>
         <p v-if="isSkill">The catalog file is disabled and requires review. No skill is installed or added to a plan here.</p>
         <p v-else>Only a reviewed revision can be selected locally. Publishing to a shared project requires separate review.</p>
-        <div v-if="persistent" class="review">
+        <div v-if="persistent && pending !== 'withdraw'" class="review">
           <template v-if="changed(draft)">
-            <p v-if="saved">Saving a new revision removes the previous revision from future plans.</p>
-            <button class="btn primary" :disabled="busy" @click="store('save')">{{ saved ? 'Save new revision' : 'Save private revision' }}</button>
+            <p v-if="published">Saving a draft keeps R{{ published.revision }} published until you approve a replacement or withdraw it.</p>
+            <button class="btn primary" :disabled="busy || conflicting" @click="store('save')">{{ saved ? 'Save new revision' : 'Save private revision' }}</button>
           </template>
           <template v-else-if="pending">
-            <p v-if="pending === 'approve'">Allow this exact text as optional background for a future local Codex task? It will only be sent when explicitly selected.</p>
-            <p v-else>Keep the revision in history and exclude it from future plans?</p>
+            <p v-if="pending === 'approve'">Publish R{{ saved.revision }} locally<span v-if="published"> and replace R{{ published.revision }}</span>? Only this exact text can be sent as optional background when explicitly selected.</p>
+            <p v-else>Keep R{{ saved.revision }} in history only?<span v-if="published"> R{{ published.revision }} stays published.</span></p>
             <div class="actions">
-              <button class="btn primary" :disabled="busy" @click="store(pending)">Confirm {{ pending === 'approve' ? 'approval' : pending === 'dismiss' ? 'dismissal' : 'withdrawal' }}</button>
+              <button class="btn primary" :disabled="busy" @click="store(pending)">Confirm {{ pending === 'approve' ? 'approval' : 'dismissal' }}</button>
               <button class="btn" :disabled="busy" @click="pending = ''">Cancel</button>
             </div>
           </template>
@@ -321,7 +400,6 @@ const catalog = computed(() => {
             <button class="btn primary" :disabled="busy || Boolean(saved.blocked)" @click="pending = 'approve'">Approve for local use</button>
             <button class="btn" :disabled="busy" @click="pending = 'dismiss'">Dismiss</button>
           </div>
-          <button v-else-if="saved.state === 'approve'" class="btn" :disabled="busy" @click="pending = 'withdraw'">Withdraw revision</button>
         </div>
         <div class="actions">
           <button class="btn" :disabled="busy" @click="preview = false; pending = ''; message = ''">Edit draft</button>
@@ -365,6 +443,9 @@ const catalog = computed(() => {
 .receipt a, .receipt summary { color: var(--accent); font-weight: 650; display: inline-block; padding-block: 6px }
 .receipt summary { display: list-item }
 .receipt .blocked { font-weight: 650; color: var(--warning) }
+.publication { border-bottom: 1px solid var(--line); margin-bottom: 12px; padding-bottom: 12px }
+.publication > .btn { display: block; margin-top: 8px }
+.comparison { padding-block: 6px; white-space: pre-wrap }
 .hash { font: .81rem/1.5 monospace; overflow-wrap: anywhere }
 .hash dd { margin: 0 0 5px; color: var(--muted) }
 .review { margin: 12px 0; padding-bottom: 14px; border-bottom: 1px solid var(--line) }

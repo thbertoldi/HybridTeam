@@ -25,7 +25,9 @@ flowchart TD
     E["Owner accepts exact delivery evidence"] -->|required for derived items| F["Review one revision"]
     D --> F
     F --> G[("SQLite · pilot_reviews")]
-    D --> H["Check latest revision and source"]
+    D --> H["Check published digest, approval and source"]
+    G -->|Approve or withdraw| V[("SQLite · pilot_publications")]
+    V --> H
     G --> H
     H --> I["Eligible references"]
     J["Request or desired outcome"] --> K["Find matches"]
@@ -42,7 +44,7 @@ flowchart TD
 
 ### Storage and trust
 
-The [Studio store](../workspace/hybridteam_workspace/store.py) already opens SQLite through Python's `sqlite3` module in WAL mode. The [local launcher](../workspace/lab/codex_pilot.py) points that store at `--state`. The pilot adds two tables through [pilot_memory.py](../workspace/lab/pilot_memory.py). The memory feature adds no packages, database server, vector index, embedding model or separate service.
+The [Studio store](../workspace/hybridteam_workspace/store.py) already opens SQLite through Python's `sqlite3` module in WAL mode. The [local launcher](../workspace/lab/codex_pilot.py) points that store at `--state`. The pilot adds four tables through [pilot_memory.py](../workspace/lab/pilot_memory.py). The memory feature adds no packages, database server, vector index, embedding model or separate service.
 
 | Record | Responsibility |
 | --- | --- |
@@ -50,15 +52,23 @@ The [Studio store](../workspace/hybridteam_workspace/store.py) already opens SQL
 | `pilot_runs` | Claim tying an operator scope to an execution ID |
 | `pilot_notes` | Item ID, integer revision, digest, document, origin, author and time. Each edit appends a revision |
 | `pilot_reviews` | Approval, dismissal or withdrawal with the actor and time, keyed to the revision digest |
+| `pilot_publications` | One locally published digest per item, updated in the same transaction as approval or withdrawal |
+| `pilot_restores` | Original revision digest copied into a new draft, linked by the new digest |
 | `runs/<task>/change.patch` | Local bytes verified against the execution receipt. A database-only copy cannot restore this evidence |
 
 A revision digest covers the item, revision, document and origin. It detects inconsistent records within the trusted local state. Someone with write access to that directory can alter the records. Protect the whole directory as project data. Note bodies and history are readable in the database. The operator's personal Codex memories and chat logs are outside this process.
 
+### Publication and history
+
+The editor displays the latest saved revision and the published revision separately. Saving or dismissing a draft leaves the published digest unchanged. Approval of the latest draft replaces the digest. [Withdraw revision](studio-codex.md#withdraw-or-restore-a-revision) removes the published digest immediately, including while a later draft is open. No earlier approval becomes active. Restoring a previous revision appends a draft with its original document and origin and requires a new review. The API checks that the revision belongs to the same item and that a derived source remains eligible.
+
+On upgrade from the original store, the pilot initializes publication records only for approvals on the latest revision of each item. Previously hidden approvals stay inactive. To reuse older text, restore it into a new draft and review it.
+
 ### Retrieval and dispatch
 
-1. The [receipt check](../workspace/lab/pilot_lesson.py) validates the run, supplied inputs, patch and regression results. A successful check can create proposals before assessment. Reuse of a derived proposal requires acceptance covering that exact evidence and explicit approval of the current revision. Manual notes have no verified delivery link and still require review.
+1. The [receipt check](../workspace/lab/pilot_lesson.py) validates the run, supplied inputs, patch and regression results. A successful check can create proposals before assessment. Reuse of a derived proposal requires acceptance covering that exact evidence and explicit approval of the published revision. Manual notes have no verified delivery link and still require review.
 2. The Studio calls `POST /api/memory/suggest` with the request during clarification and the outcome when the brief opens. **Refresh references** checks an edited outcome. **Try a request** calls the same endpoint without creating a task. The lookup itself writes no history and sends no query to a provider.
-3. The server restricts [ranking](../workspace/lab/pilot_recall.py) to locally approved current revisions and rechecks source eligibility before exposing a match. It looks for a file name in the title or applicability text, or at least two distinct shared terms after removing common words. It suppresses some negated requests and matches on words specific to the limits. It returns up to two eligible suggestions with the matching terms and preserves a separately selected eligible reference. **Browse all references** loads the full eligible list on demand. The body, evidence and private comments do not affect ranking.
+3. The server restricts [ranking](../workspace/lab/pilot_recall.py) to locally published revisions with a matching approval and rechecks source eligibility before exposing a match. It looks for a file name in the title or applicability text, or at least two distinct shared terms after removing common words. It suppresses some negated requests and matches on words specific to the limits. It returns up to two eligible suggestions with the matching terms and preserves a separately selected eligible reference. **Browse all references** loads the full eligible list on demand. The body, evidence and private comments do not affect ranking.
 4. The optional picker starts empty. The [planner](../workspace/lab/pilot_project.py) resolves the selected digest, pins an excerpt and recomputes the prompt hash. The review, source and plan are checked again before the [worker](../tools/codex_work.py) runs. The reference grants no permissions. Withdrawing it cannot recall an in-flight request.
 5. The [input report](../workspace/hybridteam_workspace/delivery_inputs.py) distinguishes a planned excerpt, a matching recorded dispatch and a mismatch. Inclusion alone cannot establish improved quality.
 
@@ -84,7 +94,7 @@ A production migration would also have to address the local launcher's exclusive
 
 ### What to measure
 
-Run `(cd workspace && .venv/bin/python -B -m lab.benchmark_memory)` in a prepared checkout. The [probe](../workspace/lab/benchmark_memory.py) creates a disposable WAL database, checks a second writer with a deliberately short timeout and loads 100, 1,000 and 5,000 synthetic approved manual notes. Two notes match. It reports the median of 11 measured lookups after one warm-up, application SQL calls, and compact JSON bytes. The timing includes candidate matching and serialization. It excludes HTTP, model calls, derived delivery verification and production storage. With these fixtures only the two returned candidates require review-history reads. The text scan is still linear. More blocked candidates or evidence-backed records can require additional checks.
+Run `(cd workspace && .venv/bin/python -B -m lab.benchmark_memory)` in a prepared checkout. The [probe](../workspace/lab/benchmark_memory.py) creates a disposable WAL database, checks a second writer with a deliberately short timeout and loads 100, 1,000 and 5,000 synthetic approved manual notes. Two notes match. It reports the median of 11 measured lookups after one warm-up, application SQL calls, and compact JSON bytes. The timing includes candidate matching and serialization. It excludes HTTP, model calls, derived delivery verification and production storage. One query scans published revisions and their matching approvals. Each candidate that reaches the eligibility check needs a separate lookup. The text scan is still linear. More blocked candidates or evidence-backed records can require additional checks.
 
 The [retrieval trial](retrieval-trial.md) compared the current lookup with PostgreSQL text, pgvector and hybrid search on 26 synthetic references. The multilingual encoder helped Portuguese requests. The next experiment should try a semantic fallback when the existing search returns nothing, with new tasks and an independent assessment. Concurrent writes, transaction recovery and multi-hop impact queries need separate tests.
 

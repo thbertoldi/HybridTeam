@@ -36,6 +36,7 @@ class Save(Strict):
     document: Document
     previous: str | None = Field(default=None, pattern=HEX)
     previousState: Literal["draft", "approve", "withdraw", "dismiss"] | None = None
+    restore: str | None = Field(default=None, pattern=HEX)
 
 
 class Decision(Strict):
@@ -174,9 +175,8 @@ def suggestions(source):
 
 def append(db, key, number, doc, origin, author):
     for other in db.execute(
-        """SELECT doc FROM pilot_notes n WHERE item!=? AND NOT EXISTS
-           (SELECT 1 FROM pilot_notes newer WHERE newer.item=n.item AND newer.revision>n.revision)""",
-        (key,),
+        "SELECT n.doc " + CURRENT + " AND n.item!=? UNION ALL SELECT n.doc " + APPROVED + " AND n.item!=?",
+        (key, ACCOUNT, key),
     ):
         existing = json.loads(other["doc"])
         check(
@@ -223,6 +223,31 @@ def initialize(project, db):
     db.execute("""CREATE TABLE IF NOT EXISTS pilot_reviews(
                   digest TEXT REFERENCES pilot_notes(digest), action TEXT, actor TEXT, created TEXT,
                   PRIMARY KEY(digest, action))""")
+    # Upgrade only the revisions that were visible under the original latest-only rule.
+    # An approval hidden by an older installation must never reappear during startup.
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pilot_publications'"
+    ).fetchone():
+        db.execute("""CREATE TABLE pilot_publications(
+                      item TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE REFERENCES pilot_notes(digest))""")
+        db.execute(
+            "INSERT INTO pilot_publications SELECT n.item, n.digest "
+            + CURRENT
+            + " AND "
+            + REVIEWED,
+            (ACCOUNT,),
+        )
+    db.execute("""CREATE TABLE IF NOT EXISTS pilot_restores(
+                  digest TEXT PRIMARY KEY REFERENCES pilot_notes(digest),
+                  source TEXT NOT NULL REFERENCES pilot_notes(digest))""")
+    # Review events and their effect on selection share a transaction, including in offline trials.
+    db.execute("""CREATE TRIGGER IF NOT EXISTS pilot_publish AFTER INSERT ON pilot_reviews
+                  BEGIN
+                    INSERT INTO pilot_publications(item, digest)
+                    SELECT item, digest FROM pilot_notes WHERE digest=NEW.digest AND NEW.action='approve'
+                    ON CONFLICT(item) DO UPDATE SET digest=excluded.digest;
+                    DELETE FROM pilot_publications WHERE digest=NEW.digest AND NEW.action='withdraw';
+                  END""")
     for row in db.execute("SELECT data FROM pilot_tasks").fetchall():
         capture(project, db, json.loads(row["data"]))
 
@@ -262,10 +287,15 @@ def reviews_for(db, digest):
 
 CURRENT = """FROM pilot_notes n WHERE NOT EXISTS
              (SELECT 1 FROM pilot_notes newer WHERE newer.item=n.item AND newer.revision>n.revision)"""
-APPROVED = CURRENT + """ AND EXISTS (
+REVIEWED = """EXISTS (
              SELECT 1 FROM pilot_reviews r WHERE r.digest=n.digest AND r.action='approve' AND r.actor=?
              AND NOT EXISTS (SELECT 1 FROM pilot_reviews later
                              WHERE later.digest=n.digest AND later.rowid>r.rowid))"""
+APPROVED = (
+    """FROM pilot_notes n JOIN pilot_publications p
+              ON p.item=n.item AND p.digest=n.digest WHERE """
+    + REVIEWED
+)
 
 
 def verified_note(row):
@@ -297,27 +327,31 @@ def load(project, db, digest=None, *, history=False):
             state=state, reviews=reviews, blocked=eligibility(project, db, origin)
         )
         if history:
+            published = db.execute(
+                "SELECT n.digest " + APPROVED + " AND n.item=?", (ACCOUNT, entry["item"])
+            ).fetchone()
+            entry["publishedDigest"] = published["digest"] if published else None
+            restored = dict(
+                db.execute(
+                    """SELECT r.digest, r.source FROM pilot_restores r
+                   JOIN pilot_notes n ON n.digest=r.digest WHERE n.item=?""",
+                    (entry["item"],),
+                )
+            )
+            entry["restoredFrom"] = restored.get(entry["digest"])
             entry["history"] = [
-                {**dict(r), "document": json.loads(r["doc"])}
+                verified_note(r)
                 for r in db.execute(
-                    """SELECT revision, digest, author, created, doc FROM pilot_notes
+                    """SELECT * FROM pilot_notes
                        WHERE item=? AND revision<? ORDER BY revision DESC""",
                     (entry["item"], entry["revision"]),
                 )
             ]
             for rev in entry["history"]:
-                rev.pop("doc")
+                check(rev.pop("origin") == origin, "A previous revision has a different source.")
+                rev["restoredFrom"] = restored.get(rev["digest"])
                 rev["reviews"] = reviews_for(db, rev["digest"])
-                rev["state"] = (
-                    rev["reviews"][-1]["action"] if rev["reviews"] else "draft"
-                )
-                check(
-                    fingerprint(
-                        [entry["item"], rev["revision"], rev["document"], origin]
-                    )
-                    == rev["digest"],
-                    "A previous revision failed its integrity check.",
-                )
+                rev["state"] = rev["reviews"][-1]["action"] if rev["reviews"] else "draft"
         results.append(entry)
     if digest:
         check(results, "This revision is no longer current. Reload curation.")
@@ -325,12 +359,9 @@ def load(project, db, digest=None, *, history=False):
     return results
 
 
-def available(entry):
-    return (
-        entry["state"] == "approve"
-        and not entry["blocked"]
-        and entry["reviews"][-1]["actor"] == ACCOUNT
-    )
+def publication(db, digest):
+    row = db.execute("SELECT n.* " + APPROVED + " AND n.digest=?", (ACCOUNT, digest)).fetchone()
+    return verified_note(row) if row else None
 
 
 def excerpt(entry):
@@ -358,9 +389,9 @@ def reference(project, db, digest):
     if not digest:
         return None
     check(project.memory, "Local memory is disabled.", 403)
-    entry = load(project, db, digest)
+    entry = publication(db, digest)
     check(
-        available(entry),
+        entry and not eligibility(project, db, entry["origin"]),
         "This memory revision is no longer available. Choose a current reference.",
     )
     return excerpt(entry)
@@ -372,8 +403,8 @@ def lookup(project, db, text, selected=None):
     rows = db.execute("SELECT n.digest, n.doc " + APPROVED, (ACCOUNT,))
     found, offers = {}, []
     for digest, terms in rank(text, rows):
-        entry = load(project, db, digest)
-        if not available(entry):
+        entry = publication(db, digest)
+        if not entry or eligibility(project, db, entry["origin"]):
             continue
         found[digest] = excerpt(entry)
         offer = {"digest": digest, "terms": terms}
@@ -383,11 +414,9 @@ def lookup(project, db, text, selected=None):
         if len(offers) == 2:
             break
     if selected and selected not in found:
-        row = db.execute("SELECT n.* " + APPROVED + " AND n.digest=?", (ACCOUNT, selected)).fetchone()
-        if row:
-            entry = verified_note(row)
-            if not eligibility(project, db, entry["origin"]):
-                found[selected] = excerpt(entry)
+        entry = publication(db, selected)
+        if entry and not eligibility(project, db, entry["origin"]):
+            found[selected] = excerpt(entry)
     return {"references": list(found.values()), "suggestions": offers}
 
 
@@ -436,31 +465,50 @@ def register(app, project, reader):
         validate_document(doc, project)
         with project.store.db(write=True) as db:
             key, number, origin = uuid4().hex, 1, None
+            check(not body.restore or body.previous, "Choose an item to restore.", 422)
             if body.previous:
                 old = load(project, db, body.previous)
                 check(
                     old["state"] == body.previousState,
                     "The review changed. Reload before editing.",
                 )
-                check(
-                    old["document"]["kind"] == doc["kind"], "The draft type is fixed."
-                )
-                check(old["document"] != doc, "This revision has no changes.")
+                check(old["document"]["kind"] == doc["kind"], "The draft type is fixed.")
                 key, number, origin = old["item"], old["revision"] + 1, old["origin"]
+                if body.restore:
+                    source = db.execute(
+                        "SELECT * FROM pilot_notes WHERE item=? AND digest=?", (key, body.restore)
+                    ).fetchone()
+                    check(source, "Choose a revision from this item's history.")
+                    prior = verified_note(source)
+                    check(
+                        prior["origin"] == origin and prior["document"] == doc,
+                        "The selected revision or source changed.",
+                    )
+                    check(not old["blocked"], "Check the original source before restoring.")
+                    check(
+                        body.restore != body.previous or old["state"] in ("withdraw", "dismiss"),
+                        "This revision is already current.",
+                    )
+                else:
+                    check(old["document"] != doc, "This revision has no changes.")
             digest = append(db, key, number, doc, origin, ACCOUNT)
+            if body.restore:
+                db.execute("INSERT INTO pilot_restores VALUES(?,?)", (digest, body.restore))
             return load(project, db, digest, history=True)
 
     @app.post("/api/memory/decision")
     def decide(body: Decision, user=auth):
         authorize(user)
         with project.store.db(write=True) as db:
-            entry = load(project, db, body.digest)
             if body.action == "withdraw":
-                check(
-                    entry["state"] == "approve",
-                    "Only an approved revision can be withdrawn.",
-                )
+                active = publication(db, body.digest)
+                check(active, "Only the published revision can be withdrawn.")
+                latest = db.execute(
+                    "SELECT n.digest " + CURRENT + " AND n.item=?", (active["item"],)
+                ).fetchone()["digest"]
             else:
+                latest = body.digest
+                entry = load(project, db, latest)
                 check(entry["state"] == "draft", "Review the current draft first.")
                 if body.action == "approve":
                     check(
@@ -471,4 +519,4 @@ def register(app, project, reader):
                 "INSERT INTO pilot_reviews VALUES(?,?,?,?)",
                 (body.digest, body.action, ACCOUNT, timestamp()),
             )
-            return load(project, db, body.digest, history=True)
+            return load(project, db, latest, history=True)

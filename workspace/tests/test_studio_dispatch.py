@@ -124,7 +124,7 @@ class StudioDispatch(unittest.TestCase):
         self.assertEqual(response.status_code, expected, response.text[:350])
         return response.json()
 
-    def plan(self):
+    def plan(self, request="Report zero", answer="Include zero samples."):
         options = self.get("connections")
         if not options["connections"]:
             (option,) = options["integrations"]
@@ -133,7 +133,7 @@ class StudioDispatch(unittest.TestCase):
             self.post(f"connections/{connection['id']}/sync")
         items = {row["source_key"]: row for row in self.get("activity")}
         self.assertEqual(items["37"]["project"], REPO)
-        fields = {"request": "Report zero", "key": str(uuid4())}
+        fields = {"request": request, "key": str(uuid4())}
         self.post("tasks", 422, **fields)
         self.post(
             "tasks", 403, **fields, source=items["38"]["id"], sourceRevision=items["38"]["sourceRevision"]
@@ -141,7 +141,7 @@ class StudioDispatch(unittest.TestCase):
         fields.update(source=items["37"]["id"], sourceRevision=items["37"]["sourceRevision"])
         task = self.post("tasks", 201, **fields)
         self.assertEqual(self.post("tasks", 201, **fields)["metadata"]["uid"], task["metadata"]["uid"])
-        task = self.act(task, "reply", answer="Include zero samples.")
+        task = self.act(task, "reply", answer=answer)
         s = task["status"]
         req = s["suggestedRequirements"]
         self.act(task, "plan", 422, brief=s["brief"], requirements=dict(req, preferredAgent="other"))
@@ -400,15 +400,20 @@ class StudioDispatch(unittest.TestCase):
             self.assertEqual(revised["history"][0]["document"], old["document"])
             self.assertEqual(revised["history"][0]["reviews"], approved["reviews"])
             self.assertEqual(revised["state"], "draft")
-            self.assertEqual(self.post("memory/suggest", text="Edit metrics.py")["references"], [])
-            self.assertFalse(self.post("memory/suggest", text="Unrelated", selected=old["digest"])["references"])
+            self.assertEqual(revised["publishedDigest"], old["digest"])
+            refs = self.get("memory/references")
+            self.assertEqual([r["digest"] for r in refs], [old["digest"]])
+            self.assertEqual(self.post("memory/suggest", text="Edit metrics.py")["references"], refs)
+            self.assertEqual(
+                self.post("memory/suggest", text="Unrelated", selected=old["digest"])["references"], refs
+            )
             self.post("memory/save", 409, **fields)
             self.decide(old, expected=409)
-            self.assertEqual(self.get("memory/references"), [])
-            after = self.plan()
-            self.pin(after, old["digest"], 409)
+            after = self.pin(self.plan(), old["digest"])
             self.pin(after, revised["digest"], 409)
-            self.decide(revised)
+            self.assertEqual(self.decide(revised)["publishedDigest"], revised["digest"])
+            self.pin(after, old["digest"], 409)
+            self.decide(old, "withdraw", 409)
             self.pin(after, revised["digest"])
             self.decide(revised, "withdraw")
             self.assertEqual(self.get("memory/references"), [])
@@ -417,6 +422,74 @@ class StudioDispatch(unittest.TestCase):
             self.assertEqual(len(notes), 2)
             self.assertEqual(notes[0]["state"], "withdraw")
             self.assertEqual(len(notes[0]["reviews"]), 2)
+            self.assertIsNone(notes[0]["publishedDigest"])
+            self.assertEqual(self.get("memory/references"), [])
+
+    def test_restoration_requires_a_new_approval_and_keeps_intervening_history(self):
+        with self.studio():
+            source = self.finish(self.plan())
+            self.evaluate_fixture(source)
+            skill, fact = sorted(self.suggestions(), key=lambda row: row["document"]["kind"], reverse=True)
+            first = self.decide(fact)
+            doc = dict(
+                first["document"],
+                applies="Document zero counts in metrics.py.",
+                exception="Invoices and billing.",
+            )
+            second = self.post("memory/save", document=doc, previous=first["digest"], previousState="approve")
+            dismissed = self.decide(second, "dismiss")
+            self.assertEqual(dismissed["publishedDigest"], first["digest"])
+        with self.studio():
+            self.assertEqual(self.get("memory/references")[0]["digest"], first["digest"])
+            third = self.post(
+                "memory/save",
+                document=dict(doc, body="Report zero as a measured count."),
+                previous=second["digest"],
+                previousState="dismiss",
+            )
+            self.decide(third)
+            request = "Document zero counts in the metrics.py docstring."
+            preview = self.post("memory/suggest", text=request)
+            self.assertEqual([r["digest"] for r in preview["suggestions"]], [third["digest"]])
+            self.assertFalse(self.post("memory/suggest", text="Explain metrics.py billing.")["suggestions"])
+            task = self.plan(request, "The docstring distinguishes zero from missing samples.")
+            pinned = self.pin(task, third["digest"])
+            plan = pinned["status"]["plan"]
+            self.assertEqual(plan["memoryReference"]["body"], third["document"]["body"])
+            self.assertEqual(plan["components"], task["status"]["plan"]["components"])
+            self.assertEqual(plan["scopeSha256"], task["status"]["plan"]["scopeSha256"])
+            self.decide(third, "withdraw")
+            self.assertFalse(self.get("memory/references"))
+            fields = {"previous": third["digest"], "previousState": "withdraw", "document": first["document"]}
+            self.post("memory/save", 409, restore=skill["digest"], **fields)
+            self.post("memory/save", 409, restore=second["digest"], **fields)
+            restored = self.post("memory/save", restore=first["digest"], **fields)
+            self.assertEqual(restored["restoredFrom"], first["digest"])
+            self.assertEqual(restored["origin"], first["origin"])
+            self.assertEqual(restored["revision"], 4)
+            self.assertEqual(restored["state"], "draft")
+            self.assertIsNone(restored["publishedDigest"])
+            self.assertFalse(self.get("memory/references"))
+            self.assertEqual([r["state"] for r in restored["history"]], ["withdraw", "dismiss", "approve"])
+            self.assertEqual(
+                [r["digest"] for r in restored["history"]],
+                [third["digest"], second["digest"], first["digest"]],
+            )
+            self.pin(pinned, first["digest"], 409)
+            self.pin(pinned, restored["digest"], 409)
+            self.decide(restored)
+            self.assertEqual(self.get("memory/references")[0]["digest"], restored["digest"])
+            self.decide(restored, "withdraw")
+            again = self.post(
+                "memory/save",
+                restore=restored["digest"],
+                document=restored["document"],
+                previous=restored["digest"],
+                previousState="withdraw",
+            )
+            self.assertEqual(again["revision"], 5)
+            self.assertEqual(again["history"][0]["restoredFrom"], first["digest"])
+            self.assertFalse(self.get("memory/references"))
 
     def test_explicit_reuse_affects_the_follow_up_prompt_and_receipt_only(self):
         with self.studio():
@@ -466,17 +539,39 @@ class StudioDispatch(unittest.TestCase):
         self.scope.write_text(json.dumps(dict(json.loads(self.scope.read_text()), name="followup")))
         with self.studio():
             next_task = self.pin(self.plan(), entry["digest"])
+            draft = self.post(
+                "memory/save",
+                document=dict(entry["document"], body="Review this change."),
+                previous=entry["digest"],
+                previousState="approve",
+            )
             path = self.state / "runs" / task["metadata"]["name"] / "change.patch"
             original = path.read_bytes()
             path.write_bytes(b"changed")
             self.assertFalse(self.get("memory/references"))
             self.assertFalse(self.post("memory/suggest", text="Edit metrics.py")["references"])
-            self.assertFalse(self.post("memory/suggest", text="Unrelated", selected=entry["digest"])["references"])
+            self.assertFalse(
+                self.post("memory/suggest", text="Unrelated", selected=entry["digest"])["references"]
+            )
+            self.decide(draft, expected=409)
+            self.post(
+                "memory/save",
+                409,
+                document=entry["document"],
+                previous=draft["digest"],
+                previousState="draft",
+                restore=entry["digest"],
+            )
             self.act(next_task, "run", 409)
             path.write_bytes(original)
             self.before_response = lambda: self.decide(entry, "withdraw")
             self.act(next_task, "run", 409)
             self.assertFalse(self.post("memory/suggest", text="Edit metrics.py")["references"])
+            current = self.get("memory")[0]
+            self.assertEqual(current["digest"], draft["digest"])
+            self.assertEqual(current["state"], "draft")
+            self.assertIsNone(current["publishedDigest"])
+            self.assertEqual(current["history"][0]["state"], "withdraw")
             self.assertTrue(self.get("session")["codexRunEnabled"])
             self.execute.assert_called_once()
 
@@ -507,6 +602,31 @@ class StudioDispatch(unittest.TestCase):
             self.finish(self.plan())
         with self.studio():
             self.assertEqual(len(self.get("memory")), 1)
+
+    def test_upgrade_keeps_visible_approvals_without_reactivating_old_ones(self):
+        with self.studio():
+            source = self.finish(self.plan())
+            self.evaluate_fixture(source)
+            active, hidden = map(self.decide, self.suggestions())
+            draft = self.post(
+                "memory/save",
+                document=dict(hidden["document"], name="new-title"),
+                previous=hidden["digest"],
+                previousState="approve",
+            )
+            # Renaming a draft must leave the published ID and version reserved.
+            self.post("memory/save", 409, document=hidden["document"])
+            self.assertEqual(len(self.get("memory/references")), 2)
+        # Reconstruct a pre-upgrade store. Only the latest revision of each item was selectable.
+        with sqlite3.connect(self.state / "workspace.sqlite3") as db:
+            db.executescript(
+                "DROP TRIGGER pilot_publish; DROP TABLE pilot_publications; DROP TABLE pilot_restores;"
+            )
+        with self.studio():
+            self.assertEqual([r["digest"] for r in self.get("memory/references")], [active["digest"]])
+            self.assertIsNone(self.get("memory")[0]["publishedDigest"])
+            self.decide(hidden, "withdraw", 409)
+            self.assertEqual(self.decide(draft)["publishedDigest"], draft["digest"])
 
     def test_reference_suggestions_are_read_only_local_and_explicit(self):
         with self.studio(enabled=False) as session:

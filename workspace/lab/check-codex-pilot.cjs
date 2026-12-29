@@ -401,7 +401,7 @@ test('only an explicitly chosen reviewed revision travels from memory to the nex
     origin: { task: 'usage', agent: 'patch-author', test: 'test_usage', evidence: digest },
     document: { kind: 'Knowledge', name: 'fixture', version: '1.0.0', title: 'Count zeros', capability: '',
       applies: 'Measuring tokens.', body: 'A reported zero is present.', exception: 'Missing data.', source: 'Synthetic' },
-    blocked: 'Awaiting owner evaluation', history: [], reviews: [],
+    blocked: 'Awaiting owner evaluation', history: [], reviews: [], publishedDigest: null,
   }
   await page.route(origin + '/api/memory**', async route => {
     const req = route.request(), key = new URL(req.url()).pathname
@@ -422,6 +422,7 @@ test('only an explicitly chosen reviewed revision travels from memory to the nex
       assert.equal(key, '/api/memory/decision')
       assert.deepEqual(body, { digest: row.digest, action: 'approve' })
       row.state = body.action
+      row.publishedDigest = row.digest
     }
     return route.fulfill({ json: row })
   })
@@ -465,6 +466,110 @@ test('only an explicitly chosen reviewed revision travels from memory to the nex
   await button('Rebuild configuration').waitFor()
   assert.equal(posts.at(-1).body.referenceDigest, row.digest)
   assert.equal(posts.length, 1)
+})
+
+test('compare an existing item from the same check and preserve edits across a concurrent revision', async t => {
+  const { page, state, posts, button } = await studio(t, detail('Succeeded', 5))
+  Object.assign(state.session, { proposeCases: true, localMemory: true })
+  const proposal = {
+    item: 'suggestion', revision: 1, digest: '1'.repeat(64), state: 'draft', author: 'Receipt check',
+    created: '2026-12-23T12:00:00Z', history: [], reviews: [], publishedDigest: null,
+    origin: { task: 'usage', file: 'metrics.py', test: 'test_usage' },
+    document: { kind: 'Knowledge', name: 'proposal', title: 'Zero counts', version: '1.0.0', capability: '',
+      applies: 'Usage reporting.', body: 'Keep zeros.', exception: 'Billing.', source: 'Receipt' },
+  }
+  const existing = {
+    ...proposal, item: 'existing', digest: '2'.repeat(64), state: 'approve', publishedDigest: '2'.repeat(64),
+    origin: { ...proposal.origin, task: 'older' },
+    document: { ...proposal.document, name: 'previous', title: 'Earlier finding', exception: 'Invoices.' },
+  }
+  await page.route(origin + '/api/memory**', route => {
+    assert.equal(route.request().method(), 'GET')
+    return route.fulfill({ json: [proposal, existing] })
+  })
+  await page.goto(origin + '/#/curation')
+  await page.reload()
+  await page.getByText('Compare an existing item from this check').click()
+  await page.getByText('Exception · Invoices.').waitFor()
+  await button('Open existing item').click()
+  await button('Edit draft').click()
+  const editor = page.getByLabel('What should the team know?')
+  await editor.fill('Local unsaved change.')
+  const previous = structuredClone(existing)
+  Object.assign(existing, { revision: 2, history: [previous], digest: '3'.repeat(64), state: 'draft',
+    document: { ...existing.document, body: 'Other saved change.' } })
+  await button('Refresh').click()
+  await page.getByText('A newer revision was saved elsewhere.', { exact: false }).waitFor()
+  await page.getByText('Published locally · R1 · Available for selection').waitFor()
+  assert.equal(await editor.inputValue(), 'Local unsaved change.')
+  await button('Preview draft').click()
+  assert.ok(await button('Save new revision').isDisabled())
+  await button('Discard edits and load latest').click()
+  assert.match(await page.getByLabel('Draft preview').innerText(), /Other saved change/)
+  assert.equal(posts.length, 0)
+})
+
+test('withdraw the published revision with a draft open and restore only into a new draft', async t => {
+  const { page, state, posts, button } = await studio(t, detail('Succeeded', 5))
+  Object.assign(state.session, { proposeCases: true, localMemory: true })
+  const published = {
+    revision: 1, digest: '1'.repeat(64), state: 'approve', author: 'operator', created: '2026-12-23T12:00:00Z',
+    document: { kind: 'Knowledge', name: 'fixture', version: '1.0.0', title: 'Count zeros', capability: '',
+      applies: 'Measuring tokens.', body: 'Keep measured zeros.', exception: 'Billing.', source: 'Synthetic' },
+    reviews: [{ action: 'approve', actor: 'operator', created: '2026-12-23T12:00:00Z' }],
+  }
+  const latest = {
+    ...published, revision: 2, digest: '2'.repeat(64), state: 'draft', reviews: [],
+    document: { ...published.document, body: 'Keep measured zeros and identify missing values.' },
+  }
+  const row = { ...latest, item: 'example', publishedDigest: published.digest, history: [published] }
+  const writes = []
+  await page.route(origin + '/api/memory**', async route => {
+    const req = route.request(), key = new URL(req.url()).pathname
+    if (req.method() === 'GET') return route.fulfill({ json: key === '/api/memory' ? [row] : [] })
+    const body = req.postDataJSON()
+    writes.push(body)
+    if (key === '/api/memory/decision') {
+      assert.deepEqual(body, { digest: published.digest, action: 'withdraw' })
+      published.state = 'withdraw'
+      published.reviews.push({ action: 'withdraw', actor: 'operator', created: '2026-12-24T12:00:00Z' })
+      row.publishedDigest = null
+    } else {
+      assert.equal(key, '/api/memory/save')
+      assert.deepEqual(body, {
+        previous: latest.digest, previousState: 'draft', restore: published.digest, document: published.document,
+      })
+      Object.assign(row, { revision: 3, digest: '3'.repeat(64), document: body.document,
+        history: [latest, published], restoredFrom: published.digest })
+    }
+    return route.fulfill({ json: row })
+  })
+  await page.goto(origin + '/#/curation')
+  await page.reload()
+  await page.getByText('Published locally · R1 · Available for selection').waitFor()
+  await page.getByText('Latest revision 2 · Pending review').waitFor()
+  await page.getByText('Compare published R1 with R2').click()
+  assert.match(await page.locator('.comparison').innerText(), /Published · Keep measured zeros\./)
+  for (const width of [320, 390, 1366]) await layout(page, width, 'draft-with-publication')
+  await button('Edit draft').click()
+  const editor = page.getByLabel('What should the team know?')
+  await editor.fill('A draft in progress.')
+  await button('Withdraw revision').click()
+  await button('Confirm withdrawal').click()
+  await page.getByText('No revision published locally').waitFor()
+  assert.equal(await editor.inputValue(), 'A draft in progress.')
+  await editor.fill(latest.document.body)
+  await button('Preview draft').click()
+  await page.getByText('Provenance & review history').click()
+  await page.getByText('Revision 1 · Withdrawn · operator').click()
+  await button('Restore R1 as draft').click()
+  await page.getByText('Latest revision 3 · Pending review').waitFor()
+  await page.getByText('Restored from R1').waitFor()
+  await page.getByText('Revision 2 · Pending review · operator').waitFor()
+  await button('Approve for local use').waitFor()
+  assert.equal(await button('Withdraw revision').count(), 0)
+  assert.equal(writes.length, 2)
+  assert.equal(posts.length, 0)
 })
 
 test('memory explains suggestions in the conversation and outcome without writing the brief', async t => {
