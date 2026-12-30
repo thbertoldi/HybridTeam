@@ -211,5 +211,15 @@ def delivery_inputs(task, matched):
         )
     if source == "project":
         rows.extend(project_reads(plan, run, req.get("record")))
-    rows.extend(_source_file_inputs(plan, run))
+    origin = plan.get("origin")
+    revision = origin.get("revision") if isinstance(origin, dict) else None
+    linked = (
+        ann.get("hybridteam.local/source")
+        and _valid_hex(revision, 64)
+        and revision == ann.get("hybridteam.local/source-revision")
+    )
+    for row in _source_file_inputs(plan, run):
+        if linked and row["role"] == "sent":
+            row["sourceFile"] = {"path": row["label"], "commit": plan["baseCommit"]}
+        rows.append(row)
     return rows
