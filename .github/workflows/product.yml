@@ -56,6 +56,30 @@ jobs:
           sudo apt-get install -y --no-install-recommends bubblewrap
           bash tools/ci-tools.sh "$RUNNER_TEMP/tools"
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Verify the networkless test sandbox on the hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe=(--unshare-all --new-session --die-with-parent --cap-drop ALL
+            --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64
+            --dev /dev --proc /proc --clearenv /usr/bin/python3 -I -B -S -c
+            'import os, socket, unittest; assert not os.path.exists("/home") and all(n == "lo" for _, n in socket.if_nameindex())')
+          if ! /usr/bin/bwrap "${probe[@]}"; then
+            # Ubuntu 24.04 restricts user namespaces. Grant only the root-owned
+            # test launcher on this disposable runner, keeping host policy intact.
+            test "${{ runner.environment }}" = github-hosted
+            test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+            sudo install -D -m 0755 /usr/bin/bwrap /opt/cth-tests/bwrap
+            sudo apparmor_parser -a <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          /opt/cth-tests/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            /opt/cth-tests/bwrap "${probe[@]}"
+            echo /opt/cth-tests >> "$GITHUB_PATH"
+          fi
       - name: Install locked dependencies and browser
         run: |
           uv sync --directory workspace --locked --no-build --extra s3
