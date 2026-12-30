@@ -42,6 +42,10 @@ done
 
 Review the package names, versions and hashes before replacing each `.sha256` file with its `.new` candidate. Rebuild and scan both architectures. If a pinned package leaves the repository index, refresh the pins or restore it from a trusted mirror.
 
+## Import a verified distribution
+
+[Verify the provenance and checksums](../../docs/supply-chain.md#verify-a-download) before loading the image. Run `docker load --input clear-to-humans-retrieval-linux-amd64.tar.gz` and compare the loaded image's local Docker ID with `RETRIEVAL_IMAGE_ID`. An operator with publish permission can tag the loaded image for the project registry and push it there. Record the manifest digest returned by that registry. Use the complete registry reference with this manifest digest in the chart. The local Docker ID identifies the image configuration and does not supply a registry reference.
+
 ## Configure one project
 
 Use an existing namespace and a project-specific Secret with a `token` key containing 32–512 printable ASCII characters without whitespace. Supply its name in `existingSecret`. Set `RETRIEVAL_IMAGE` to the full registry reference with an approved `@sha256:` digest. The chart is disabled by default.

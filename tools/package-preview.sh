@@ -3,12 +3,17 @@
 set -euo pipefail
 
 with_studio=false
-if [[ ${1-} == --with-studio ]]; then
+kind=local-preview
+if [[ ${1-} == --distribution ]]; then
+    kind=distribution
+    with_studio=true
+    shift
+elif [[ ${1-} == --with-studio ]]; then
     with_studio=true
     shift
 fi
 if [[ $# != 1 || -z $1 || $1 == --* ]]; then
-    echo "Usage: $0 [--with-studio] NEW_OUTPUT_DIRECTORY" >&2
+    echo "Usage: $0 [--with-studio|--distribution] NEW_OUTPUT_DIRECTORY" >&2
     exit 2
 fi
 out=$1
@@ -30,8 +35,12 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 stage=$tmp/packages
 mkdir "$stage"
+paths=(.)
+if [[ $kind == distribution ]]; then
+    paths+=(':(exclude)deploy/ai-factory/releases/*.tgz')
+fi
 git -C "$root" archive --format=tar.gz --prefix="$name/" \
-    --output="$stage/$name.tar.gz" "$revision"
+    --output="$stage/$name.tar.gz" "$revision" -- "${paths[@]}"
 tar -xzf "$stage/$name.tar.gz" -C "$tmp"
 src=$tmp/$name
 cp "$src/LICENSE" "$stage/"
@@ -47,12 +56,16 @@ for component in catalog rancher liz; do
     fi
     "$helm" package "$chart" --destination "$stage"
 done
+if [[ $kind == distribution ]]; then
+    "$helm" lint --strict "$src/deploy/retrieval/chart"
+    "$helm" package "$src/deploy/retrieval/chart" --destination "$stage"
+fi
 for archive in "$stage"/*.tgz; do
     "$helm" show chart "$archive" >/dev/null
 done
 if "$with_studio"; then
     python=$(uv --no-config python find --offline 3.12)
-    "$python" -ISB "$src/packaging/studio/build.py" "$stage"
+    "$python" -ISB "$src/packaging/studio/build.py" "$stage" "$kind"
     mkdir "$tmp/check"
     tar -xzf "$stage"/hybridteam-studio-*.tar.gz -C "$tmp/check"
     launchers=("$tmp/check"/hybridteam-studio-*/studio)

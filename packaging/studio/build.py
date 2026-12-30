@@ -9,8 +9,9 @@ import subprocess
 import sys
 import sysconfig
 import tarfile
-import tomllib
 from pathlib import Path
+
+import tomllib
 
 
 def version(*command):
@@ -35,7 +36,7 @@ def archive(folder, destination):
                     tar.addfile(entry, stream)
 
 
-def build(stage):
+def build(stage, kind="local-preview"):
     revision = (stage / "REVISION").read_text().strip()
     src = stage.parent / f"HybridTeam-{revision[:12]}"
     workspace = src / "workspace"
@@ -127,7 +128,7 @@ def build(stage):
         charts[f"{prefix}-{component}"] = {"version": chart_version, "archive": chart.name}
     output = stage / (bundle.name + ".tar.gz")
     metadata = {
-        "kind": "local-preview",
+        "kind": kind,
         "revision": revision,
         "charts": charts,
         "studio": {
@@ -166,4 +167,4 @@ def build(stage):
 if __name__ == "__main__":
     if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12):
         sys.exit("The Studio preview builder requires CPython 3.12.")
-    build(Path(sys.argv[1]).resolve())
+    build(Path(sys.argv[1]).resolve(), sys.argv[2] if len(sys.argv) > 2 else "local-preview")

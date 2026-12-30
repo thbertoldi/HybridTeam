@@ -85,6 +85,8 @@ jobs:
           uv sync --directory workspace --locked --no-build --extra s3
           npm --prefix workspace/ui ci --ignore-scripts --no-audit --no-fund
           npm --prefix tests/rancher-ui ci --ignore-scripts --no-audit --no-fund
+          npm --prefix workspace/ui audit signatures --ignore-scripts
+          npm --prefix tests/rancher-ui audit signatures --ignore-scripts
           tests/rancher-ui/node_modules/.bin/playwright install chromium
       - name: Test the API, controllers and browser interfaces
         run: bash tools/ci-test.sh
