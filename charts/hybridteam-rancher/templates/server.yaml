@@ -14,9 +14,9 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
-        runAsUser: 101
-        runAsGroup: 101
-        fsGroup: 101
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: assets
@@ -30,7 +30,7 @@ spec:
               cp /bundle/package.json /bundle/*.js "$base/$version/plugin/"
               (cd "$base/$version" && find plugin -type f | sort > files.txt)
               tar -czf "$base/$version.tgz" -C "$base" "$version"
-              exec nginx -c /bundle/nginx.conf -g 'daemon off;'
+              exec nginx -e stderr -c /bundle/nginx.conf -g 'daemon off;'
           ports: [{name: http, containerPort: 8080}]
           readinessProbe: {httpGet: {path: /plugin/hybridteam/{{ .Chart.AppVersion }}/plugin/package.json, port: http}}
           resources:

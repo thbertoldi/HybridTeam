@@ -1,5 +1,6 @@
-# Upstream unprivileged nginx, pinned by its multi-architecture image index.
-image: ghcr.io/nginx/nginx-unprivileged@sha256:00dd7b9d89a7683b2681184cbaa9535aa98d93d3a138ddd9ad323a16f000e35c
+# Chainguard nginx:latest-dev, pinned by multi-architecture index.
+# The startup script needs a shell and tar to package the rendered plugin.
+image: cgr.dev/chainguard/nginx@sha256:946a0b4c634b08f45badbb6992dcad47912c84508edabdcdfaebcad0452495cb
 
 # Set all three fields to offer the standalone app in one Rancher project namespace.
 workspace:

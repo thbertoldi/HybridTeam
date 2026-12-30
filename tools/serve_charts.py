@@ -1,8 +1,10 @@
 """Render a cluster-internal Helm repository for the HybridTeam pilot."""
 
+import argparse
 import base64
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -10,15 +12,22 @@ from pathlib import Path
 
 import yaml
 
-
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "hybridteam-charts"
 
 
-def resources(directory, catalog_chart=None, helm="helm"):
+def resources(directory, catalog_chart=None, helm="helm", *, legacy_catalogs=()):
+    if any(directory.iterdir()):
+        raise ValueError("Use an empty directory to avoid publishing stale charts")
     charts = ROOT / "charts"
-    # Previous Blueprint versions still resolve the chart named in their spec.
-    for archive in (ROOT / "deploy" / "ai-factory" / "releases").glob("*.tgz"):
+    # Older Blueprints may need an explicit migration path. Never advertise the
+    # entire unscanned archive to new projects.
+    for version in legacy_catalogs:
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+            raise ValueError("Use a legacy catalog version such as 0.3.8")
+        archive = ROOT / "deploy" / "ai-factory" / "releases" / f"hybridteam-catalog-{version}.tgz"
+        if archive.is_symlink() or not archive.is_file():
+            raise ValueError(f"Legacy catalog {version} is unavailable. Use the full Git checkout for migration.")
         shutil.copyfile(archive, directory / archive.name)
     for chart in (catalog_chart or charts / "hybridteam-catalog", charts / "hybridteam-rancher"):
         subprocess.run([helm, "package", str(chart), "-d", str(directory)], check=True, stdout=subprocess.DEVNULL)
@@ -32,20 +41,37 @@ def resources(directory, catalog_chart=None, helm="helm"):
     image = yaml.safe_load((charts / "hybridteam-rancher" / "values.yaml").read_text())["image"]
     container = {
         "name": "repository", "image": image,
-        "command": ["nginx", "-g", "daemon off;"],
+        # Keep one worker within the memory limit regardless of node CPU count.
+        "command": ["/bin/sh", "-ec"],
+        "args": [(
+            "cat > /run/nginx.conf <<'EOF'\n"
+            "worker_processes 1;\n"
+            "error_log stderr;\n"
+            "events { worker_connections 128; }\n"
+            "http {\n"
+            "    access_log /dev/stdout;\n"
+            "    default_type application/octet-stream;\n"
+            "    server { listen 8080; root /usr/share/nginx/html; }\n"
+            "}\n"
+            "EOF\n"
+            "exec nginx -e stderr -c /run/nginx.conf -g 'daemon off;'"
+        )],
         "ports": [{"name": "http", "containerPort": 8080}],
         "readinessProbe": {"httpGet": {"path": "/index.yaml", "port": "http"}},
         "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
         "resources": {"requests": {"cpu": "5m", "memory": "8Mi"}, "limits": {"memory": "32Mi"}},
         "volumeMounts": [{"name": "charts", "mountPath": "/usr/share/nginx/html", "readOnly": True},
-                         {"name": "tmp", "mountPath": "/tmp"}],
+                         {"name": "run", "mountPath": "/run"},
+                         {"name": "tmp", "mountPath": "/var/lib/nginx/tmp"}],
     }
     pod = {
         "automountServiceAccountToken": False,
-        "securityContext": {"runAsNonRoot": True, "runAsUser": 101, "runAsGroup": 101, "fsGroup": 101,
+        "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532,
                             "seccompProfile": {"type": "RuntimeDefault"}},
         "containers": [container],
-        "volumes": [{"name": "charts", "configMap": {"name": NAME}}, {"name": "tmp", "emptyDir": {"sizeLimit": "8Mi"}}],
+        "volumes": [{"name": "charts", "configMap": {"name": NAME}},
+                    {"name": "run", "emptyDir": {"sizeLimit": "1Mi"}},
+                    {"name": "tmp", "emptyDir": {"sizeLimit": "8Mi"}}],
     }
     return [
         {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": NAME}},
@@ -59,5 +85,10 @@ def resources(directory, catalog_chart=None, helm="helm"):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--legacy-catalog", action="append", default=[], metavar="VERSION",
+                        help="Include one historical catalog from Git for migration. Repeat for each required version.")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        print(json.dumps({"apiVersion": "v1", "kind": "List", "items": resources(Path(tmp))}, indent=2))
+        items = resources(Path(tmp), legacy_catalogs=args.legacy_catalog)
+        print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}, indent=2))

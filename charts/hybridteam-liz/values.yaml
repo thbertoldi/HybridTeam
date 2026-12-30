@@ -1,8 +1,8 @@
 # Install in the Liz namespace on the Rancher management cluster, with the release name
 # hybridteam-liz, so the MCP URL is https://hybridteam-liz.cattle-ai-agent-system.svc/mcp.
 
-# The pinned upstream Python image also used by hybridteam-catalog. The bridge uses only its standard library.
-image: docker.io/library/python@sha256:f78d4aeebc7903c6a445e7480e2d765dc0f67e6d235564e66f1f556172e60612
+# Chainguard Python 3.15.3 for linux/amd64 and linux/arm64, shared with hybridteam-catalog.
+image: cgr.dev/chainguard/python@sha256:07604424bf6426df2ad2f71f054ffa896a2a3a5a030a90cbcb6e79d1ae787b86
 
 # Trusted Rancher API that authenticates the R_token Liz forwards for the signed-in user.
 rancher:

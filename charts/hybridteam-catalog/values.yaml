@@ -14,7 +14,8 @@ workflow:
   # Scoped Kubernetes usernames allowed to submit and evaluate their own tasks.
   # A project administrator can also bind the project Role to a Rancher group.
   users: []
-  image: docker.io/library/python@sha256:f78d4aeebc7903c6a445e7480e2d765dc0f67e6d235564e66f1f556172e60612
+  # Chainguard Python 3.15.3 for linux/amd64 and linux/arm64, shared with hybridteam-liz.
+  image: cgr.dev/chainguard/python@sha256:07604424bf6426df2ad2f71f054ffa896a2a3a5a030a90cbcb6e79d1ae787b86
   ollamaURL: http://hybridteam-ollama.kagent.svc.cluster.local:11435
   # kagent egress policies identify model API destinations by DNS name.
   compatibleAPIBase: http://hybridteam-ollama.kagent.svc.cluster.local:11435/v1

@@ -41,7 +41,7 @@ SCHEMAS = {
     "blueprintcatalogs": "188e6e280d3d5694563b6aa0c489c6fe3abfc50fe0d43cd6da526b1868be844c",
 }
 EXPECTED = {
-    "hybridteam-catalog": "0.3.8",
+    "hybridteam-catalog": "0.3.9",
     "kagent": "1.0.1",
     "kagent-crds": "1.0.1",
     "substrate": "1.0.0",
@@ -152,7 +152,12 @@ def chart_ref(repo_url, chart_name):
 
 def find_catalog_chart(args, version=None):
     if version is not None and version != EXPECTED["hybridteam-catalog"]:
-        return AI_FACTORY / "releases" / f"hybridteam-catalog-{version}.tgz"
+        releases = AI_FACTORY / "releases"
+        # Only the distribution omits the archive directory. A missing package
+        # in a checkout or a partial archive set must still block validation.
+        if not releases.exists() and not (ROOT / ".git").exists():
+            return None
+        return releases / f"hybridteam-catalog-{version}.tgz"
     if args.catalog_chart:
         return Path(args.catalog_chart).expanduser().resolve()
     return ROOT / "charts" / "hybridteam-catalog"
@@ -240,6 +245,9 @@ def validate_pins(repos, args):
                 repo, chart, version = key
                 if repo == "hybridteam-catalog":
                     catalog = find_catalog_chart(args, version)
+                    if catalog is None:
+                        print(f"SKIP: historical {chart} {version} pin omitted from distribution")
+                        continue
                     if not catalog.exists():
                         block(f"catalog chart missing at {catalog}")
                         continue
@@ -269,6 +277,9 @@ def render_component(component, repos, args):
 
     if component["chartRepo"] == "hybridteam-catalog":
         catalog = find_catalog_chart(args, version)
+        if catalog is None:
+            print(f"SKIP: historical {chart} {version} render omitted from distribution")
+            return
         if not catalog.exists():
             block(f"{chart}: catalog chart missing at {catalog}")
             return
