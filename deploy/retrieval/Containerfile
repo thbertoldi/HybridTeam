@@ -1,14 +1,38 @@
-FROM docker.io/library/python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
+FROM cgr.dev/chainguard/wolfi-base@sha256:046a67617955321254c25dcffa15f1e0d237249e244286edebf0e3a4ea526a22 AS wolfi
 
+# Resolve exact versions against the signed index. Verify the entire cache before
+# installing offline, including any dependencies the resolver added.
+COPY deploy/retrieval/wolfi-*.sha256 /pins/
+RUN set -eu; \
+    lock="/pins/wolfi-$(apk --print-arch).sha256"; \
+    packages=$(sed -E 's/^.*  (.*)-([^-]+-r[0-9]+)\.[[:xdigit:]]+\.apk$/\1=\2/' "$lock"); \
+    mkdir -p /rootfs/etc/apk/cache; \
+    cp -r /etc/apk/keys /etc/apk/repositories /rootfs/etc/apk/; \
+    apk --root /rootfs --initdb add; \
+    apk --root /rootfs cache download $packages; \
+    (cd /rootfs/etc/apk/cache && sha256sum *.apk) | diff -u "$lock" -; \
+    apk --root /rootfs --no-network --no-commit-hooks add $packages; \
+    mv /rootfs/etc/apk/cache /packages; \
+    chroot /rootfs /usr/bin/ldconfig
+
+# The root has no shell for Wolfi's ldconfig hook, so it runs explicitly above.
+FROM scratch AS runtime
+COPY --from=wolfi /rootfs/ /
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+
+FROM runtime AS wheels
+COPY deploy/retrieval/requirements.lock /
+RUN ["/usr/bin/python", "-m", "venv", "/bootstrap"]
+RUN ["/bootstrap/bin/python", "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--no-compile", "--only-binary=:all:", "--require-hashes", "--target", "/deps", "-r", "/requirements.lock"]
+ENV PYTHONPATH=/deps
+RUN ["/bootstrap/bin/python", "-m", "pip", "check"]
+
+FROM runtime
 WORKDIR /app
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-    HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \
+ENV HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \
     TOKENIZERS_PARALLELISM=false OPENBLAS_NUM_THREADS=1
 
-COPY deploy/retrieval/requirements.lock /app/
-RUN python -m pip install --disable-pip-version-check --no-cache-dir --no-compile \
-        --only-binary=:all: --require-hashes -r requirements.lock && python -m pip check
-
+COPY --from=wheels /deps/ /usr/lib/python3.12/site-packages/
 COPY workspace/hybridteam_workspace/__init__.py \
      workspace/hybridteam_workspace/retrieval.py \
      workspace/hybridteam_workspace/retrieval_encoder.py \

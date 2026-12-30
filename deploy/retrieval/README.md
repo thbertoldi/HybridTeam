@@ -4,12 +4,43 @@ The optional [chart](chart/values.yaml) runs the [search API](../../workspace/hy
 
 ## Build and check
 
-From the repository root, build the Python 3.12 image and render the chart tests with Helm and PyYAML. Only the build fetches packages. The image contains the service and its pinned dependencies. Model files stay outside it.
+From the repository root, verify the pinned Wolfi image index with Cosign, build for the host architecture (`linux/amd64` or `linux/arm64`) and scan the result with Trivy. The chart tests require Helm and PyYAML.
 
 ```sh
+set -eu
+base=$(awk '$1 == "FROM" {print $2; exit}' deploy/retrieval/Containerfile)
+cosign verify --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+  --certificate-identity=https://github.com/chainguard-images/images/.github/workflows/release.yaml@refs/heads/main "$base"
 docker build -f deploy/retrieval/Containerfile -t hybridteam-retrieval:local .
+docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --entrypoint /usr/bin/python hybridteam-retrieval:local \
+  -c 'import onnxruntime, tokenizers, hybridteam_workspace.retrieval_service'
+trivy image --image-src docker --ignorefile /dev/null --scanners vuln,secret \
+  --detection-priority comprehensive --exit-code 1 hybridteam-retrieval:local
 python3 -B deploy/retrieval/test_chart.py
 ```
+
+The build checks Wolfi's signed repository index and the SHA-256 of every APK before offline installation. It installs only hashed Python 3.12 wheels from [requirements.lock](requirements.lock). The final image keeps the APK database and Python package metadata. It has no shell or installed package manager. Python's bundled pip wheel remains available to scanners. Model files stay outside the image.
+
+### Refresh the operating system pins
+
+After changing the Wolfi index digest, repeat the Cosign check above. Generate candidate locks from that verified `$base` for both architectures. The following command only downloads packages into disposable containers.
+
+```sh
+for arch in x86_64 aarch64; do
+  docker run --rm "$base" sh -ec '
+    mkdir -p /rootfs/etc/apk/cache
+    cp -r /etc/apk/keys /etc/apk/repositories /rootfs/etc/apk/
+    apk --root /rootfs --arch "$1" --initdb add >&2
+    apk --root /rootfs --arch "$1" cache download \
+      wolfi-baselayout ca-certificates-bundle python-3.12 libstdc++ >&2
+    cd /rootfs/etc/apk/cache
+    sha256sum *.apk
+  ' sh "$arch" > "deploy/retrieval/wolfi-$arch.sha256.new"
+done
+```
+
+Review the package names, versions and hashes before replacing each `.sha256` file with its `.new` candidate. Rebuild and scan both architectures. If a pinned package leaves the repository index, refresh the pins or restore it from a trusted mirror.
 
 ## Configure one project
 

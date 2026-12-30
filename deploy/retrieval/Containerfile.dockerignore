@@ -1,5 +1,6 @@
 **
 !deploy/retrieval/requirements.lock
+!deploy/retrieval/wolfi-*.sha256
 !workspace/hybridteam_workspace/__init__.py
 !workspace/hybridteam_workspace/retrieval.py
 !workspace/hybridteam_workspace/retrieval_encoder.py

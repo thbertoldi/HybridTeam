@@ -1,10 +1,12 @@
 {
   "name": "hybridteam-rancher-ui-tests",
   "private": true,
-  "scripts": { "test": "node --test *.test.cjs" },
+  "scripts": {
+    "test": "node --test *.test.cjs"
+  },
   "devDependencies": {
     "playwright": "1.65.1",
-    "vue": "3.5.18",
+    "vue": "3.5.47",
     "vue-router": "4.5.1",
     "yaml": "2.8.4"
   }
