@@ -45,6 +45,32 @@ class ReviewExpectations(unittest.TestCase):
         task["status"]["plan"] = {"agent": "codex-patch-author", "requiredCapabilities": ["code.revise"]}
         self.assertEqual(profiles.contract_preview(task), pre)
 
+    def test_scope_hints_use_requested_results_and_never_claim_a_run_or_a_grant(self):
+        task = {"status": {"reviewType": "change"}, "spec": {}}
+        mixed = "Review the API and write a migration guide."
+        brief = {"outcome": "Correct the label and its translations.", "acceptance": "Check EN.\nCheck PT.",
+                 "context": mixed + " Hand off to another team after the contract is approved."}
+        view = profiles.contract_preview(task, brief)
+        self.assertEqual(view["scope"], {"outcomes": [], "boundaries": []})
+        self.assertEqual([c["expected"] for c in view["criteria"]], [["patch", "test"]] * 2)
+        self.assertEqual(task, {"status": {"reviewType": "change"}, "spec": {}})
+        self.assertNotIn("scope", profiles.contract_preview(task, brief, report=True))
+        for outcome in (mixed, "Revise a API e escreva um guia de migração."):
+            preview = profiles.contract_preview(task, {"outcome": outcome, "acceptance": "Check both."})
+            self.assertEqual(preview["scope"], {"outcomes": ["API review", "Migration guide"], "boundaries": []})
+
+    def test_only_explicit_boundaries_warrant_a_handoff_question(self):
+        task = {"spec": {}, "status": {"classification": "document"}}
+        for outcome in ("Hand off to another team after the contract is approved.",
+                        "Repasse para outra equipe após a aprovação do contrato."):
+            preview = profiles.contract_preview(task, {"outcome": outcome})
+            self.assertEqual(preview["scope"], {"outcomes": [], "boundaries": ["dependency", "handoff"]})
+        for outcome in ("First update the title. Then correct the labels.", "Propose a small fix.",
+                        "Do not hand off to another team.", "If necessary, hand off to another team.",
+                        "Não repasse para outra equipe.", "Revise a API e, se necessário, escreva um guia de migração."):
+            with self.subTest(outcome=outcome):
+                self.assertNotIn("scope", profiles.contract_preview(task, {"outcome": outcome}))
+
     def test_exact_unique_passages_are_reading_aids_never_inferred_from_order(self):
         from hybridteam_workspace.evidence import document_passages
         criteria = [{"id": "C1"}, {"id": "C2"}]

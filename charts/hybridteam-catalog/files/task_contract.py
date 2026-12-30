@@ -3,6 +3,7 @@
 import re
 
 from planner import filled
+from task_granularity import INDIRECT, proposed_parts
 
 # Definitions match the confirmed outcome and capability fit. A required run
 # can also be stated in acceptance or constraints. Materials are always data.
@@ -109,67 +110,6 @@ RUN = re.compile(
     r"\b(?:run|re-?run|executar?|execute|executem|rodar?|rode|rodem)\s+"
     r"(?:(?:the|these|all|our|os|as|todos|estes|esses|unit|integration|regression|automated|existing)\s+){0,5}"
     r"(?:(?P<tests>tests?|testes?|suite|suíte|pytest)|(?P<examples>examples?|exemplos?)|them|os mesmos)\b", re.IGNORECASE)
-INDIRECT = re.compile(
-    r"\b(?:not|never|without|don't|avoid|how to|steps to|instructions to|command to|example of|can|may|"
-    r"não|nunca|sem|evite|como|passos para|instruções para|comando para|pode)\b", re.IGNORECASE)
-
-
-# Only the specialized outputs requested by the fit can be parts. Selecting a
-# supporting skill (including evidence preparation) never creates a deliverable.
-DELIVERABLES = {
-    "code.review": "Code review",
-    "code.revise": "Proposed code change",
-    "design.compare": "Design comparison",
-    "docs.write": "Technical documentation",
-    "tests.design": "Proposed tests",
-}
-WRITE = r"write|draft|create|prepare|escreva|escrever|redija|elabore|crie"
-REVIEW = r"review|audit|inspect|revise|revisar|avalie|analise"
-ARTICLE = r"(?:(?:a|an|the|o|os|as|um|uma)\s+)?"
-CONDITIONAL = re.compile(r"\b(?:if|unless|or|optional(?:ly)?|maybe|se|caso|ou|opcional(?:mente)?|talvez)\b",
-                         re.IGNORECASE)
-
-
-def request_pattern(action, target):
-    return re.compile(rf"(?:{action})\s+{ARTICLE}(?:{target})\b", re.IGNORECASE)
-
-
-# Match a direct request at the start of a separate clause. A topic or
-# capability label on its own cannot establish a distinct output.
-OUTPUT_REQUESTS = [
-    ("code.review", "API review", request_pattern(REVIEW, r"(?:contrato da )?(?:apis?|openapi|endpoints?|http contract)")),
-    ("code.review", None, request_pattern(REVIEW, r"code|change|patch|diff|código|alteração")),
-    ("code.revise", None, request_pattern(WRITE + r"|propose|proponha", r"patch|fix|correção|alteração de código")),
-    ("design.compare", None, request_pattern(r"compare|comparar", r"designs?|architectures?|arquiteturas?|alternativas de design")),
-    ("docs.write", "Migration guide", request_pattern(WRITE, r"migration guide|guia de migração")),
-    ("docs.write", None, request_pattern(WRITE, r"documentation|docs|readme|documentação")),
-    ("tests.design", None, request_pattern(WRITE + r"|design|propose|proponha|propor|sugira",
-                                          r"(?:regression |unit )?(?:tests?|testes?)")),
-]
-
-
-def proposed_parts(objective, capabilities):
-    """Describe possible outputs of this single plan without assigning criteria or execution."""
-    outputs = [cap for cap in DELIVERABLES if cap in capabilities]
-    if len(outputs) < 2:
-        return []
-    explicit = {}
-    for sentence in re.split(r"[.;!?\n]", objective):
-        if INDIRECT.search(sentence) or CONDITIONAL.search(sentence):
-            continue
-        for clause in re.split(r",|\b(?:and|then|e|depois)\b", sentence, flags=re.IGNORECASE):
-            for cap, title, pattern in OUTPUT_REQUESTS:
-                if cap in outputs and pattern.match(clause.strip()):
-                    explicit.setdefault(cap, title or DELIVERABLES[cap])
-                    break
-    # Multiple capabilities may support a single artifact. Only independent
-    # requests justify a split, and even those remain a proposal for review.
-    return [
-        {"id": "part-" + cap.replace(".", "-"), "capability": cap,
-         "deliverable": explicit.get(cap, DELIVERABLES[cap]),
-         "state": "proposed" if len(explicit) >= 2 and cap in explicit else "needs-confirmation"}
-        for cap in dict.fromkeys([*explicit, *outputs])
-    ]
 
 
 def requested_run(brief):

@@ -76,6 +76,48 @@ class TaskBreakdownTest(unittest.TestCase):
         self.assertTrue(contract["gaps"])
         self.assertEqual([i["capability"] for i in contract["workItems"]], CAPABILITIES)
 
+    def test_edits_and_verification_share_one_result(self):
+        caps = ["code.revise", "tests.design", "evidence.prepare"]
+        for outcome in ("Propose a patch and write regression tests.",
+                        "Proponha uma correção e escreva testes de regressão.",
+                        "Write a fix and propose tests as a single change.",
+                        "Proponha uma correção e escreva testes em uma única entrega."):
+            with self.subTest(outcome=outcome):
+                contract = self.contract(outcome, caps, acceptance="Keep zero.\nReject negative input.")
+                self.assertNotIn("workItems", contract)
+                self.assertEqual(contract["criterionIds"], {"C1": "Keep zero.", "C2": "Reject negative input."})
+                self.assertFalse(contract["gaps"])
+        blocked = self.contract("Propose a patch and write regression tests.", caps, acceptance="Run the tests.")
+        self.assertFalse(blocked["allowedOperations"])
+        self.assertTrue(blocked["gaps"])
+        self.assertNotIn("workItems", blocked)
+
+    def test_requested_test_plan_can_be_reviewed_separately_from_a_change(self):
+        for outcome in ("Propose a patch and write a separate test plan.",
+                        "Proponha uma correção e escreva um plano de testes."):
+            parts = self.contract(outcome, ["code.revise", "tests.design"])["workItems"]
+            self.assertEqual([p["deliverable"] for p in parts], ["Proposed code change", "Test plan"])
+            self.assertTrue(all(p["state"] == "proposed" for p in parts))
+
+    def test_two_documents_may_share_one_capability_but_repeated_mentions_are_not_work(self):
+        for outcome in ("Write a README and write a migration guide. Write the README.",
+                        "Write a README and a migration guide.",
+                        "Escreva um README e um guia de migração.",
+                        "Escreva um README e escreva um guia de migração. Escreva o README."):
+            parts = self.contract(outcome, ["docs.write"])["workItems"]
+            self.assertEqual([p["deliverable"] for p in parts], ["README", "Migration guide"])
+            self.assertEqual(len({p["id"] for p in parts}), 2)
+            self.assertTrue(all(p["capability"] == "docs.write" for p in parts))
+            self.assertTrue(all(p["state"] == "proposed" for p in parts))
+
+    def test_grouping_applies_to_the_change_and_its_checks_only(self):
+        for outcome in ("Write a fix and tests as one change. Write a migration guide.",
+                        "Escreva uma correção e testes como uma única entrega. Escreva um guia de migração."):
+            parts = self.contract(outcome, ["code.revise", "tests.design", "docs.write"])["workItems"]
+            self.assertEqual([p["deliverable"] for p in parts], ["Proposed code change", "Migration guide"])
+        negative = MIXED + " Do not treat these as one deliverable."
+        self.assertEqual(self.contract(negative)["workItems"], self.contract(MIXED)["workItems"])
+
 
 class PlannedBreakdownTest(unittest.TestCase):
     @classmethod

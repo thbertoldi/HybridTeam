@@ -3,6 +3,8 @@
 import re
 import unicodedata
 
+from .task_granularity import preview_scope
+
 # These hints affect presentation only. They never select an executor or grant an operation.
 CAPABILITIES = {
     "code.review": "review",
@@ -86,8 +88,8 @@ def contract_preview(task, brief=None, *, report=False):
         capabilities = set(plan.get("requiredCapabilities") or (status.get("fit") or {}).get("capabilities") or [])
         kind = next((name for key, name in CAPABILITIES.items() if key in capabilities), view[0])
     work = [kind] if kind != "general" else view
-    # The single-file executor has one contractual check. Topic words inside code
-    # requirements (e.g. enum values) cannot turn that check into a screenshot.
+    # Topic words inside a code requirement (e.g. enum values) cannot turn
+    # a scoped regression check into a screenshot.
     fixed_test = kind == "change" and (
         status.get("reviewType") == "change" or plan.get("agent") == "codex-patch-author"
     )
@@ -100,4 +102,7 @@ def contract_preview(task, brief=None, *, report=False):
             "topics": [] if kind == "ci" or fixed_test else topics(line),
             "expected": default if fixed_test else expected_evidence(line, work),
         })
-    return {"type": kind, "expected": default, "criteria": criteria}
+    preview = {"type": kind, "expected": default, "criteria": criteria}
+    if kind != "ci" and (scope := preview_scope(brief.get("outcome", ""), len(criteria) > 1)):
+        preview["scope"] = scope
+    return preview

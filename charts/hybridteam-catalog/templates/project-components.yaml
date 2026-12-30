@@ -104,9 +104,9 @@ ci-summarizer:
 task-elicitor:
   category: Agent
   displayName: Task elicitor
-  version: "0.4.0"
+  version: "0.5.0"
   description: Clarify the task and propose an editable acceptance check for the developer to confirm.
-  reference: hybridteam://profiles/task-elicitor/0.4.0
+  reference: hybridteam://profiles/task-elicitor/0.5.0
   capabilities: [task.clarify]
   components: [{{ if .elicitationModel }}elicitation-model{{ else }}qwen-coder{{ end }}, elicitation-harness, clarify-task]
   settings:
@@ -223,13 +223,20 @@ cite-marker:
 clarify-task:
   category: Skill
   displayName: Clarify the task brief
-  version: "1.2.0"
+  version: "1.3.0"
   description: Identify what the developer still needs to specify before an executor can be selected.
-  reference: hybridteam://skills/clarify-task/1.2.0
+  reference: hybridteam://skills/clarify-task/1.3.0
   capabilities: [task.clarify]
   settings:
     delivery: Elicitor instructions
-    instructions: Clarify the deliverable, available materials and constraints. Preserve acceptance checks supplied by the developer. When only acceptance is missing, propose an observable check the developer can edit and confirm.
+    instructions: >-
+      Clarify the deliverable, available materials and constraints. Keep edits, checks and evidence
+      for one useful result together as internal steps, regardless of the number of lines or files.
+      Preserve independently verifiable outcomes and any stated prerequisite or handoff to another
+      responsible party. Ask only when a missing decision changes the scope. Never invent a dependency,
+      assign work or create tasks. Preserve acceptance checks supplied by the developer. When only
+      acceptance is missing, propose an observable check the developer can edit and confirm,
+      identifying what evidence would show the requested results.
 project-ci-report:
   category: KnowledgeSource
   displayName: Project CI report
