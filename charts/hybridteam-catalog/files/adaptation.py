@@ -1,6 +1,7 @@
 """Bind a confirmed engineering brief to a project executor before showing its proposal."""
 
 import re
+from fractions import Fraction
 from itertools import groupby
 
 from component_review import CASE_GUARD as GUARD, guard_current
@@ -10,7 +11,7 @@ from planner import (
 )
 from run_substrate import prompt_for
 from task_contract import delivery_contract
-from task_scope import TaskScope
+from task_scope import TaskScope, adaptation_fit
 
 # An explicitly requested destination mutation needs its own operation and grant,
 # even when the model classifies the brief as a written deliverable.
@@ -110,6 +111,14 @@ def ordered_choices(ranked):
         yield from orders
 
 
+def _case_order(comparison):
+    entry, _, match_basis, fit = comparison
+    if fit is None:
+        return ()
+    distance = Fraction(fit["changes"], fit["total"] or 1)
+    return match_basis == "version-only", distance, entry["metadata"]["name"]
+
+
 def adapted_candidates(ranked, forced, memory):
     """Build revision evidence only for candidates reached during binding verification."""
     for order in ordered_choices(ranked):
@@ -117,25 +126,40 @@ def adapted_candidates(ranked, forced, memory):
             yield {"agent": "", "components": [], "gaps": [CHOICE_REQUIRED]}
             return
         plan, cases = ranked[order]
-        selected = {c["name"] for c in plan["components"]}
-        for entry in sorted(cases, key=lambda e: e["metadata"]["name"] if e else ""):
-            baseline, retained, case = set(), set(), None
+        selected = {c["name"]: c["version"] for c in plan["components"] if c["name"] != plan["agent"]}
+        comparisons = []
+        case_count = 0
+        for entry in cases:
+            baseline, match_basis, fit = {}, None, None
+            if entry:
+                case_count += 1
+                data = entry["spec"]
+                pins = data["componentVersions"]
+                baseline = {n: pins[n] for n in data["components"] if n != plan["agent"] and n in pins}
+                has_digest = "componentRevisionDigest" in data.get("settings", {})
+                match_basis = "uid-generation" if has_digest else "version-only"
+                fit = adaptation_fit(baseline, selected)
+            comparisons.append((entry, baseline, match_basis, fit))
+
+        comparisons.sort(key=_case_order)
+        for entry, baseline, match_basis, fit in comparisons:
+            retained = {name for name, _ in baseline.items() & selected.items()}
+            case = None
             if entry:
                 data, meta = entry["spec"], entry["metadata"]
                 pins = data["componentVersions"]
-                baseline = {n for n in data["components"] if n != plan["agent"] and n in pins}
-                retained = {c["name"] for c in plan["components"] if c["name"] in baseline
-                            and c["version"] == pins[c["name"]]}
                 case = {"name": meta["name"], "version": data["version"], "uid": meta["uid"],
                         "generation": meta["generation"], "approvedBy": entry["status"]["approvedBy"],
-                        "matchBasis": "uid-generation" if "componentRevisionDigest" in data.get("settings", {}) else "version-only",
+                        "matchBasis": match_basis,
                         "reference": data["reference"],
                         "componentVersions": {n: pins[n] for n in sorted([plan["agent"], *baseline])}}
             adaptation = {
                 "basis": "Approved Case" if case else "Project catalog", "case": case, "memory": memory,
-                "retained": sorted(retained), "added": sorted(selected - retained),
-                "omitted": sorted(baseline - retained), "requestedSkills": forced,
+                "retained": sorted(retained), "added": sorted(selected.keys() - retained),
+                "omitted": sorted(baseline.keys() - retained), "requestedSkills": forced,
             }
+            if fit is not None:
+                adaptation["fit"] = {**fit, "alternatives": case_count - 1}
             # A rejected binding adds a gap to that candidate only.
             yield {**plan, "gaps": list(plan["gaps"]), "adaptation": adaptation}
 
@@ -190,7 +214,7 @@ def engineering_plan(spec, fit, entries, verify_binding, memory):
                 if hints and not kept:
                     continue
                 # Rank includes the profile and component names. Different preferences
-                # can yield the same configuration, so break ties by Case name across groups.
+                # can yield the same configuration, so compare their Cases together.
                 order = (*rank[:3], -scoped, -len(kept), *rank[3:])
                 _, tied_cases = ranked.setdefault(order, (plan, []))
                 tied_cases.extend(cases)

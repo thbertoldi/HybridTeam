@@ -68,6 +68,14 @@ class EngineeringTest(unittest.TestCase):
         self.entries[name] = entry
         return entry
 
+    def assert_alternatives(self, actual, expected, count):
+        self.assertNotEqual(actual["fingerprint"], expected["fingerprint"])
+        normalized = deepcopy(actual)
+        self.assertEqual(normalized["adaptation"]["fit"]["alternatives"], count)
+        normalized["adaptation"]["fit"]["alternatives"] = 0
+        normalized["fingerprint"] = expected["fingerprint"]
+        self.assertEqual(normalized, expected)
+
     def test_equivalent_cases_share_evaluation_but_keep_the_winning_revision(self):
         self.task["requirements"].update(preferredAgent="engineering-executor", requiredSkills=["write-documentation"])
         self.case()
@@ -87,7 +95,7 @@ class EngineeringTest(unittest.TestCase):
             self.copy_case(f"similar-{i}")
         self.entries = dict(reversed(self.entries.items()))
         with patch("adaptation.evaluate", wraps=evaluate) as evaluated:
-            self.assertEqual(self.plan(), expected)
+            self.assert_alternatives(self.plan(), expected, 101)
         # One shared skill preference and the catalog-only alternative.
         self.assertEqual(evaluated.call_count, 2)
         winner["metadata"]["generation"] += 1
@@ -131,14 +139,14 @@ class EngineeringTest(unittest.TestCase):
             return {"agentRevision": "r1"}
 
         actual = self.plan(verify=verify)
-        self.assertEqual(attempts, ["a-first", "b-middle", "prior-review"])
+        self.assertEqual(attempts, ["a-first", "prior-review"])
         self.assertTrue(actual["ready"], actual)
         failed = self.plan(verify=lambda _: {})
         self.assertFalse(failed["ready"])
         self.assertEqual(failed["adaptation"]["case"]["name"], "a-first")
         self.assertEqual(len(failed["gaps"]), 1)
         del self.entries["a-first"], self.entries["b-middle"]
-        self.assertEqual(actual, self.plan(verify=verify))
+        self.assert_alternatives(actual, self.plan(verify=verify), 2)
 
     def test_adapts_from_case_before_presentation_and_rechecks_review(self):
         case = self.case()

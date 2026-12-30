@@ -58,6 +58,17 @@ def valid_terms(required, excluded):
     return _valid(_terms(required), _terms(excluded))
 
 
+def adaptation_fit(baseline, selected):
+    """Compare name and version pairs with the agent already excluded."""
+    before, after = set(baseline.items()), set(selected.items())
+    return {
+        "changes": len(before.symmetric_difference(after)),
+        "total": len(before.union(after)),
+        "replaced": sorted(name for name in baseline.keys() & selected.keys()
+                           if baseline[name] != selected[name]),
+    }
+
+
 class TaskScope:
     def __init__(self, brief, materials):
         self.outcome = words(brief.get("outcome", ""))
