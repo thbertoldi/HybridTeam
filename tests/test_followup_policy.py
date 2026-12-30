@@ -27,10 +27,27 @@ SELECTOR = {"followup.hybridteam.local/enforce": "v1"}
 PSA = "pod-security.kubernetes.io/enforce"
 RUNTIME = "followup.hybridteam.local/runtime"
 NAMESPACE = yaml.safe_load((DEPLOY / "namespace.yaml").read_text())
+AGENTS = DEPLOY.parent / "agents"
+AGENT_LABELS = yaml.safe_load((AGENTS / "namespace.yaml").read_text())["metadata"]["labels"]
 ADMISSION = list(yaml.safe_load_all((DEPLOY / "admission.yaml").read_text()))
 
 
 class Installation(unittest.TestCase):
+    def test_primary_channel_adds_only_namespaced_port_forward_permissions(self):
+        self.assertEqual(AGENT_LABELS, {
+            **NAMESPACE["metadata"]["labels"], "followup.hybridteam.local/maximum-seconds": "2400",
+        })
+        role, binding = yaml.safe_load_all((AGENTS / "channel.yaml").read_text())
+        self.assertEqual((role["kind"], binding["kind"]), ("Role", "RoleBinding"))
+        self.assertEqual(role["rules"], [
+            {"apiGroups": [""], "resources": ["pods/portforward"], "verbs": ["get", "create"]},
+        ])
+        self.assertEqual(binding["roleRef"], {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
+                                              "name": role["metadata"]["name"]})
+        self.assertEqual(binding["subjects"], [{"kind": "ServiceAccount", "name": DISPATCHER}])
+        for resource in (role, binding):
+            self.assertNotIn("namespace", resource["metadata"])
+
     def test_namespace_is_opted_in_and_all_pods_are_isolated(self):
         self.assertEqual(NAMESPACE["kind"], "Namespace")
         self.assertEqual(NAMESPACE["metadata"]["labels"], {**SELECTOR, PSA: "restricted"})
@@ -196,6 +213,12 @@ class Admission(unittest.TestCase):
             invalid["spec"]["activeDeadlineSeconds"] = seconds
             invalid["spec"]["template"]["spec"]["activeDeadlineSeconds"] = seconds
             self.assertTrue(self.denials(invalid))
+        for seconds in (601, 2400, 2401):
+            primary = deepcopy(self.job)
+            primary["spec"]["activeDeadlineSeconds"] = seconds
+            primary["spec"]["template"]["spec"]["activeDeadlineSeconds"] = seconds
+            self.assertTrue(self.denials(primary))
+            self.assertEqual(bool(self.denials(primary, labels=AGENT_LABELS)), seconds > 2400)
         chosen = deepcopy(self.job)
         chosen["spec"]["template"]["spec"]["runtimeClassName"] = "sandbox"
         self.assertTrue(self.denials(chosen))

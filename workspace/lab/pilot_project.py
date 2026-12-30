@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+import agent_protocol
 import codex_work as worker
 from hybridteam_workspace.evidence import (
     ATTACHMENTS,
@@ -37,6 +38,7 @@ from lab.pilot_evidence import EvidenceTransaction, same_execution, verified_exe
 from lab.pilot_sources import REPO, SCOPE, PilotSources
 
 from lab import (
+    agent_execution,
     followup_review,
     pilot_conversation,
     pilot_elicitation,
@@ -108,6 +110,7 @@ class PilotProject(CodexProject):
         super().__init__(folder / "runs", password, "https://project.invalid", "codex-pilot", NAMESPACE, None)
         self.scope_path = scope_path
         self.scope = scope_from(scope_path, documents=documents)
+        self.agent_cluster = agent_execution.configured(self.scope["project"])
         self.has_code = "kind" in self.scope
         self.enabled = self.has_code and enabled
         self.documents = documents
@@ -127,10 +130,14 @@ class PilotProject(CodexProject):
         if self.scope["kind"] == "commit":
             worker.git("merge-base", "--is-ancestor", self.scope["key"], self.scope["baseCommit"])
         template = self.prepare("Local profile", self.brief("Local profile"))
+        if self.agent_cluster:
+            plan = template.task["status"]["plan"]
+            agent_protocol.bind(plan, agent_execution.destination(self.agent_cluster, plan), document=False)
         self.entries = catalog({"profile": template.task})
         self.entries[worker.AGENT]["spec"].update(
             displayName="Codex patch author",
-            description="Propose a change within the supplied Python modules. The operator checks it in isolation.",
+            description=template.task["status"]["plan"]["summary"] if self.agent_cluster else
+            "Propose a change within the supplied Python modules. The operator checks it in isolation.",
             capabilities=template.task["status"]["plan"]["requiredCapabilities"],
         )
         self.requirements = {
@@ -149,12 +156,16 @@ class PilotProject(CodexProject):
         if self.documents:
             from lab import pilot_documents
             profile = pilot_documents.profile(self.scope)
+            if self.agent_cluster:
+                agent_protocol.bind(profile, agent_execution.destination(self.agent_cluster, profile), document=True)
             entries = catalog({"documents": {"status": {"plan": profile}}})
             entries[profile["agent"]]["spec"].update(
                 displayName="Document author", description=profile["summary"],
                 capabilities=profile["requiredCapabilities"],
             )
             self.entries.update(entries)
+        self.agent_profiles = {name: deepcopy(entry) for name, entry in self.entries.items()
+                               if entry["spec"]["category"] == "Agent"}
         self.store = store
         self.opinion = pilot_opinion.install(self)
         self.conversation = pilot_conversation.install(self)
@@ -173,6 +184,8 @@ class PilotProject(CodexProject):
             for row in db.execute("SELECT data FROM pilot_tasks").fetchall():
                 task = json.loads(row["data"])
                 if phase(task) == "Running":
+                    if "kubernetes" in task["status"].get("plan", {}) and "run" in task["status"]:
+                        task["status"]["run"]["state"] = "TASK_STATE_FAILED"
                     task["status"].update(
                         phase="Failed",
                         finishedAt=worker.now(),
@@ -450,6 +463,8 @@ class PilotProject(CodexProject):
                 if not same_execution(saved, execution):
                     raise ValueError
                 verify_change(path, status)
+                if "kubernetes" in status["plan"]:
+                    agent_protocol.validate_receipt(status["plan"], status["run"], document=False)
             return execution, receipt
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
             item = "document" if is_document(task) else "patch"
@@ -457,6 +472,7 @@ class PilotProject(CodexProject):
 
     def compose(self, task, origin, db):
         spec, status = task["spec"], task["status"]
+        self.check_destination()
         if is_document(task):
             from lab import pilot_documents
             req = spec["requirements"]
@@ -465,7 +481,10 @@ class PilotProject(CodexProject):
                     "Use the direct document profile with supplied materials.", 422)
             ref = pilot_memory.reference(self, db, spec.get("referenceDigest"))
             try:
-                return pilot_documents.prepare(task, {**self.scope, "memory": self.memory}, ref)
+                config = {**self.scope, "memory": self.memory}
+                if self.agent_cluster:
+                    config["kubernetes"] = agent_execution.destination(self.agent_cluster, {})
+                return pilot_documents.prepare(task, config, ref)
             except (ValueError, KeyError, TypeError) as exc:
                 raise HTTPException(422, "Check the document brief and materials.") from exc
         require(
@@ -480,6 +499,8 @@ class PilotProject(CodexProject):
                 409, "Check the scoped modules, test and acceptance criteria."
             ) from exc
         plan = job.task["status"]["plan"]
+        if self.agent_cluster:
+            agent_protocol.bind(plan, agent_execution.destination(self.agent_cluster, plan), document=False)
         ref = pilot_memory.reference(self, db, spec.get("referenceDigest"))
         if ref:
             plan["memoryReference"] = ref
@@ -606,6 +627,25 @@ class PilotProject(CodexProject):
         )
         return draft(task, project=self, **fields)
 
+    def check_destination(self):
+        try:
+            active = agent_execution.configured(self.scope["project"])
+        except ValueError:
+            raise HTTPException(403, "The execution destination is unavailable.") from None
+        require(active == self.agent_cluster, "The execution destination changed. Review the plan again.", 403)
+
+    def check_agent(self, task):
+        plan = task["status"]["plan"]
+        if not self.agent_cluster:
+            require("kubernetes" not in plan, "The authorized runtime is unavailable.", 403)
+            return
+        agent = plan["agent"]
+        entries = catalog({"confirmed": task})
+        require(agent in self.agent_profiles and self.entries.get(agent) == self.agent_profiles[agent]
+                and entries[agent]["spec"]["components"] == self.agent_profiles[agent]["spec"]["components"]
+                and all(self.entries.get(c["name"]) == entries[c["name"]] for c in plan["components"]),
+                "The approved agent or one of its components changed.", 403)
+
     def dispatch(self, user, task, confirmed):
         meta, status = task["metadata"], task["status"]
         name = meta["name"]
@@ -637,13 +677,20 @@ class PilotProject(CodexProject):
             ).strip()
             require(version == worker.CLI_VERSION, "The installed Codex CLI changed.")
             require(
-                direct or worker.reproduces(job),
+                direct or self.agent_cluster or worker.reproduces(job),
                 "The original already passes all checks.",
             )
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             raise HTTPException(409, "Cannot validate the local executor or original regression.") from exc
         if not direct:
             self.sources.recheck_github(cfg, event)
+        self.check_agent(task)
+        if self.agent_cluster:
+            self.check_destination()
+            try:
+                agent_execution.preflight(self.agent_cluster, old)
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                raise HTTPException(409, "Kubernetes could not admit this plan. No execution was reserved.") from exc
         execution = "ht-" + uuid4().hex
         with self.store.db(write=True) as db:
             fresh = self.read(db, name, meta)
@@ -664,6 +711,9 @@ class PilotProject(CodexProject):
                 "Local permission expired.",
                 403,
             )
+            self.check_scope()
+            self.check_destination()
+            self.check_agent(task)
             try:
                 db.execute("INSERT INTO pilot_runs VALUES (?,?)", (grant, execution))
             except sqlite3.IntegrityError as exc:
@@ -696,16 +746,26 @@ class PilotProject(CodexProject):
                     "The source or session changed after dispatch.",
                 )
             self.check_scope()
-            if is_document(task):
+            if self.agent_cluster:
+                self.run_agent(job, path, execution, session_id)
+            elif is_document(task):
                 from lab import pilot_documents
                 pilot_documents.work(job, path, execution_id=execution)
             else:
                 worker.work(job, path, execution_id=execution)
-        except (OSError, ValueError, KeyError, RuntimeError, HTTPException, sqlite3.Error):
+        except (OSError, ValueError, KeyError, RuntimeError, HTTPException, sqlite3.Error, TypeError,
+                AttributeError, IndexError, subprocess.SubprocessError):
+            if self.agent_cluster:
+                with self.store.db() as db:
+                    progress = self.read(db, name)["status"].get("run")
+                task["status"].pop("run", None)
+                if progress:
+                    task["status"]["run"] = {**progress, "state": "TASK_STATE_FAILED"}
             task["status"].update(
                 phase="Failed",
                 finishedAt=worker.now(),
-                message="Local worker stopped. Inspect the execution ID before retrying.",
+                message=("Kubernetes execution could not be verified. Check the recorded Jobs before retrying."
+                         if self.agent_cluster else "Local worker stopped. Inspect the execution ID before retrying."),
             )
         with self.store.db(write=True) as db:
             current = self.read(db, name)
@@ -714,3 +774,36 @@ class PilotProject(CodexProject):
         if self.memory and not is_document(task) and phase(task) == "Succeeded":
             with self.store.db(write=True) as db:
                 pilot_memory.capture(self, db, self.read(db, name))
+
+    def run_agent(self, job, path, execution, session_id):
+        task = job.task
+        name = task["metadata"]["name"]
+        plan = task["status"]["plan"]
+
+        def verify():
+            self.check_scope()
+            self.check_destination()
+            self.check_agent(task)
+            with self.store.db() as db:
+                current = self.read(db, name)
+                owner = current["spec"]["requestedBy"]
+                self.check_reference(db, current)
+                require(owner == ACCOUNT and self.permitted(self.token, "patch", "engineeringtasks", name)
+                        and db.execute("SELECT 1 FROM sessions WHERE id=? AND owner=? AND expires>?",
+                                       (session_id, owner, now())).fetchone()
+                        and phase(current) == "Running" and current["status"]["executionId"] == execution
+                        and current["status"]["plan"] == plan and current["spec"] == task["spec"]
+                        and self.origin(db, current) == plan.get("origin"),
+                        "The task, permissions or approved components changed.", 403)
+
+        def report(record):
+            with self.store.db(write=True) as db:
+                current = self.read(db, name)
+                require(phase(current) == "Running" and current["status"]["executionId"] == execution,
+                        "The execution claim changed.")
+                current["status"]["run"] = record
+                self.write(db, current)
+                task["metadata"]["resourceVersion"] = current["metadata"]["resourceVersion"]
+
+        verify()
+        agent_execution.run(self.agent_cluster, job, path, execution, verify, report)

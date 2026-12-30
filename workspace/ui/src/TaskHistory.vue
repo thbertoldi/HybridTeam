@@ -3,13 +3,14 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, CheckCheck, CircleAlert, ClipboardCheck, CodeXml,
   Cpu, ExternalLink, FileSearch, FileText, GitBranch, GitCommitHorizontal, History, Link2, MessageSquareText,
   MonitorCheck, Paperclip, Play, Terminal, TestTube2, UserRound, Waypoints, Wrench } from 'lucide-vue-next'
-import { catalogLink, componentLabel, validSourceRevision, when } from './shared.js'
+import { catalogLink, componentLabel, matchesAgentDestination, validSourceRevision, when } from './shared.js'
 import { t } from './locale.js'
 import { evidenceType, workType } from './taskTypes.js'
 import { evidenceLink, linkLabel } from './evidenceLinks.js'
 import { historyLink, provider, sourceFileLink, sourceLink, sourceName } from './traceLinks.js'
 import CaptureExpiry from './CaptureExpiry.vue'
 import IntakeAgent from './IntakeAgent.vue'
+import AgentExecution from './AgentExecution.vue'
 import { byPriority, comparisons, runnerLabel, testState, verifiedDecision } from './followupState.js'
 import './task-history.css'
 
@@ -22,7 +23,7 @@ const report = computed(() => props.task.deliveryReview || props.task.reviewPrev
 const plan = computed(() => status.value.plan)
 const run = computed(() => status.value.run)
 const checked = computed(() => !!status.value.executionId && status.value.executionId === run.value?.executionId &&
-  validSourceRevision(report.value.digest) && !report.value.unavailable)
+  matchesAgentDestination(status.value) && validSourceRevision(report.value.digest) && !report.value.unavailable)
 const decision = computed(() => status.value.evaluation || spec.value.evaluation)
 const stale = computed(() => decision.value && (!checked.value || !verifiedDecision(report.value, decision.value)))
 const assessment = computed(() => stale.value ? t('Unverified review','Parecer sem vínculo') :
@@ -257,7 +258,9 @@ function roleOf(part) {
           </template>
         </template>
         <template v-else-if="step==='run'">
-          <p v-if="!run">{{ status.phase === 'Running' ? t('The task is running.','A tarefa está em execução.') : t('No execution recorded.','Nenhuma execução registrada.') }}</p>
+          <AgentExecution v-if="plan?.kubernetes && (run || status.phase==='Failed')" :status="status" :matched="checked" />
+          <p v-if="status.phase==='Running'">{{ t('The task is running.','A tarefa está em execução.') }}</p>
+          <p v-else-if="!run">{{ t('No execution recorded.','Nenhuma execução registrada.') }}</p>
           <CaptureExpiry v-else-if="expired" :item="expired" />
           <p class="trace-warn" v-else-if="!checked"><CircleAlert :size="18"/>{{ t('This receipt cannot be matched to the delivery.','Não foi possível vincular o recibo à entrega.') }}</p>
           <template v-else>
@@ -315,7 +318,8 @@ function roleOf(part) {
             </button>
             <button v-if="linkedChecks" type="button" class="icon trace-row" :disabled="disabled" @click="$emit('inspect','checks',selected?.id)">
               <TestTube2 :size="18"/>
-              <span>{{ t('Regression test','Teste de regressão') }}<small>{{ linkedChecks.module }} · {{ t('Isolated run','Execução isolada') }}</small></span>
+              <span>{{ t('Regression test','Teste de regressão') }}<small>{{ linkedChecks.module }} ·
+                {{ plan.kubernetes ? t('Separate Kubernetes Jobs','Jobs separados no Kubernetes') : t('Isolated run','Execução isolada') }}</small></span>
               <b :class="linkedChecks.passed ? 'trace-ok':'trace-warn'">{{ linkedChecks.original ? (linkedChecks.passed ? t('Passed twice','Passou nas duas') : t('Passed → Failed','Passou → Falhou')) :
                 linkedChecks.passed ? t('Failed → Passed','Falhou → Passou') : t('Failed twice','Falhou nas duas') }}</b><ArrowRight :size="16"/>
             </button>

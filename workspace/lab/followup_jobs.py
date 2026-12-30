@@ -1,6 +1,7 @@
 """Dispatch an authorized comparison into a single project's isolated Kubernetes namespace."""
 
 import time
+from contextlib import contextmanager
 from copy import deepcopy
 
 from hybridteam_workspace.evidence import fingerprint
@@ -141,12 +142,7 @@ def finished(api, manifest, uid, deadline):
     raise ClusterError("deadline")
 
 
-def result(api, manifest, uid, version, names):
-    import followup_payload
-
-    items = pods(api, uid)
-    require(len(items) == 1, "pods")
-    pod = items[0]
+def verify_pod(api, manifest, uid, pod):
     meta, status = pod["metadata"], pod["status"]
     name = manifest["metadata"]["name"]
     require(meta["uid"] and meta["namespace"] == api.cluster.namespace and meta["labels"][LABEL] == name
@@ -154,19 +150,38 @@ def result(api, manifest, uid, version, names):
             and any(r["kind"] == "Job" and r["name"] == name and r["uid"] == uid and r.get("controller")
                     for r in meta["ownerReferences"]), "owner")
     verify_spec(pod["spec"], manifest["spec"]["template"]["spec"])
-    require(status["phase"] == "Succeeded" and len(status["containerStatuses"]) == 1, "pod")
+    require(len(status["containerStatuses"]) == 1, "pod")
     container = status["containerStatuses"][0]
-    state = container["state"]["terminated"]
-    require(container["name"] == CONTAINER and container["restartCount"] == 0 and state["exitCode"] == 0
+    require(container["name"] == CONTAINER and container["restartCount"] == 0
             and container["imageID"] in (IMAGE, IMAGE.partition("@")[2]), "image")
+    return container
+
+
+def collect(api, manifest, uid, version, limit):
+    items = pods(api, uid)
+    require(len(items) == 1, "pods")
+    pod = items[0]
+    meta, status = pod["metadata"], pod["status"]
+    name = manifest["metadata"]["name"]
+    container = verify_pod(api, manifest, uid, pod)
+    require(status["phase"] == "Succeeded", "pod")
+    state = container["state"]["terminated"]
+    require(state["exitCode"] == 0, "execution")
     path = api.core + "/pods/" + meta["name"]
-    output = api.request("GET", path + "/log", params={"container": CONTAINER, "limitBytes": len(names) + 67}, log=True)
+    output = api.request("GET", path + "/log", params={"container": CONTAINER, "limitBytes": limit}, log=True)
     require(api.request("GET", path)["metadata"]["uid"] == meta["uid"], "pod")
-    return followup_payload.parse(output, names), {
+    return output, {
         "version": version, "name": name, "uid": uid, "pod": meta["name"], "podUID": meta["uid"],
         "serviceAccount": name, "imageID": container["imageID"],
         "started": state["startedAt"], "finished": state["finishedAt"],
     }
+
+
+def result(api, manifest, uid, version, names):
+    import followup_payload
+
+    output, receipt = collect(api, manifest, uid, version, len(names) + 67)
+    return followup_payload.parse(output, names), receipt
 
 
 def cleanup(api, name, uid):
@@ -184,10 +199,9 @@ def cleanup(api, name, uid):
     return False
 
 
-def run_version(api, name, version, files, test, names, verify, report=None):
-    import followup_payload
-
-    parts, command = followup_payload.prepare(files, test, names)
+@contextmanager
+def workload(api, name, version, parts, command, verify, report):
+    """Expose one verified Job and always clean up the UID that we created."""
     manifest = job(api.cluster, name, command, len(parts))
     check_policy(api, manifest)
     verify()
@@ -200,20 +214,29 @@ def run_version(api, name, version, files, test, names, verify, report=None):
     require(created["kind"] == "Job" and meta["namespace"] == api.cluster.namespace
             and meta["name"] == name and meta["labels"][LABEL] == name and meta["uid"], "job")
     uid = meta["uid"]
+    dispatch = {**dispatch, "uid": uid}
     try:
         if report:
-            report({**dispatch, "uid": uid})
+            report(dispatch.copy())
         verify_job(created, manifest, uid)
         verify()
         provision(api, name, uid, parts)
-        finished(api, manifest, uid, deadline)
-        values, receipt = result(api, manifest, uid, version, names)
+        yield manifest, uid, deadline, dispatch
         api.isolation()
     finally:
-        cleaned = cleanup(api, name, uid)
+        dispatch["cleaned"] = cleanup(api, name, uid)
         if report:
-            report({**dispatch, "uid": uid, "cleaned": cleaned})
-    return values, {**receipt, "cleaned": cleaned}
+            report(dispatch.copy())
+
+
+def run_version(api, name, version, files, test, names, verify, report=None):
+    import followup_payload
+
+    parts, command = followup_payload.prepare(files, test, names)
+    with workload(api, name, version, parts, command, verify, report) as (manifest, uid, deadline, dispatch):
+        finished(api, manifest, uid, deadline)
+        values, receipt = result(api, manifest, uid, version, names)
+    return values, {**receipt, "cleaned": dispatch["cleaned"]}
 
 
 def observe(cluster, inputs, record, verify, report=None):

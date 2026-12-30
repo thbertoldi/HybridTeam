@@ -167,8 +167,20 @@ table {
   text-align: left;
 }
 tr { border-bottom: 1px solid var(--line); }
-tbody tr:last-child { border-bottom: 0; }
-tbody tr:hover { background: color-mix(in srgb, var(--accent-soft) 44%, transparent); }
+tbody:last-child tr:last-child, tr.with-cluster { border-bottom: 0; }
+tbody:hover { background: color-mix(in srgb, var(--accent-soft) 44%, transparent); }
+.job-row td { padding: 0 0 12px; grid-column: 1 / -1; }
+.job-usage, .job-usage b, .job-usage span { display: flex; align-items: center; gap: 7px; }
+.job-usage {
+  padding: 10px 14px;
+  background: var(--subtle);
+  border-radius: 10px;
+  text-align: left;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+}
+.job-usage b { color: var(--accent); }
+.job-usage span:last-child { margin-left: auto; }
 th, td { padding: 14px 8px; vertical-align: top; }
 th:first-child { padding-left: 0; width: 18%; }
 th:nth-child(2) { width: 17%; }
@@ -213,7 +225,9 @@ td time { display: block; }
     gap: 12px;
     padding-block: 17px;
   }
-  tbody tr:first-child { border-top: 1px solid var(--line); }
+  tbody:first-of-type tr:first-child { border-top: 1px solid var(--line); }
+  tbody .job-row { padding-top: 0; }
+  .job-usage span:last-child { margin-left: 0; }
   tbody tr :is(th,td):nth-child(n) { padding: 0; width: auto; text-align: left; }
   tbody th, td:nth-child(2) { grid-column: span 3; }
   td:nth-child(5) { grid-column: span 2; }

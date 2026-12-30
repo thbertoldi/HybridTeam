@@ -123,7 +123,7 @@ Provide 3 to 7 steps. Do not claim to have performed tests. If blocked, return n
 """ + json.dumps(data, ensure_ascii=False, sort_keys=True)
 
 
-def observe(job, files):
+def observe(job, files, *, check=None, candidate=False):
     plan = job.task["status"]["plan"]
     if (
         pins(job.source) != plan["sourceFiles"]
@@ -134,12 +134,15 @@ def observe(job, files):
     mapping = plan["check"]["coverage"]
     if set(mapping) != set(criteria(job.task)):
         raise ValueError("Review the revised criteria before running")
-    observed = {
-        group: check_files({**job.dependencies, **files}, job.test, group)
-        for group in dict.fromkeys(mapping.values())
-        if group
-    }
-    return {key: observed.get(group) for key, group in mapping.items()}
+    groups = [group for group in dict.fromkeys(mapping.values()) if group]
+    if candidate:
+        groups.append(None)
+    sources = {**job.dependencies, **files}
+    results = (check("candidate" if candidate else "original", sources, job.test, groups)
+               if check else [check_files(sources, job.test, group) for group in groups])
+    observed = dict(zip(groups, results, strict=True))
+    rows = {key: observed[group] if group else None for key, group in mapping.items()}
+    return (rows, observed[None]) if candidate else rows
 
 
 def _valid(text, empty=False):
@@ -177,8 +180,7 @@ def validate(data, keys):
         raise ValueError("Missing or duplicate criterion evidence")
 
 
-def build(job, proposal, original):
-    validate(proposal, original)
+def applied(job, proposal):
     if not _valid(proposal["summary"]) or not proposal["edits"]:
         raise ValueError("Missing delivery")
     grouped = {}
@@ -196,8 +198,13 @@ def build(job, proposal, original):
             )
             candidates[path] = sha(files[path])
             diffs.append(patch)
-    after = observe(job, files)
-    suite_passed = check_files({**job.dependencies, **files}, job.test)
+    return files, diffs, candidates
+
+
+def build(job, proposal, original, *, check=None):
+    validate(proposal, original)
+    files, diffs, candidates = applied(job, proposal)
+    after, suite_passed = observe(job, files, check=check, candidate=True)
     rows = {row["criterion"]: row for row in proposal["evidence"]}
     delivery = {
         "diagram": proposal["diagram"],

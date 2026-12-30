@@ -307,7 +307,7 @@ def skill_receipt(plan):
     return snapshots
 
 
-def work(job, path, *, execution_id=None):
+def work(job, path, *, execution_id=None, services=None):
     task = job.task
     status, spec = task["status"], task["spec"]
     plan, execution = status["plan"], execution_id or "ht-" + uuid4().hex
@@ -316,7 +316,7 @@ def work(job, path, *, execution_id=None):
     checks = []
     run = {
         "agent": AGENT,
-        "workerPool": "Local operator",
+        "workerPool": "Kubernetes" if services else "Local operator",
         "executionId": execution,
         "checks": checks,
         "toolCalls": [],
@@ -336,13 +336,19 @@ def work(job, path, *, execution_id=None):
         scoped = job.dependencies is not None
         original = None
         options = {}
+        check = services.check if services else None
         if scoped:
-            original = codex_delivery.observe(job, job.source)
+            original = (codex_delivery.observe(job, job.source, check=check) if check
+                        else codex_delivery.observe(job, job.source))
             require(False in original.values(), "The baseline must reproduce the issue")
             options["output_schema"] = codex_delivery.SCHEMA
             options["timeout"] = plan["check"]["timeoutSeconds"]
+        elif check:
+            require(check("original", {target["path"]: job.source}, job.test, [None]) == [False],
+                    "The baseline must reproduce the issue")
         step = "Codex invocation"
-        proposal, usage = execute(job.prompt, run["model"], profile["settings"]["effort"], **options)
+        invoke = services.execute if services else execute
+        proposal, usage = invoke(job.prompt, run["model"], profile["settings"]["effort"], **options)
         if plan.get("memoryReference"):
             run["referenceDigest"] = plan["memoryReference"]["digest"]
             run["referenceSha256"] = digest(plan["memoryReference"])
@@ -360,7 +366,7 @@ def work(job, path, *, execution_id=None):
         test = plan["check"]["module"]
         if scoped:
             step = "Delivery validation and isolated checks"
-            delivery, candidates, patch, result, passed = codex_delivery.build(job, proposal, original)
+            delivery, candidates, patch, result, passed = codex_delivery.build(job, proposal, original, check=check)
             run.update(delivery=delivery, deliverySha256=digest(delivery), result=result)
             changed, checksum = list(candidates), digest(candidates)
             checks.append(record("Patch scope", True, "Files from the selected commit", ", ".join(changed)))
@@ -378,7 +384,8 @@ def work(job, path, *, execution_id=None):
         step = "Candidate check"
         checks.append(record("Original · " + test, True, "Reproduce the missing behavior", "Assertion failed"))
         if not scoped:
-            passed = regression(target["path"], candidate, job.test)
+            passed = (check("candidate", {target["path"]: candidate}, job.test, [None])[0] if check
+                      else regression(target["path"], candidate, job.test))
             run["result"] = (
                 proposal["summary"] + "\n\n```evidence-plan\nC1 | test | " + proposal["check"]
                 + "\n```\n\n```diff\n" + patch + "```"

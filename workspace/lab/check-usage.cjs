@@ -86,7 +86,7 @@ test('retained lab totals, provider keys, tool events, filters and keyboard navi
   await p.keyboard.press('Escape')
   await p.setViewportSize({ width: 1440, height: 960 })
   await p.locator('header.studio-title').getByRole('link', { name: 'Usage metrics' }).press('Enter')
-  await p.locator('.usage tbody').waitFor()
+  await p.locator('.usage tbody').first().waitFor()
   assert.equal(await p.locator('nav [aria-current]').innerText(), 'Usage metrics')
   assert.equal(await p.getByRole('link', { name: 'Raw Prometheus' }).getAttribute('href'), '/api/metrics')
   assert.equal(await p.locator('.total').innerText(), '19,846')
@@ -133,7 +133,7 @@ test('partial, unreported and zero, including failed runs, on narrow screens', a
   const p = await studio(t, [{ json: { receipts: partial } }, { status: 503, json: {} },
     { json: { receipts: [partial[1]] } }])
   await p.goto(origin + '/#/usage')
-  await p.locator('tbody').waitFor()
+  await p.locator('tbody').first().waitFor()
   assert.deepEqual(await p.locator('.coverage dd').allTextContents(), ['1', '2', '1'])
   assert.deepEqual(await p.locator('.legend b').allTextContents(), ['0', '8'])
   assert.deepEqual(await p.locator('.events button b').allTextContents(), ['2', '2'])
@@ -188,7 +188,7 @@ test('elapsed time and owner decisions remain distinct from successful execution
     { ...receipts[0], durationMs: 50 }, receipts[1], receipts[2],
   ] } }, { json: { receipts: [receipts[0]] } }])
   await p.goto(origin + '/#/usage')
-  await p.locator('tbody').waitFor()
+  await p.locator('tbody').first().waitFor()
   const times = p.locator('.timing dd')
   assert.deepEqual(await times.allTextContents(), ['1.175 s', '7.4 s'])
   assert.match(await p.locator('.timing small').innerText(), /4 of 6 timed/)
@@ -229,7 +229,7 @@ test('switching language keeps filters, receipt sources and independent learning
   const p = await studio(t, [{ json: { receipts: sample, learning } }], true, 'pt-BR')
   await p.goto(origin + '/#/usage')
   await p.getByRole('heading', { name: 'Consumo', exact: true }).waitFor()
-  await p.locator('tbody').waitFor()
+  await p.locator('tbody').first().waitFor()
   assert.equal(await p.locator('.total').innerText(), '14.040')
   assert.deepEqual(await p.locator('.legend b').allTextContents(), ['13.290', '750'])
   assert.match(await p.locator('.tokens').innerText(), /Total parcial.*Cache na entrada.*8.500.*informado em 2 de 3 execuções.*Custo desconhecido/s)
@@ -306,7 +306,7 @@ test('unknown identities, invalid counts and a failed refresh do not produce zer
       { task: 'pending', delivery: 'code', state: 'running', model: 'test-model' },
     ] } }], true, 'pt-BR')
   await p.goto(origin + '/#/usage')
-  await p.locator('tbody').waitFor()
+  await p.locator('tbody').first().waitFor()
   assert.equal(await p.locator('.total').innerText(), 'Sem dados')
   assert.equal(await p.locator('tbody a').count(), 0)
   assert.match(await p.locator('tbody').innerText(), /Tarefa desconhecida.*Desconhecido.*Ausente.*Cache sem dados.*Sem registro.*Falhou/s)
@@ -336,7 +336,7 @@ test('dense receipts preserve full names, large counts, keyboard access and tool
   }))
   const p = await studio(t, [{ json: { receipts: sample } }], true, 'pt-BR')
   await p.goto(origin + '/#/usage')
-  await p.locator('tbody').waitFor()
+  await p.locator('tbody').first().waitFor()
   assert.equal(await p.locator('.learning').count(), 0)
   await p.getByRole('button', { name: 'Todos os modelos (5)' }).press('Enter')
   await p.getByRole('button', { name: 'Todas as ferramentas (5)' }).press('Enter')
@@ -401,4 +401,31 @@ test('elicitation is visible before dispatch and stays separate from executor an
   assert.equal(await english.locator('a').count(), 0)
   await p.getByRole('button', { name: 'Refresh' }).click()
   await english.waitFor({ state: 'detached' })
+})
+
+test('Job time, removal and elapsed time stay separate across locales, including partial readings', async t => {
+  const sample = receipts.slice(0, 5).map((r, i) => ({
+    ...r, durationMs: 10000, kubernetes: [
+      { jobs: 3, timedJobs: 3, jobMs: 11500, cleanedJobs: 3 },
+      { jobs: 2, timedJobs: 1, jobMs: 0, cleanedJobs: 0 },
+      { jobs: 1, timedJobs: 0, jobMs: null, cleanedJobs: 0 },
+      { jobs: 1, timedJobs: 2, jobMs: 10, cleanedJobs: 2 },
+    ][i],
+  }))
+  const p = await studio(t, [{ json: { receipts: sample } }], true, 'pt-BR')
+  await p.goto(origin + '/#/usage')
+  const clusters = p.locator('.job-usage')
+  await clusters.first().waitFor()
+  assert.equal(await clusters.count(), 4)
+  assert.match(await p.locator('tbody').first().innerText(), /10 s.*Kubernetes · 3 Jobs.*Tempo acumulado 11,5 s.*Limpeza confirmada 3\/3/s)
+  assert.match(await clusters.nth(1).innerText(), /0 ms.*1\/2 medidos.*0\/2/s)
+  assert.match(await clusters.nth(2).innerText(), /1 Job\b.*Tempo sem medição.*0\/1/s)
+  assert.match(await clusters.nth(3).innerText(), /Tempo sem medição.*Sem dados/s)
+  assert.equal(await p.locator('.job-usage .accepted').count(), 1)
+  await p.getByRole('button', { name: 'Fontes e cálculos' }).click()
+  assert.match(await p.locator('#usage-guide').innerText(), /se sobrepõem/)
+  await p.getByRole('button', { name: 'English' }).click()
+  assert.match(await clusters.first().innerText(), /Cumulative time 11.5 s.*Cleanup confirmed 3\/3/s)
+  await p.setViewportSize({ width: 320, height: 710 })
+  await capture(p, 'job-time-mobile')
 })

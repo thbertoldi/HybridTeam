@@ -29,6 +29,7 @@ const capabilities = {
   'docs.write': ['Write documents', 'Redigir documentos'],
   'evidence.prepare': ['Prepare evidence', 'Preparar evidências'],
   'tests.design': ['Design tests', 'Planejar testes'],
+  'python.test': ['Run Python tests', 'Executar testes em Python'],
   'text.generate': ['Generate text', 'Gerar texto'],
   'engineering.deliver': ['Prepare engineering work', 'Preparar entregas de engenharia'],
   'design.compare': ['Compare designs', 'Comparar soluções'],
@@ -82,10 +83,12 @@ const values = {
   role: { Elicitation: 'Elicitação', Executor: 'Execução' },
   shell: { disabled: 'Desativado', enabled: 'Ativado' },
   access: { 'read-only': 'Somente leitura', 'read-write': 'Leitura e escrita' },
-  output: { 'exact replacements': 'Substituições exatas', 'structured text': 'Texto estruturado' },
+  output: { 'exact replacements': 'Substituições exatas', 'structured text': 'Texto estruturado',
+    'Assertions per criterion and suite': 'Verificações por critério e para a suíte de testes' },
   effort: { max: 'Máximo', high: 'Alto', xhigh: 'Muito alto' },
   mode: { operator: 'Operador' },
-  test: { 'Format and integrity': 'Formato e integridade', 'Bubblewrap · isolated Python': 'Bubblewrap · Python isolado' },
+  test: { 'Format and integrity': 'Formato e integridade', 'Bubblewrap · isolated Python': 'Bubblewrap · Python isolado',
+    'Document integrity': 'Integridade do documento' },
   purpose: { activity: 'Atividade', mcp: 'MCP' },
   externalTools: { None: 'Nenhuma' },
 }
@@ -135,7 +138,7 @@ export function compactFacts(spec) {
     case 'Harness': return [fieldValue('output', s.output), fieldValue('access', s.access), s.responseFormat]
     case 'Runtime': return [fieldValue('test', s.test), s.sandboxClass, s.workerPool]
     case 'Integration': return [s.project, s.ref, s.transport]
-    case 'Tool': return [s.operation, s.destination]
+    case 'Tool': return [s.operation || fieldValue('output', s.output), s.destination]
     case 'Permission': return [s.verb, s.resource, s.resourceName]
     case 'KnowledgeSource': return [s.resource, s.key]
     default: return (spec.capabilities || []).map(capabilityName)
@@ -153,6 +156,10 @@ const localDescriptions = new Map([
     'Esclarece a tarefa e propõe um critério de aceite para revisão.'],
   ['Propose edits to one supplied Python file. The operator checks the patch in isolation.',
     'Propõe alterações em um arquivo Python fornecido. O operador testa a mudança em ambiente isolado.'],
+  ['Propose a change within the supplied Python modules. The operator checks it in isolation.',
+    'Propõe alterações nos módulos Python fornecidos. O operador testa a mudança em ambiente isolado.'],
+  ['Propose a scoped change and verify both versions in separate Kubernetes Jobs.',
+    'Propõe uma alteração dentro do escopo e testa as duas versões em Jobs separados no Kubernetes.'],
   ['Draft text in Studio from the confirmed inputs. No tools or external writes.',
     'Redige um texto a partir dos insumos confirmados, sem usar ferramentas nem gravar fora da tarefa.'],
   ['Public GitHub reads for the local pilot. No project approval is recorded.',

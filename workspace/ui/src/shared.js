@@ -123,6 +123,30 @@ export const taskTitle = (request) =>
 export const catalogLink = (name) => '#/catalog/' + encodeURIComponent(name)
 export const taskLink = (name) => '#/task/' + encodeURIComponent(name)
 export const validSourceRevision = (value) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+
+export function matchesAgentDestination({ plan, run }) {
+  const target = plan?.kubernetes, receipt = run?.kubernetes
+  if (!target) return !receipt
+  return !!(target.target && target.namespace && target.target === receipt?.target && target.namespace === receipt.namespace &&
+    (!receipt.workerSha256 || receipt.workerSha256 === target.workerSha256) &&
+    (!receipt.planFingerprint || receipt.planFingerprint === plan.fingerprint))
+}
+
+export function canDraftFromRun({ plan, run }) {
+  if (!matchesAgentDestination({plan, run})) return false
+  const receipt = run?.kubernetes, calls = run?.toolCalls
+  if (!Array.isArray(calls)) return false
+  if (!receipt) return calls.length === 0
+  const jobs = receipt.jobs, tools = plan.components?.filter(part => part.category === 'Tool')
+  if (plan.agent !== 'codex-patch-author' || tools?.length !== 1 || tools[0].name !== 'python-unittest' ||
+      !Array.isArray(jobs) || jobs.length !== 3 || jobs[0]?.version !== 'agent' || calls.length !== 2 ||
+      !jobs.every(job => typeof job?.uid === 'string' && job.uid) || new Set(jobs.map(job => job.uid)).size !== 3) return false
+  return ['original','candidate'].every((version, i) => {
+    const job = jobs[i + 1], call = calls[i]
+    return job.version === version && call?.name === 'python-unittest' && call.version === version && call.jobUID === job.uid
+  })
+}
+
 export function taskPhase(task) {
   return task.metadata.generation === task.status?.observedGeneration ? task.status.phase : 'Processing'
 }

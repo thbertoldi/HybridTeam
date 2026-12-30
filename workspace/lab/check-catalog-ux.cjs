@@ -30,7 +30,7 @@ let browser
 before(async () => { browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }) })
 after(async () => { await browser?.close() })
 
-async function studio(t, { width = 1440, locale = 'en-US', colorScheme = 'light', project = false } = {}) {
+async function studio(t, { width = 1440, locale = 'en-US', colorScheme = 'light', project = false, catalog = entries } = {}) {
   const issues = []
   const page = await browser.newPage({
     offline: true, serviceWorkers: 'block', locale, colorScheme, viewport: { width, height: 850 },
@@ -44,7 +44,7 @@ async function studio(t, { width = 1440, locale = 'en-US', colorScheme = 'light'
   const reads = {
     '/api/session': { projectName: 'Example', namespace: 'engineering', display: 'Reviewer',
       readTasks: true, codexPilot: !project, codexScope: null },
-    '/api/catalog': entries,
+    '/api/catalog': catalog,
   }
   if (project) reads['/api/catalog/registration'] = { guard: true, canCreate: true, types: {
     skill: { label: 'Skill', fields: [
@@ -188,4 +188,29 @@ test('empty results, limits and false values remain distinguishable', async t =>
   assert.match(await main.innerText(), /"retries": 0/)
   await main.getByText('No', { exact: true }).waitFor()
   assert.doesNotMatch(await main.innerText(), /None declared|undefined/)
+})
+
+test('Kubernetes profiles distinguish document integrity and the Python unittest tool in Portuguese', async t => {
+  const catalog = [
+    entry('code', 'Agent', 'Code agent', {}, { capabilities:['code.revise','python.test'],
+      description:'Propose a scoped change and verify both versions in separate Kubernetes Jobs.',
+      componentVersions:{ 'kubernetes-code':version, 'python-unittest':version } }),
+    entry('kubernetes-code', 'Runtime', 'Kubernetes', {mode:'Kubernetes',test:'Python unittest'}),
+    entry('kubernetes-document', 'Runtime', 'Kubernetes', {mode:'Kubernetes',test:'Document integrity'}),
+    entry('python-unittest', 'Tool', 'Python unittest', {
+      access:'read-only',shell:'disabled',output:'Assertions per criterion and suite',
+    }, {capabilities:['python.test']}),
+  ]
+  const page = await studio(t, { locale:'pt-BR', width:390, catalog })
+  const main = page.locator('main')
+  await main.locator('a[href="#/catalog/kubernetes-document"]').getByText('Integridade do documento').waitFor()
+  await main.locator('a[href="#/catalog/kubernetes-code"]').getByText('Python unittest').waitFor()
+  await main.locator('a[href="#/catalog/code"]').click()
+  await main.getByText(/testa as duas versões em Jobs separados no Kubernetes/).waitFor()
+  await main.getByText('Executar testes em Python',{exact:true}).waitFor()
+  assert.doesNotMatch(await main.innerText(), /python\.test|isolado|Integridade do documento/)
+  await main.locator('a[href="#/catalog/python-unittest"]').click()
+  await main.getByText(/Verificações por critério e para a suíte de testes/).waitFor()
+  await main.getByText('Somente leitura',{exact:true}).waitFor()
+  await layout(page)
 })

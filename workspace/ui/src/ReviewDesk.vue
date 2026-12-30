@@ -7,12 +7,14 @@ import {
   History, ExternalLink, Workflow, MessagesSquare
 } from 'lucide-vue-next'
 import { t } from './locale.js'
-import { when, catalogLink, componentLabel, taskLink, taskTitle, validSourceRevision } from './shared.js'
+import { fieldValue } from './CatalogFields.js'
+import { when, catalogLink, componentLabel, matchesAgentDestination, taskLink, taskTitle, validSourceRevision } from './shared.js'
 import { historyLink, provider, sourceFileLink, sourceLink } from './traceLinks.js'
 import { workType, evidenceType } from './taskTypes.js'
 import DeliveryFlow from './DeliveryFlow.vue'
 import CaptureExpiry from './CaptureExpiry.vue'
 import IntakeAgent from './IntakeAgent.vue'
+import AgentExecution from './AgentExecution.vue'
 import ReviewText from './ReviewText.vue'
 import CriterionEvidence from './CriterionEvidence.vue'
 import AdditionalChecks from './AdditionalChecks.vue'
@@ -48,7 +50,7 @@ const counts = computed(() => {
   const rows = changes.value.split('\n').slice(2)
   return { added: rows.filter(s => s.startsWith('+')).length, removed: rows.filter(s => s.startsWith('-')).length }
 })
-const matched = computed(() => validSourceRevision(report.value.digest) && !report.value.unavailable &&
+const matched = computed(() => matchesAgentDestination(status.value) && validSourceRevision(report.value.digest) && !report.value.unavailable &&
   !!status.value.executionId && run.value.executionId === status.value.executionId)
 const check = name => (run.value.checks || []).find(c => c.label === name)
 const module = computed(() => plan.value.check?.module)
@@ -282,6 +284,9 @@ function sent(skill) {
       <a v-if="sourceUrl" class="origin-badge" :href="sourceUrl" target="_blank" rel="noopener noreferrer"
         :title="task.provenance.source.title">{{ t('Source','Origem') }} · {{ provider(task.provenance.source) }}
         <ExternalLink :size="15" aria-hidden="true"/></a>
+      <a v-if="plan.kubernetes" class="origin-badge" :href="historyLink(task,'run',selected?.id)">
+        <History :size="16" aria-hidden="true"/>Kubernetes · {{ t('View execution','Ver execução') }}
+      </a>
       <div class="desk-actions">
         <span v-if="staleReview" class="desk-state"><CircleAlert :size="16" />{{ t('Unverified review','Parecer sem vínculo') }}</span>
         <span v-else-if="evaluated" class="desk-state done"><CircleCheck :size="16" />{{ states[evaluated.verdict] }}</span>
@@ -373,7 +378,9 @@ function sent(skill) {
                 {{ afterPass ? t('Passed','Passou') : t('Failed','Falhou') }}
               </span>
             </div>
-            <p v-if="checked">{{ t('Both versions ran the same test in isolation. Deployment was not checked.',
+            <p v-if="checked && plan.kubernetes">{{ t('Separate Kubernetes Jobs ran the same Python unittest module on both versions. Deployment was not checked.',
+              'Jobs separados no Kubernetes rodaram o mesmo módulo Python unittest nas duas versões. A publicação não foi verificada.') }}</p>
+            <p v-else-if="checked">{{ t('Both versions ran the same test in isolation. Deployment was not checked.',
               'O executor rodou o mesmo teste em cada versão, de forma isolada. A publicação não foi verificada.') }}</p>
             <p v-else>{{ t('No verified comparison for this execution.', 'Não há comparação verificada para esta execução.') }}</p>
             <div v-if="explanation" class="test-tip">
@@ -486,6 +493,7 @@ function sent(skill) {
         <h2>{{ code ? t('Code agent','Agente de código') : t('Document author','Autor de documentos') }}</h2>
         <p>{{ t('The plan identifies the components. The receipt records the inputs sent to the executor.', 'O plano identifica os componentes. O recibo registra o que foi enviado ao executor.') }}</p>
       </div></div>
+      <AgentExecution v-if="plan.kubernetes" :status="status" :matched="matched" />
       <div class="agent-parts">
         <a v-for="part in components" :key="part.name" :href="catalogLink(part.name)">
           <span class="desk-icon"><component :is="partIcon[part.category] || Boxes" :size="20"/></span>
@@ -502,7 +510,7 @@ function sent(skill) {
       <div class="desk-scope"><Wrench :size="18"/>{{ t('Tool calls','Chamadas de ferramentas') }} · {{ run.toolCalls?.length ?? '—' }}
         <span v-if="harness?.settings?.shell==='disabled'">{{ t('Shell disabled','Shell desativado') }}</span>
         <span v-if="harness?.settings?.access==='read-only'">{{ t('Read only','Somente leitura') }}</span>
-        <span v-if="model?.settings?.effort">{{ t('Reasoning','Esforço') }} · {{ model.settings.effort }}</span>
+        <span v-if="model?.settings?.effort">{{ t('Reasoning','Esforço') }} · {{ fieldValue('effort', model.settings.effort) }}</span>
       </div>
     </section>
     <section v-else-if="page==='request'" class="desk-secondary request-sheet">

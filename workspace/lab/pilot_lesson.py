@@ -35,13 +35,19 @@ def _pins(plan, run):
     parts = plan["components"]
     scoped = plan.get("deliveryProtocol") == "studio-delivery-v1"
     expected = PROFILE + ([("Skill", "explain-delivery")] if scoped else [])
+    cluster = "kubernetes" in plan
+    if cluster:
+        import agent_protocol
+        agent_protocol.validate_receipt(plan, run, document=False)
+        expected[2] = ("Runtime", "kubernetes-code")
+        expected.append(("Tool", "python-unittest"))
     require(
         plan["agent"] == run["agent"] == "codex-patch-author"
         and plan["agentVersion"] == ("2.0.0" if scoped else "1.0.0")
         and [(part["category"], part["name"]) for part in parts] == expected,
         "Expected the local Codex pilot profile and its pinned components.",
     )
-    model, cli, runtime, *skills = parts
+    model, cli, runtime, *skills = parts[:-1] if cluster else parts
     require(
         run["modelProvider"] == "Codex"
         and run["modelSource"] == "requested"
@@ -50,8 +56,8 @@ def _pins(plan, run):
         and run["harness"] == cli["version"]
         and re.fullmatch(r"codex-cli [0-9]+\.[0-9]+\.[0-9]+", cli["version"])
         and cli["settings"] == {"shell": "disabled", "access": "read-only", "output": "exact replacements"}
-        and run["workerPool"] == "Local operator"
-        and runtime["settings"] == {"mode": "operator", "test": "Bubblewrap · isolated Python"}
+        and (cluster or (run["workerPool"] == "Local operator" and "kubernetes" not in run
+                         and runtime["settings"] == {"mode": "operator", "test": "Bubblewrap · isolated Python"}))
         and all(part["version"] == "1.0.0" for part in (runtime, *skills)),
         "The local executor receipt does not match the selected profile.",
     )
@@ -185,7 +191,7 @@ def verify_candidate(task, *, require_memory=True):
         and plan["adaptation"]["memory"] in (("enabled",) if require_memory else ("enabled", "disabled"))
         and run["state"] == "TASK_STATE_COMPLETED"
         and not run.get("missingInput")
-        and run["toolCalls"] == [],
+        and ("kubernetes" in plan or run["toolCalls"] == []),
         "A current, successful local pilot task with memory enabled is required.",
     )
     annotations = meta["annotations"]

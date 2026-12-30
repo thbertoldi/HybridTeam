@@ -8,8 +8,6 @@ from copy import deepcopy
 from pathlib import Path
 from unicodedata import category
 
-from hybridteam_workspace.evidence import ATTACHMENTS, REVIEWED, review
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import codex_exec
 import codex_work as worker
@@ -149,6 +147,9 @@ def _plan(task, scope, reference, *, instruction=INSTRUCTION, schema=SCHEMA):
     }
     if reference is not None:
         plan["memoryReference"] = deepcopy(reference)
+    if scope.get("kubernetes"):
+        from agent_protocol import bind
+        bind(plan, scope["kubernetes"], document=True)
     plan["fingerprint"] = digest(plan)
     return plan, prompt
 
@@ -166,6 +167,7 @@ def _confirmed_prompt(task, *, historical=False):
         "model": settings["requestedModel"],
         "effort": settings["effort"],
         "memory": plan["adaptation"]["memory"] == "enabled",
+        "kubernetes": plan.get("kubernetes"),
     }
     expected, prompt = _plan(task, scope, plan.get("memoryReference"))
     if historical and plan["schemaSha256"] == digest(_PREVIOUS_SCHEMA):
@@ -181,7 +183,7 @@ def _receipt(plan, execution_id):
     model, harness = plan["components"][:2]
     return {
         "agent": AGENT,
-        "workerPool": "Local operator",
+        "workerPool": "Kubernetes" if plan.get("kubernetes") else "Local operator",
         "executionId": execution_id,
         "modelProvider": "Codex",
         "modelSource": "requested",
@@ -264,7 +266,7 @@ def _read(path):
     return path.read_bytes()
 
 
-def work(job: worker.Job, path: Path, execution_id: str) -> bool:
+def work(job: worker.Job, path: Path, execution_id: str, *, services=None) -> bool:
     task, status = job.task, job.task["status"]
     require(path.is_dir() and not path.is_symlink() and not any(path.iterdir()), "Use a fresh run directory.")
     require(execution_id and status.get("executionId", execution_id) == execution_id, "Execution changed.")
@@ -276,7 +278,8 @@ def work(job: worker.Job, path: Path, execution_id: str) -> bool:
         require(not job.source and not job.test and job.prompt == _confirmed_prompt(task), "Inputs changed.")
         run = _receipt(status["plan"], execution_id)
         step = "Codex invocation"
-        proposal, usage = codex_exec.execute(job.prompt, run["model"], run["effort"], output_schema=SCHEMA)
+        invoke = services.execute if services else codex_exec.execute
+        proposal, usage = invoke(job.prompt, run["model"], run["effort"], output_schema=SCHEMA)
         run.update(usage=usage, **_sent_inputs(task))
         step = "Document validation"
         content = _document(proposal)
@@ -299,6 +302,8 @@ def work(job: worker.Job, path: Path, execution_id: str) -> bool:
 
 def _snapshot(task):
     """Exclude only revision bookkeeping and the owner's subsequent evaluation."""
+    from hybridteam_workspace.evidence import REVIEWED
+
     meta, spec, status = task["metadata"], task["spec"], task["status"]
     return digest([
         task.get("apiVersion"), task.get("kind"),
@@ -311,6 +316,8 @@ def _snapshot(task):
 
 def verify(path: Path, task: dict) -> None:
     """Check both saved files against the current delivery, including after evaluation."""
+    from hybridteam_workspace.evidence import ATTACHMENTS, REVIEWED, review
+
     try:
         require(not path.is_symlink(), "Unexpected run directory.")
         saved = json.loads(_read(path / "task.json"))
@@ -331,6 +338,10 @@ def verify(path: Path, task: dict) -> None:
             **_receipt(status["plan"], execution), **_sent_inputs(task),
             **_delivery(proposal), "usage": run["usage"],
         }
+        if status["plan"].get("kubernetes"):
+            from agent_protocol import validate_receipt
+            validate_receipt(status["plan"], run, document=True)
+            expected["kubernetes"] = run["kubernetes"]
         require(digest(run) == digest(expected), "The receipt does not match the document.")
         annotations = task["metadata"].get("annotations", {})
         require(not annotations.get(ATTACHMENTS), "Unexpected attachment references.")

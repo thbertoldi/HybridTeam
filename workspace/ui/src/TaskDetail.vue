@@ -13,12 +13,14 @@ import {
   Send,
   ShieldCheck,
 } from 'lucide-vue-next'
-import { api, useAction, fieldNames, taskPhase, taskTitle, catalogLink, taskLink, when, validSourceRevision } from './shared.js'
+import { api, canDraftFromRun, matchesAgentDestination, useAction, fieldNames, taskPhase, taskTitle,
+  catalogLink, taskLink, when, validSourceRevision } from './shared.js'
 import { historyLink, provider, sourceLink } from './traceLinks.js'
 import Status from './Status.vue'
 import CaseDraft from './CaseDraft.vue'
 import CaseAdaptation from './CaseAdaptation.vue'
 import CodexScope from './CodexScope.vue'
+import AgentExecution from './AgentExecution.vue'
 import DeliveryReview from './DeliveryReview.vue'
 import ReviewExpectations from './ReviewExpectations.vue'
 import TaskBreakdown from './TaskBreakdown.vue'
@@ -89,12 +91,14 @@ const canEdit = computed(() => mine.value && !props.session.localCodexReview &&
   (!pilot.value || props.session.editTasks === true))
 const canEvaluate = computed(() => mine.value && props.session.editTasks === true && run.value &&
   (pilot.value
-    ? phase.value === 'Succeeded' && validSourceRevision(task.value.deliveryReview?.digest) &&
+    ? phase.value === 'Succeeded' && matchesAgentDestination(status.value) && validSourceRevision(task.value.deliveryReview?.digest) &&
       !task.value.deliveryReview.unavailable && status.value.executionId && run.value.executionId === status.value.executionId
     : ['Succeeded', 'Failed'].includes(phase.value)) &&
   !status.value.evaluation && !task.value.spec.evaluation)
 const desk = computed(() => pilot.value && task.value?.deliveryReview &&
   (run.value?.codeChange || run.value?.document))
+const missingDelivery = computed(() => pilot.value && plan.value?.kubernetes && phase.value === 'Failed' &&
+  !run.value?.codeChange && !run.value?.document)
 const reviewNotice = ref('')
 const addingEvidence = ref(false)
 const historyOpen = computed(() => props.query?.get('view') === 'history')
@@ -150,7 +154,7 @@ async function refreshReferences(all = false) {
 const canDraft = computed(() =>
   props.session.proposeCases === true && phase.value === 'Succeeded' &&
   status.value.evaluation?.verdict === 'accepted' && status.value.classification === 'engineering' &&
-  plan.value?.adaptation?.memory === 'enabled' && run.value?.toolCalls?.length === 0
+  plan.value?.adaptation?.memory === 'enabled' && canDraftFromRun(status.value)
 )
 const removals = computed(() => new Map((plan.value?.composition?.removals || []).map(item => [item.name, item])))
 const options = computed(() => status.value.executorChoices || { agents: {}, skills: {} })
@@ -365,6 +369,7 @@ async function change(action, fields = {}) {
       <p>
         {{ when(task.metadata.creationTimestamp) }} · {{ mine ? t('Your task','Sua tarefa') : task.spec.requestedBy }} ·
         <span v-if="session.localCodexReview">Local batch · Read only</span>
+        <span v-else-if="pilot && plan?.kubernetes">Codex · Kubernetes</span>
         <span v-else-if="pilot">{{ t('Local Codex pilot','Projeto local') }}</span>
         <a v-else :href="session.rancher + '/tasks?task=' + encodeURIComponent(id)" target="_blank" rel="noopener"
           >Open in Rancher <ArrowUpRight :size="12" /></a
@@ -406,19 +411,35 @@ async function change(action, fields = {}) {
       :allowed="canEdit" :busy="busy || unavailable || (loadingReferences && !!referenceDigest)" :dirty="dirty" :sending="sending"
       @run="change('run', { planDigest: $event })" />
     <p v-if="pilot && phase === 'Running'" id="codex-running" role="status" tabindex="-1" class="notice">
-      {{ t('The local operator is running the Codex plan.','O Codex está executando o plano confirmado.') }}
+      <template v-if="plan?.kubernetes">
+        {{ t('Waiting for the Kubernetes run','Aguardando a execução no Kubernetes') }} · {{ plan.kubernetes.target }} / {{ plan.kubernetes.namespace }}
+      </template>
+      <template v-else>{{ t('The local operator is running the Codex plan.','O Codex está executando o plano confirmado.') }}</template>
     </p>
-    <DeliveryReview v-if="task.deliveryReview && (!pilot || run)" ref="managedReview" :key="task.metadata.uid + ':' + status.executionId"
+    <AgentExecution v-if="pilot && plan?.kubernetes && !historyOpen &&
+      (phase==='Failed' || (phase==='Running' && run?.kubernetes?.jobs?.length))" :status="status" />
+    <DeliveryReview v-if="task.deliveryReview && (!pilot || run) && !missingDelivery" ref="managedReview" :key="task.metadata.uid + ':' + status.executionId"
       :task="task" :editable="Boolean(canEvaluate && !pilot)" @refresh="reloadReview" @editing="addingEvidence = $event" />
     <div class="detail-grid">
       <div class="detail-main">
-        <section v-if="phase === 'Failed' && status.effectStatus === 'unknown'" class="notice" role="status">
+        <section v-if="missingDelivery" class="panel">
+          <h2>{{ t('No delivery to review','Sem entrega para avaliar') }}</h2>
+          <p>{{ t('Check the execution records with the operator before authorizing another run.',
+            'Confira os registros da execução com o operador antes de autorizar outra tentativa.') }}</p>
+          <details v-if="status.executionId || status.message || run">
+            <summary>{{ t('Execution evidence','Evidências da execução') }}</summary>
+            <p v-if="status.executionId">{{ t('Execution ID','ID da execução') }} · <code>{{ status.executionId }}</code></p>
+            <p v-if="status.message">{{ status.message }}</p>
+            <pre v-if="run">{{ JSON.stringify(run, null, 2) }}</pre>
+          </details>
+        </section>
+        <section v-else-if="phase === 'Failed' && status.effectStatus === 'unknown'" class="notice" role="status">
           <h2>Execution outcome unknown</h2>
           <p>{{ status.message || 'The destination may have received the work. Check before starting another task.' }}</p>
           <p>Execution ID · <code>{{ status.executionId }}</code></p>
         </section>
         <p v-else-if="status.message" class="notice" role="status">{{ status.message }}</p>
-        <section v-if="run && !task.deliveryReview" class="panel result-panel">
+        <section v-if="run && !task.deliveryReview && !missingDelivery && !(plan?.kubernetes && phase==='Running')" class="panel result-panel">
           <div class="section-header">
             <h2>Execution result</h2>
             <ShieldCheck :size="21" />

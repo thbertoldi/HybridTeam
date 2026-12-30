@@ -1,0 +1,21 @@
+# Add only in the dedicated principal-agent namespace, never in a shared namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cth-agent-channel
+rules:
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cth-agent-channel
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cth-agent-channel
+subjects:
+  - kind: ServiceAccount
+    name: cth-check-dispatcher

@@ -42,11 +42,11 @@ class Cluster:
     allowed_dependencies: tuple[str, ...] = ()
 
     @classmethod
-    def configured(cls, project):
-        if SETTING not in os.environ:
+    def configured(cls, project, setting=SETTING):
+        if setting not in os.environ:
             return None
         try:
-            path = Path(os.environ[SETTING])
+            path = Path(os.environ[setting])
             require(path.is_absolute(), "configuration")
             data = json.loads(path.read_text(encoding="utf-8"))
             require(isinstance(data, dict) and data.keys() <= {
@@ -77,7 +77,7 @@ class Cluster:
             return cls(target, namespace, server, ca, token, uid,
                        hashlib.sha256(ca.read_bytes()).hexdigest(), runtime, deadline, tuple(sorted(dependencies)))
         except (KeyError, TypeError, ValueError, OSError, AttributeError, ClusterError) as exc:
-            raise ValueError(f"Invalid {SETTING} configuration for the current project.") from exc
+            raise ValueError(f"Invalid {setting} configuration for the current project.") from exc
 
     def public(self):
         # Binding the API identity and policy revision prevents reuse of a preview across clusters.

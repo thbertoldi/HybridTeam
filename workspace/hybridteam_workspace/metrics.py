@@ -92,6 +92,34 @@ def run_readings(task, status):
     return finished, duration_ms, verdict
 
 
+def _kubernetes_usage(run):
+    kubernetes = run.get("kubernetes")
+    jobs = kubernetes.get("jobs") if isinstance(kubernetes, dict) else None
+    if not isinstance(jobs, list) or not jobs:
+        return None
+
+    timed_jobs = 0
+    job_ms = 0
+    cleaned_jobs = 0
+    for job in jobs:
+        if not isinstance(job, dict):
+            return None
+        if job.get("cleaned") is True:
+            cleaned_jobs += 1
+        started = zoned_time(job.get("started"))
+        finished = zoned_time(job.get("finished"))
+        if started and finished and finished >= started:
+            timed_jobs += 1
+            job_ms += (finished - started) // timedelta(milliseconds=1)
+
+    return {
+        "jobs": len(jobs),
+        "timedJobs": timed_jobs,
+        "jobMs": job_ms if timed_jobs else None,
+        "cleanedJobs": cleaned_jobs,
+    }
+
+
 def usage_receipts(tasks):
     """Return only the fields needed for the project usage view, with undated runs last."""
     rows = []
@@ -119,6 +147,9 @@ def usage_receipts(tasks):
         cached = cached_input_tokens(run)
         if cached is not None:
             row["cachedInputTokens"] = cached
+        kubernetes = _kubernetes_usage(run)
+        if kubernetes is not None:
+            row["kubernetes"] = kubernetes
         rows.append((finished or datetime.min.replace(tzinfo=timezone.utc), row))
     rows.sort(key=lambda pair: pair[0], reverse=True)
     return [row for _, row in rows]

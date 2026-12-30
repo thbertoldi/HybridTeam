@@ -66,7 +66,10 @@ spec:
       message: Submit one finite Job with no retries, suspension, external controller or custom finalizers.
     - expression: >-
         !has(object.metadata.annotations) &&
-        variables.pod.activeDeadlineSeconds >= 1 && variables.pod.activeDeadlineSeconds <= 600 &&
+        variables.pod.activeDeadlineSeconds >= 1 &&
+        variables.pod.activeDeadlineSeconds <= (
+          'followup.hybridteam.local/maximum-seconds' in namespaceObject.metadata.labels ?
+            int(namespaceObject.metadata.labels['followup.hybridteam.local/maximum-seconds']) : 600) &&
         (!has(variables.pod.terminationGracePeriodSeconds) || variables.pod.terminationGracePeriodSeconds <= 30) &&
         variables.pod.restartPolicy == 'Never' &&
         !variables.pod.automountServiceAccountToken && !variables.pod.enableServiceLinks &&

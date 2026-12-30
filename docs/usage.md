@@ -8,6 +8,8 @@ Open **Project → Usage metrics** in Task Studio. Select a model or a tool to s
 
 **Run time** includes every receipt with a valid dispatch and finish time, including failed runs. The median averages the two middle values for an even sample. P95 uses the nearest rank, so with fewer than 20 timed receipts it equals the longest observation. These times include waiting. They do not measure CPU or GPU consumption.
 
+For a [Kubernetes delivery](../deploy/agents/README.md), the row below the task shows recorded Jobs, their cumulative time and confirmed cleanups. A 10-second agent waiting on a 2-second check can account for 12 seconds of Job time. The task still took 10 seconds. Open the task to inspect missing measurements or an unconfirmed removal.
+
 **Owner evaluation** separates a run's technical state from the person's verdict. Select **Accepted**, **Needs work** or **No verdict** to inspect those runs. A missing or stale assessment counts as **No verdict**. Use **Clear filters** to return to all runs.
 
 **Token coverage** counts a run as complete when the executor reports both input and output, including zero. Select **Incomplete** in the coverage filter to investigate missing counts. API labels identify bindings. They do not establish which company hosted a model or how much it charged. **Raw Prometheus** opens the aggregate export.
@@ -52,6 +54,8 @@ Each token direction accepts a nonnegative integer, including zero. A missing or
 `cachedInputTokens` is an optional subset of `inputTokens`. It appears only when both fields are integers and the cached count ranges from zero through the input count. Studio shows how many receipts reported this subset. A missing field leaves the cache contribution unknown. In the [local Codex workflow](codex-work.md), the model label is the CLI selection and the counts come from the completed turn.
 
 `durationMs` measures elapsed time from `status.startedAt` to `status.finishedAt` in whole milliseconds, discarding fractions of a millisecond. Both timestamps must include a time zone. Missing, invalid or reversed timestamps yield `null`. Equal instants yield zero. This interval covers the managed run, including any worker and tool waits. It cannot establish model speed or cost.
+
+The optional `kubernetes` summary includes `jobs` (recorded dispatches, including incomplete attempts), `timedJobs` (valid intervals), `jobMs` (sum of those intervals in whole milliseconds or `null` if none) and `cleanedJobs` (explicitly confirmed removals). Job time can overlap and is subject to timestamp precision. A recorded zero differs from a missing reading. This projection omits all cluster identifiers and has no effect on token totals or the Prometheus export.
 
 `evaluation` reports `accepted` or `needs-work` from `status.evaluation.verdict` only when `status.observedGeneration` and `metadata.generation` are matching positive integers. A missing, stale or invalid evaluation yields `null`. The execution phase alone cannot establish human acceptance. Reviewer identity and comments remain in the task.
 

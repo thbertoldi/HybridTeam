@@ -61,7 +61,7 @@ function detail(phase, revision) {
   return task
 }
 
-async function studio(t, initial, { review = false } = {}) {
+async function studio(t, initial, { review = false, capabilities = {} } = {}) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH })
   const issues = [], posts = []
   t.after(async () => {
@@ -72,7 +72,7 @@ async function studio(t, initial, { review = false } = {}) {
   page.setDefaultTimeout(6000)
   page.on('pageerror', error => issues.push(error.message))
   const session = { codexPilot: true, display: 'operator', owner: 'operator', readTasks: true, editTasks: true,
-    author: true, namespace: 'engineering', projectName: 'HybridTeam · Local pilot' }
+    author: true, namespace: 'engineering', projectName: 'HybridTeam · Local pilot', ...capabilities }
   if (review) Object.assign(session, { codexPilot: false, editTasks: false, author: false })
   const state = { signedIn: Boolean(initial), task: initial, conflict: false, session, items: [item],
     connections: { sites: [], connections: [], integrations: [] } }
@@ -113,6 +113,8 @@ async function studio(t, initial, { review = false } = {}) {
         state.task = detail('Planned', 4)
         state.task.status.plan.fingerprint = '7'.repeat(64)
         return route.fulfill({ status: 409, json: { detail: 'The plan changed. Review the latest revision.' } })
+      } else if (body.action === 'run' && state.task.status.plan.kubernetes) {
+        state.task = { ...state.task, status:{...state.task.status, phase:'Running'} }
       } else if (body.action === 'run') state.task = detail('Running', 4)
       else if (body.action === 'evaluate') {
         state.task.status.evaluation = { by: 'operator', verdict: body.verdict, comment: body.comment }
@@ -999,4 +1001,234 @@ test('the elicitor sees only the confirmed reply and returns an editable draft w
   await criterion.fill('Keep the value zero.')
   await layout(page, 1280, 'intake-result')
   assert.equal(posts.length, 1)
+})
+
+function kubernetesTask(phase, document = false) {
+  const task = detail(phase, 3)
+  const { status } = task
+  const { plan, run } = status
+  const kubernetes = {
+    target: 'test-west', namespace: 'review-agents', runtimeClassName:'example-runtime',
+    deadlineSeconds:600, checkDeadlineSeconds:90, image:'registry.test/python@sha256:'+'b'.repeat(64),
+    workerSha256:'a'.repeat(64), destinationSha256:'c'.repeat(64),
+  }
+  status.classification = document ? 'document' : 'engineering'
+  plan.kubernetes = kubernetes
+  plan.components = [
+    plan.components[0],
+    { name:'codex-cli', category:'Harness', displayName:'Codex CLI', version:'test' },
+    { name:'kubernetes-'+(document?'document':'code'), category:'Runtime', displayName:'Kubernetes', version:'1.0.0' },
+    ...(document ? [] : [plan.components[1], {name:'python-unittest',category:'Tool',displayName:'Python unittest',version:'1.0.0'}]),
+  ]
+  if (document) {
+    task.metadata.annotations = {}
+    task.spec.request = 'Explain the reported counts'
+    task.spec.requirements = { source:'brief', materials:'Only published observations.' }
+    plan.agent = 'codex-document-author'
+    for (const key of ['sourceFiles','origin','check','baseCommit']) delete plan[key]
+    plan.memoryReference = { title:'Handling missing counts', kind:'Case', revision:2, digest:'7'.repeat(64), body:'Check the sample.' }
+    plan.deliveryContract = { inputs:[{source:'requirements.materials'},{source:'memoryReference'}] }
+  } else {
+    plan.deliveryProtocol = 'studio-delivery-v1'
+    plan.check.dependencies = [{ path:'workspace/hybridteam_workspace/private_dependency.py', sha256:'6'.repeat(64) }]
+    plan.check.coverage = { C1:'test_zero' }
+  }
+  if (!run) return task
+  status.startedAt = '2026-12-01T12:00:00Z'
+  status.finishedAt = '2026-12-01T12:00:08Z'
+  const versions = document ? ['agent'] : ['agent','original','candidate']
+  const jobs = versions.map((version,i) => ({
+    version, name:'internal-job-'+version, uid:'job-uid-'+version, pod:'internal-pod-'+version, podUID:'pod-uid-'+version,
+    serviceAccount:'temporary-'+version, imageID:kubernetes.image, cleaned:true,
+    started:'2026-12-01T12:00:0'+[1,2,5][i]+'Z', finished:'2026-12-01T12:00:0'+[8,3,7][i]+'Z',
+  }))
+  run.kubernetes = { target:kubernetes.target, namespace:kubernetes.namespace, workerSha256:kubernetes.workerSha256,
+    planFingerprint:plan.fingerprint, jobs }
+  run.workerPool = 'Kubernetes'
+  run.harness = 'Codex CLI'
+  run.modelSource = 'requested'
+  run.toolCalls = jobs.slice(1).map(job => ({name:'python-unittest', version:job.version, jobUID:job.uid}))
+  if (document) {
+    delete run.codeChange
+    run.document = {summary:'Sample report',artifact:'Zero and missing values are distinct.'}
+    run.checks = ['Confirmed inputs','Document format','Saved proposal'].map(label=>({label,passed:true}))
+  } else {
+    run.checks.unshift({ label:'Original · '+plan.check.module, passed:true, observed:'Assertion failed' })
+    run.delivery = {suitePassed:true, evidence:[{ criterion:'C1', originalPassed:false, candidatePassed:true,
+      change:'Keep reported zero values.', verify:'Read the two observations.', limitation:'One fixture.' }]}
+  }
+  return task
+}
+
+async function agentLayout(page, selector, width, name) {
+  await page.setViewportSize({width,height:880})
+  const panel = page.locator(selector)
+  await panel.waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),name)
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth),name)
+  assert.doesNotMatch(await panel.innerText(), /[a-f0-9]{64}|internal-job-|job-uid-|internal-pod-|Local regression|Local checks|Verificações locais/)
+  if (process.env.HT_AGENT_EXECUTION_SHOTS)
+    await panel.screenshot({path:path.join(process.env.HT_AGENT_EXECUTION_SHOTS,name+'-'+width+'.png')})
+}
+
+test('Kubernetes code plan separates model inputs, agent work and test jobs before one bound authorization', async t => {
+  const task = kubernetesTask('Planned')
+  const { page, posts, state, button } = await studio(t,task,{capabilities:{codexRunEnabled:true,codexDelivery:true}})
+  const scope = page.locator('#codex-scope')
+  const dispatch = button('Run on Kubernetes')
+  await dispatch.waitFor()
+  assert.ok(await dispatch.isEnabled())
+  assert.equal(await button('Run with Codex').count(),0)
+  assert.match(await scope.innerText(), /Code agent · Kubernetes/)
+  assert.match(await scope.innerText(), /test-west/)
+  assert.match(await scope.innerText(), /review-agents/)
+  assert.match(await scope.innerText(), /one potentially billable model request/)
+  assert.match(await scope.innerText(), /Codex credentials stay outside the cluster/)
+  assert.match(await scope.innerText(), /cannot write to the repository/)
+  assert.match(await page.locator('#scope-inputs').innerText(), /dependencies stay out of the model request/)
+  assert.doesNotMatch(await page.locator('#scope-inputs').innerText(), /test_verdict_tokens|private_dependency/)
+  assert.match(await page.locator('#scope-cluster').innerText(), /separate Jobs run Python unittest/)
+  assert.match(await page.locator('#scope-cluster').innerText(), /Test dependencies · 1/)
+  assert.match(await dispatch.getAttribute('aria-describedby'), /scope-destination/)
+  await agentLayout(page,'#codex-scope',1366,'code-plan')
+  await scope.locator('.cluster-settings summary').press('Enter')
+  assert.match(await scope.innerText(), /private_dependency.py/)
+  assert.match(await scope.innerText(), /metrics.py/)
+  assert.match(await scope.innerText(), /600 s/)
+  assert.match(await scope.innerText(), /90 s/)
+  await agentLayout(page,'#codex-scope',320,'code-plan-files')
+  await scope.locator('.cluster-settings summary').press('Enter')
+  const outcome = page.getByLabel('Outcome',{exact:true})
+  await outcome.fill('A different change')
+  assert.ok(await dispatch.isDisabled())
+  await outcome.fill(brief.outcome)
+  assert.equal(posts.length,0)
+  await dispatch.press('Enter')
+  await page.locator('#codex-running:focus').waitFor()
+  assert.match(await page.locator('#codex-running').innerText(), /Kubernetes.*test-west \/ review-agents/)
+  assert.deepEqual(posts,[{key:'/api/tasks/usage/actions',body:{uid:'fixture',revision:'3',action:'run',planDigest:task.status.plan.fingerprint}}])
+  state.task = kubernetesTask('Succeeded')
+  state.task.status.run.kubernetes.jobs[2].cleaned = false
+  await page.reload()
+  await page.getByText(/Separate Kubernetes Jobs ran the same/).waitFor()
+  await page.getByRole('link',{name:'Kubernetes · View execution'}).click()
+  await agentLayout(page,'.trace-detail',1366,'code-history')
+  assert.equal(await page.locator('.agent-execution li').count(),3)
+  assert.match(await page.locator('.agent-execution').innerText(),/Removal unconfirmed/)
+  await button('Agent').click()
+  await agentLayout(page,'.desk-secondary',1366,'code-agent')
+  assert.match(await page.locator('.desk-secondary').innerText(),/Tool calls · 2/)
+  await button('Português').click()
+  await agentLayout(page,'.desk-secondary',320,'codigo-agente')
+  assert.equal(posts.length,1)
+})
+
+test('Kubernetes document authorization in Portuguese shows materials and one author Job without regression tools', async t => {
+  const {page,state,posts,button} = await studio(t,kubernetesTask('Planned',true),{capabilities:{documentTasks:true}})
+  await button('Português').click()
+  await agentLayout(page,'#codex-scope',1280,'documento-plano')
+  const scope = page.locator('#codex-scope')
+  assert.match(await scope.innerText(),/Autor de documentos · Kubernetes/)
+  assert.match(await scope.innerText(),/material de referência/)
+  assert.match(await scope.innerText(),/Handling missing counts/)
+  assert.match(await scope.innerText(),/Um Job prepara o documento/)
+  assert.match(await scope.innerText(),/credenciais do Codex ficam fora do cluster/)
+  assert.doesNotMatch(await scope.innerText(),/unittest|módulo de teste|regressão/)
+  await agentLayout(page,'#codex-scope',320,'documento-plano')
+  await button('Executar no Kubernetes').click()
+  await page.locator('#codex-running').waitFor()
+  assert.equal(posts.length,1)
+  state.task = kubernetesTask('Succeeded',true)
+  await page.reload()
+  await page.getByRole('link',{name:'Kubernetes · Ver execução'}).waitFor()
+  await agentLayout(page,'.review-desk',1280,'documento-resultado')
+  await button('Agente').click()
+  await agentLayout(page,'.desk-secondary',1280,'documento-agente')
+  assert.match(await page.locator('.desk-secondary').innerText(),/Esforço · Alto/)
+  assert.equal(await page.locator('.agent-execution li').count(),1)
+  assert.doesNotMatch(await page.locator('.agent-execution').innerText(),/Python unittest|Versão proposta/)
+  assert.equal(posts.length,1)
+})
+
+test('an incomplete Kubernetes plan, a different receipt and missing or partial Jobs never imply a verified run', async t => {
+  const task = kubernetesTask('Planned')
+  delete task.status.plan.kubernetes.workerSha256
+  const {page,button,posts,state} = await studio(t,task)
+  await page.getByText(/The plan is incomplete/).waitFor()
+  assert.ok(await button('Run on Kubernetes').isDisabled())
+  state.task = kubernetesTask('Succeeded')
+  state.task.status.run.kubernetes.namespace = 'different'
+  await page.reload()
+  await button('Agent').click()
+  await page.getByText(/could not match the Job records/).waitFor()
+  assert.equal(await page.locator('.agent-execution li').count(),0)
+  assert.equal(await button('Review delivery').count(),0)
+  state.task = kubernetesTask('Failed')
+  state.task.status.phase = 'Running'
+  state.task.status.run.kubernetes.jobs = [{version:'agent'}]
+  delete state.task.status.run.codeChange
+  delete state.task.deliveryReview
+  await page.reload()
+  await page.getByText('Awaiting result',{exact:true}).waitFor()
+  assert.doesNotMatch(await page.locator('.agent-execution').innerText(),/Removal unconfirmed|Execution failed/)
+  for (const jobs of [[], [{version:'agent',name:'internal-job-1'}]]) {
+    state.task = kubernetesTask('Failed')
+    state.task.status.run.state = 'TASK_STATE_FAILED'
+    state.task.status.run.kubernetes.jobs = jobs
+    state.task.status.run.kubernetes.modelAttempted = !!jobs.length
+    delete state.task.status.run.codeChange
+    delete state.task.status.run.result
+    if (!jobs.length) delete state.task.deliveryReview
+    await page.reload()
+    await agentLayout(page,'.agent-execution',390,'failed-'+jobs.length)
+    assert.equal(await page.locator('.agent-execution li').count(),jobs.length)
+    assert.match(await page.locator('.agent-execution').innerText(),jobs.length ? /may be incomplete/ : /without a Job record/)
+    assert.match(await page.locator('.agent-execution').innerText(),jobs.length ? /may have sent.*unconfirmed.*Charges may apply/ : /No model request attempt/)
+    await page.getByRole('heading',{name:'No delivery to review'}).waitFor()
+    assert.doesNotMatch(await page.locator('body').innerText(),/TASK_STATE_FAILED|owner evaluates the returned artifact|internal-job-/)
+    assert.equal(await button('Review delivery').count(),0)
+  }
+  await page.setViewportSize({width:1280,height:880})
+  await button('Português').click()
+  await page.getByRole('heading',{name:'Sem entrega para avaliar'}).waitFor()
+  await agentLayout(page,'.agent-execution',390,'falha-parcial')
+  assert.match(await page.locator('.agent-execution').innerText(),/pode ter enviado.*não foi confirmada.*Pode haver cobrança/)
+  await page.getByText('Evidências da execução',{exact:true}).click()
+  assert.match(await page.locator('body').innerText(),/TASK_STATE_FAILED/)
+  delete state.task.status.run
+  delete state.task.deliveryReview
+  await page.reload()
+  await page.getByText(/não informa se houve chamada ao modelo/).waitFor()
+  assert.equal(posts.length,0)
+})
+
+test('Kubernetes Case drafts require the two matching unittest job receipts and an accepted delivery', async t => {
+  const task = kubernetesTask('Succeeded')
+  task.status.plan.adaptation = { memory:'enabled' }
+  task.status.evaluation = { verdict:'accepted', by:'operator', comment:'Reviewed.' }
+  task.deliveryReview.reviewedDigest = digest
+  const {page,posts,state} = await studio(t,task,{capabilities:{proposeCases:true,localMemory:true,caseExport:true}})
+  await page.route('**/api/memory',route=>route.fulfill({json:[]}))
+  await page.goto(origin+'/#/curation?task=usage')
+  await page.getByText('Prepare a Case draft').waitFor()
+  for (const change of [
+    status => { status.run.toolCalls[0].jobUID = 'other' },
+    status => { status.run.toolCalls[0].version = 'candidate' },
+    status => { status.run.toolCalls[0].name = 'other-tool' },
+    status => { status.run.toolCalls = [] },
+    status => status.run.toolCalls.push({ name:'other-tool' }),
+    status => status.plan.components.pop(),
+    status => status.plan.components.push({ category:'Tool', name:'other-tool' }),
+    status => { status.run.kubernetes.jobs[0].uid = status.run.kubernetes.jobs[1].uid },
+    status => { status.evaluation.verdict = 'needs-work' },
+  ]) {
+    state.task = structuredClone(task)
+    change(state.task.status)
+    await page.reload()
+    await page.getByRole('link',{name:'View delivery'}).waitFor()
+    assert.equal(await page.locator('.case-draft').count(),0)
+    await page.getByText('No draft is available for this delivery.').waitFor()
+  }
+  assert.equal(posts.length,0)
 })

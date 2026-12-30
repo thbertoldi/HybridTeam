@@ -4,7 +4,9 @@ Clear to Humans Studio keeps delivery review and the decision to reuse an experi
 
 Start with the outcome you need. The local pilot can produce a document from a brief or propose a scoped change to Python code in this repository from a GitHub activity. Review the scope, confirm a model call and inspect the result before deciding whether it meets the brief. The regular Studio service keeps its Rancher identity and execution path.
 
-Set `HT_CODEX_CONVERSATION=1` to let the owner [discuss a verified delivery](delivery-conversation.md) in **Result**. Opening the conversation is free of model calls. Each submitted question authorizes one additional call. Also set `HT_CODEX_FOLLOWUP=1` to [design and run an additional test](delivery-conversation.md#request-an-additional-test) before the decision. To run these additional tests in a project namespace, follow the [Kubernetes setup](../deploy/followup/README.md) and set `HT_CODEX_FOLLOWUP_KUBERNETES` to the absolute path of the private destination file. The delivery generator, original checks and conversation still run through the local pilot.
+For a Kubernetes delivery, [configure the agent destination](../deploy/agents/README.md) and set `HT_CODEX_AGENT_KUBERNETES` **before planning**. The catalog and confirmation show the agent runtime and any check tool. Review what goes to the cluster and what goes to the model. The signed-in CLI stays on the Studio host. The execution view tracks the agent Job and, for Python tasks, separate checks of the original and proposed versions. Missing or changed cluster authorization stops the run.
+
+Set `HT_CODEX_CONVERSATION=1` to let the owner [discuss a verified delivery](delivery-conversation.md) in **Result**. Opening the conversation is free of model calls. Each submitted question authorizes one additional call. Also set `HT_CODEX_FOLLOWUP=1` to [design and run an additional test](delivery-conversation.md#request-an-additional-test) before the decision. To run these additional tests in a project namespace, follow the [Kubernetes setup](../deploy/followup/README.md) and set `HT_CODEX_FOLLOWUP_KUBERNETES` to the absolute path of the private destination file. This setting applies only to additional tests.
 
 ## Start a document task without a repository
 
@@ -121,14 +123,14 @@ The pilot rechecks the stored revision, source import, connection, evidence and 
 
 ## Authorize a single GitHub task
 
-Stop the planning server and review the scope file, the entire selected file at the pinned commit, both skills and the local test. Use only content the operator may send to the model provider. Use Codex CLI 0.180.0 for new runs. Historical receipts from 0.179.0 retain their recorded version. The setup requires a working host login, Bubblewrap with user namespaces, a merged `/usr` and `/usr/bin/python3`. The [local adapter](codex-work.md#dispatch-deliberately) requests the model recorded in the plan. Provider routing is unverified.
+Stop the planning server and review the scope file, the entire selected file at the pinned commit, both skills and the local test. Use only content the operator may send to the model provider. Use Codex CLI 0.180.0 for new runs. Historical receipts from 0.179.0 retain their recorded version. A working host login is required. Local code checks also need Bubblewrap with user namespaces, a merged `/usr` and `/usr/bin/python3`. The [local adapter](codex-work.md#dispatch-deliberately) requests the model recorded in the plan. Provider routing is unverified.
 
 ```sh
 PYTHONPATH="$work/extra" workspace/.venv/bin/python -B workspace/lab/codex_pilot.py \
   --state "$work/state" --scope "$work/scope.json" --lessons --allow-one-run
 ```
 
-Sign in again and open the confirmed task. **Run with Codex** spends the operator's allowance. The CLI receives the brief, request, materials, base commit, selected file, skill instructions and any explicitly selected reference. The model returns exact replacements. The [check runner](../tools/codex_check.py) tests the original and candidate in separate Bubblewrap processes. The web service never applies the patch to the checkout.
+Sign in again and open the confirmed task. **Run with Codex** spends the operator's allowance. The CLI receives the brief, request, materials, base commit, selected file, skill instructions and any explicitly selected reference. The model returns exact replacements. The [local check runner](../tools/codex_check.py) tests the two versions in separate Bubblewrap processes. With an agent destination, the [dispatcher](../workspace/lab/agent_execution.py) verifies admission before claiming a run. The agent then requests the baseline check in the cluster before invoking the model. The web service never applies the patch to the checkout.
 
 | Boundary | Behavior |
 | --- | --- |

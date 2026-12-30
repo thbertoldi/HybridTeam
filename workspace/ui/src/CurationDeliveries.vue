@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowLeft, ArrowUpRight, ChevronRight, Code2, FileText, FilePenLine } from 'lucide-vue-next'
-import { api, taskLink, taskPhase, taskTitle, validSourceRevision } from './shared.js'
+import { api, canDraftFromRun, taskLink, taskPhase, taskTitle, validSourceRevision } from './shared.js'
 import { historyLink } from './traceLinks.js'
 import { dateLabel, kindName } from './CurationDocuments.js'
 import CaseDraft from './CaseDraft.vue'
@@ -17,6 +17,8 @@ const loading = ref(false)
 const error = ref('')
 const title = task => taskTitle(task.spec.brief?.outcome || task.status.brief?.outcome || task.spec.request)
 const verdict = computed(() => selected.value?.status.evaluation?.verdict)
+const canDraft = computed(() => verdict.value === 'accepted' && selected.value.status.classification === 'engineering' &&
+  canDraftFromRun(selected.value.status))
 let revision = 0
 
 async function read(name) {
@@ -116,11 +118,10 @@ onBeforeUnmount(() => { revision++ })
           <ChevronRight :size="18" aria-hidden="true" />
         </button>
       </div>
-      <p v-if="selected && !learning && !linked.length && (verdict !== 'accepted' || selected.status.classification !== 'engineering')" class="cur-intro">
+      <p v-if="selected && !learning && !linked.length && !canDraft" class="cur-intro">
         {{ t('No draft is available for this delivery.', 'Esta entrega ainda não tem rascunho disponível.') }}
       </p>
-      <CaseDraft v-if="selected && verdict === 'accepted' && selected.status.classification === 'engineering'
-        && selected.status.run.toolCalls?.length === 0" :key="selected.metadata.uid" :task="selected" />
+      <CaseDraft v-if="canDraft" :key="selected.metadata.uid" :task="selected" />
       <LearningProposal v-if="selected && learning" :key="selected.status.executionId + selected.deliveryReview.digest"
         :task="selected" :linked="linked" @saved="emit('saved')" @open="emit('open', $event)" />
     </div>

@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import {
   ArrowDown, ArrowUpRight, ChartPie, ChevronDown, ChevronRight, CircleCheck, CircleDashed,
   ClipboardCheck, Clock3, Cpu, Database, FileQuestion, Info, Layers, ListFilter, MessageSquareDiff, MessageSquareText,
-  RotateCw, Search, Wrench, X,
+  RotateCw, Search, Server, Wrench, X,
 } from 'lucide-vue-next'
 import { api, taskLink, useAction, when } from './shared.js'
 import { t } from './locale.js'
@@ -44,11 +44,23 @@ function elapsed(ms) {
   return ms < 1000 ? count(ms) + ' ms' : count(ms / 1000) + ' s'
 }
 
+function jobReadings(k) {
+  if (!measured(k?.jobs) || !k.jobs) return null
+  const coverage = n => measured(n) && n <= k.jobs ? count(n) + '/' + count(k.jobs) : null
+  const timed = coverage(k.timedJobs)
+  const duration = timed && k.timedJobs && measured(k.jobMs) ? elapsed(k.jobMs) : null
+  return {
+    jobs: count(k.jobs) + (k.jobs === 1 ? ' Job' : ' Jobs'),
+    duration, partial: duration && k.timedJobs < k.jobs ? timed : null,
+    cleaned: coverage(k.cleanedJobs), complete: k.cleanedJobs === k.jobs,
+  }
+}
+
 // Only reported counts contribute. A cache reading is a subset of the same input.
 function readings(row) {
   const inputTokens = measured(row.inputTokens) ? row.inputTokens : null
   return {
-    ...row, inputTokens,
+    ...row, inputTokens, cluster: jobReadings(row.kubernetes),
     outputTokens: measured(row.outputTokens) ? row.outputTokens : null,
     cachedInputTokens: inputTokens != null && measured(row.cachedInputTokens) && row.cachedInputTokens <= inputTokens
       ? row.cachedInputTokens : null,
@@ -202,6 +214,11 @@ function showRuns(selection = {}) {
         <dt>{{ t('Run time', 'Tempo de execução') }}</dt>
         <dd>{{ t('From dispatch to finish, including waits. Only measured runs count. The median is the midpoint. P95 is the first duration covering at least 95% of the sample.',
           'Do envio ao término, incluindo esperas. Só entram durações conhecidas. A mediana é o valor central. O P95 é a menor duração que abrange ao menos 95% da amostra.') }}</dd>
+      </div>
+      <div v-if="receipts?.some(run => run.cluster)">
+        <dt>Kubernetes</dt>
+        <dd>{{ t('Cumulative time sums measured Job intervals, even when they overlap. Cleanup counts confirmed removals. CPU usage and billing require separate measurements.',
+          'O tempo acumulado soma os intervalos medidos dos Jobs, mesmo quando se sobrepõem. A limpeza conta remoções confirmadas. Uso de CPU e cobrança exigem medições próprias.') }}</dd>
       </div>
     </dl>
     <p v-if="error" class="error" role="alert">
@@ -426,9 +443,9 @@ function showRuns(selection = {}) {
               <th>{{ t('Time / review', 'Tempo / avaliação') }}</th><th>{{ t('Finished', 'Término') }}</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="(run, index) in filtered" :key="known(run.task) ? run.task : index">
-              <th scope="row">
+          <tbody v-for="(run, index) in filtered" :key="known(run.task) ? run.task : index">
+            <tr :class="{ 'with-cluster': run.cluster }">
+              <th :scope="run.cluster ? 'rowgroup' : 'row'">
                 <a v-if="known(run.task)" :href="taskLink(run.task)">{{ run.task }}</a>
                 <span v-else>{{ t('Unknown task', 'Tarefa desconhecida') }}</span>
                 <small>{{ named(run.agent) }}</small>
@@ -458,6 +475,22 @@ function showRuns(selection = {}) {
                 <time v-if="run.finishedAt" :datetime="run.finishedAt" :title="run.finishedAt">{{ when(run.finishedAt) }}</time>
                 <span v-else>{{ t('Not recorded', 'Sem registro') }}</span>
                 <Status :value="named(run.phase)" />
+              </td>
+            </tr>
+            <tr v-if="run.cluster" class="job-row">
+              <td colspan="7">
+                <div class="job-usage">
+                  <b><Server :size="16" aria-hidden="true" /> Kubernetes · {{ run.cluster.jobs }}</b>
+                  <span v-if="run.cluster.duration">
+                    {{ t('Cumulative time', 'Tempo acumulado') }} {{ run.cluster.duration }}
+                    <template v-if="run.cluster.partial">({{ run.cluster.partial }} {{ t('timed', 'medidos') }})</template>
+                  </span>
+                  <span v-else>{{ t('Time unavailable', 'Tempo sem medição') }}</span>
+                  <span :class="run.cluster.complete ? 'accepted' : 'incomplete'">
+                    <component :is="run.cluster.complete ? CircleCheck : CircleDashed" :size="15" aria-hidden="true" />
+                    {{ t('Cleanup confirmed', 'Limpeza confirmada') }} {{ run.cluster.cleaned ?? t('Unknown', 'Sem dados') }}
+                  </span>
+                </div>
               </td>
             </tr>
           </tbody>
