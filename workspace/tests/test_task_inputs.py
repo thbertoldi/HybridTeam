@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from copy import deepcopy
@@ -13,7 +14,6 @@ import httpx
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-
 from hybridteam_workspace.app import create_app
 from hybridteam_workspace.rancher import Rancher
 from hybridteam_workspace.sources import Sources
@@ -143,7 +143,12 @@ class TaskInputs(unittest.TestCase):
         self.assertEqual(confirmed["metadata"]["annotations"]["hybridteam.local/source-revision"],
                          changed["sourceRevision"])
         self.assertEqual(self.post("tasks", pending, 201), confirmed)
-        self.assertEqual(self.client.get("/api/tasks/" + created["metadata"]["name"]).json(), created)
+        detail = self.client.get("/api/tasks/" + created["metadata"]["name"]).json()
+        trace = detail.pop("provenance")
+        self.assertEqual(detail, created)
+        self.assertEqual((trace["state"], trace["binding"]), ("changed", "studio"))
+        self.assertEqual(trace["source"]["title"], original["title"])
+        self.assertEqual(trace["source"]["revision"], original["sourceRevision"])
         self.assertEqual(len(self.tasks), 2)
 
     def test_the_same_timestamp_or_missing_date_cannot_hide_a_content_change(self):
@@ -174,8 +179,13 @@ class TaskInputs(unittest.TestCase):
             self.post("tasks", {**draft, "request": "Other text"}, 409)
         self.tracker.assert_called_once()
         current, = self.client.get("/api/activity", params={"item": draft["source"]}).json()
+        self.assertEqual(current.pop("tasks"), [{"name": created["metadata"]["name"], "current": True,
+                                               "phase": "Processing", "binding": "studio"}])
         self.assertEqual(current, {**self.original, "sourceEnabled": False})
-        self.assertEqual(self.client.get("/api/tasks/" + created["metadata"]["name"]).json(), created)
+        detail = self.client.get("/api/tasks/" + created["metadata"]["name"]).json()
+        trace = detail.pop("provenance")
+        self.assertEqual(detail, created)
+        self.assertEqual((trace["enabled"], trace["binding"]), (False, "studio"))
         self.post(self.path + "/state", {"enabled": True, "revision": paused["revision"]})
         self.post("tasks", pending, 201)
         self.assertEqual(len(self.tasks), 2)
@@ -231,7 +241,23 @@ class TaskInputs(unittest.TestCase):
         task, = self.client.get("/api/tasks").json()
         self.assertEqual(task["origin"], self.original["id"])
         self.assertIsNone(task["originRevision"])
-        self.assertEqual(self.client.get("/api/tasks/" + task["name"]).json(), prior)
+        detail = self.client.get("/api/tasks/" + task["name"]).json()
+        self.assertEqual(detail.pop("provenance"), {"state": "unverified"})
+        self.assertEqual(detail, prior)
+
+    def test_snapshot_write_failure_preserves_creation_and_never_backfills_on_retry(self):
+        draft = self.draft()
+        with (
+            patch("hybridteam_workspace.app.record_source", side_effect=sqlite3.OperationalError),
+            self.assertLogs("hybridteam_workspace.app", level="WARNING"),
+        ):
+            created = self.post("tasks", draft, 201)
+        self.assertEqual(self.post("tasks", draft, 201), created)
+        path = "/api/tasks/" + created["metadata"]["name"]
+        self.assertEqual(self.client.get(path).json()["provenance"]["binding"], "annotations")
+        with patch.object(Rancher, "permitted", return_value=False):
+            self.assertNotIn("provenance", self.client.get(path).json())
+        self.assertEqual(len(self.tasks), 1)
 
     def test_local_update_during_catalog_check_is_rechecked_before_submit(self):
         check = Sources.require_revision

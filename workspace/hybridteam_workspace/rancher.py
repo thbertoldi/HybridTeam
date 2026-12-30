@@ -132,7 +132,7 @@ class Rancher:
     def task(self, token, name):
         return self.call("GET", self.project + "/engineeringtasks/" + quote(name, safe=""), token)
 
-    def create(self, token, owner, name, request, annotations=None):
+    def create(self, token, owner, name, request, annotations=None, *, on_created=None):
         metadata = {"name": name, "namespace": self.namespace, "annotations": annotations or {}}
         body = {
             "apiVersion": VERSION,
@@ -141,7 +141,7 @@ class Rancher:
             "spec": {"requestedBy": owner, "request": request, "action": "elicit", "answers": []},
         }
         try:
-            return self.call("POST", self.project + "/engineeringtasks", token, body)
+            task = self.call("POST", self.project + "/engineeringtasks", token, body)
         except HTTPException as exc:
             if exc.status_code != 409:
                 raise
@@ -149,6 +149,10 @@ class Rancher:
             if not same_submission(previous, owner, request, metadata["annotations"]):
                 raise HTTPException(409, "This task key was already used with different text or origin.") from exc
             return previous
+        # A conflict can be a replay of a task created outside Studio. Never certify its source.
+        if on_created is not None:
+            on_created(task)
+        return task
 
     def patch(self, token, task, fields, *, annotations=None):
         meta = task["metadata"]

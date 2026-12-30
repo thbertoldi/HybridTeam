@@ -15,17 +15,30 @@ from fastapi import HTTPException
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import codex_work as worker
-from hybridteam_workspace.evidence import REVIEWED
+from hybridteam_workspace.evidence import (
+    ATTACHMENTS,
+    REVIEWED,
+    references,
+    stage_evidence,
+)
 from hybridteam_workspace.rancher import phase
 from hybridteam_workspace.request_language import portuguese
 from hybridteam_workspace.sources import activity_revision
 from hybridteam_workspace.store import now
-from lab.codex_review import ACCOUNT, NAMESPACE, CodexProject, catalog, verify_change
+from lab.codex_review import (
+    ACCOUNT,
+    NAMESPACE,
+    CodexProject,
+    catalog,
+    read_file,
+    verify_change,
+)
+from lab.pilot_evidence import EvidenceTransaction, same_execution, verified_execution
 from lab.pilot_sources import REPO, SCOPE, PilotSources
-from lab.pilot_sources import SITE as SITE
 
-from lab import pilot_elicitation, pilot_learning, pilot_memory
+from lab import pilot_elicitation, pilot_learning, pilot_memory, pilot_sources
 
+SITE = pilot_sources.SITE
 QUESTION = "What should change in the project as a result of this activity?"
 DOCUMENT_QUESTION = "Who will use the delivery, and what should they be able to do after reading it?"
 PREFIX = "hybridteam.local/"
@@ -191,8 +204,8 @@ class PilotProject(CodexProject):
                     continue
                 name = task["metadata"]["name"]
                 try:
-                    _, info = pilot_learning.verified(self, db, user, name)
-                    result = pilot_learning.describe(db, info)
+                    _, info, receipt = pilot_learning.verified(self, db, user, name)
+                    result = pilot_learning.describe(db, info, receipt)
                 except HTTPException:
                     # An unverifiable proposal cannot supply trusted token counts.
                     continue
@@ -383,26 +396,42 @@ class PilotProject(CodexProject):
             name = path[len(base) + 1 :]
             if method == "GET":
                 with self.store.db() as db:
+                    db.execute("BEGIN")
                     task = self.read(db, name)
-                if phase(task) == "Succeeded":
-                    self.verify_delivery(task)
+                    annotations = task["metadata"].get("annotations") or {}
+                    if phase(task) == "Succeeded" or ATTACHMENTS in annotations or REVIEWED in annotations:
+                        self.verify_delivery(db, task)
                 return task
             if method == "PATCH" and patch:
                 return self.update(name, data)
         raise HTTPException(403, "Operation outside the local pilot.")
 
-    def verify_delivery(self, task):
+    def verify_delivery(self, db, task):
         name = task["metadata"]["name"]
         folder = self.batch / name
         try:
             if not re.fullmatch(r"studio-[a-f0-9-]{36}", name) or folder.is_symlink():
                 raise ValueError
+            execution, receipt = verified_execution(task, db)
+            status = execution["status"]
+            require(
+                db.execute(
+                    "SELECT 1 FROM pilot_runs WHERE grant=? AND execution=?",
+                    (status["plan"]["scopeSha256"], status["executionId"]),
+                ).fetchone(),
+                "Missing execution claim.",
+            )
             if is_document(task):
                 from lab import pilot_documents
-                pilot_documents.verify(folder, task)
-                return
-            verify_change(folder / "task.json", task["status"])
-        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+                pilot_documents.verify(folder, execution)
+            else:
+                path = folder / "task.json"
+                saved = json.loads(read_file(path))
+                if not same_execution(saved, execution):
+                    raise ValueError
+                verify_change(path, status)
+            return execution, receipt
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
             item = "document" if is_document(task) else "patch"
             raise HTTPException(409, f"The saved {item} and execution receipt cannot be verified.") from exc
 
@@ -491,10 +520,12 @@ class PilotProject(CodexProject):
             with self.store.db() as db:
                 self.compose(task, self.origin(db, task), db)
             status["confirmedAt"] = worker.now()
-        elif "evaluation" in fields and p == "Succeeded" and not spec.get("evaluation"):
-            self.verify_delivery(task)
+        elif (
+            set(fields) == {"evaluation"} and p == "Succeeded"
+            and not spec.get("evaluation") and not status.get("evaluation")
+        ):
             annotations = data["metadata"].get("annotations", {})
-            require(annotations.get(REVIEWED), "The delivery digest is required.")
+            require(set(annotations) == {REVIEWED}, "The delivery digest is required.")
             task["metadata"]["annotations"].update(annotations)
             status["evaluation"] = {**fields["evaluation"], "at": worker.now(), "by": ACCOUNT}
         else:
@@ -505,6 +536,29 @@ class PilotProject(CodexProject):
             self.read(db, name, data["metadata"])
             if fields.get("action") == "plan":
                 self.check_reference(db, task)
+            if "evaluation" in fields:
+                self.verify_delivery(db, task)
+            self.write(db, task)
+        return task
+
+    def attach_evidence(self, user, task, body):
+        """Stage and publish under one revision lock, including rollback of any rejected PNGs."""
+        meta = task["metadata"]
+        with self.store.db(write=True) as db:
+            task = self.read(db, meta["name"], meta)
+            require(phase(task) == "Succeeded", "Review a successful local execution first.")
+            require(
+                user["owner"] == task["spec"]["requestedBy"] == self.who(user["token"]) == ACCOUNT
+                and db.execute(
+                    "SELECT 1 FROM sessions WHERE id=? AND owner=? AND expires>?",
+                    (user["id"], ACCOUNT, now()),
+                ).fetchone(),
+                "An active local operator session is required.",
+                403,
+            )
+            uid = stage_evidence(task, EvidenceTransaction(db), user["owner"], body)
+            task["metadata"]["annotations"][ATTACHMENTS] = ",".join([*references(task), uid])
+            self.verify_delivery(db, task)
             self.write(db, task)
         return task
 
@@ -519,9 +573,7 @@ class PilotProject(CodexProject):
         require(
             self.memory and task["spec"]["requestedBy"] == ACCOUNT, "Local lesson export is disabled.", 403
         )
-        if phase(task) == "Succeeded":
-            self.verify_delivery(task)
-        return draft(task, **fields)
+        return draft(task, project=self, **fields)
 
     def dispatch(self, user, task, confirmed):
         meta, status = task["metadata"], task["status"]

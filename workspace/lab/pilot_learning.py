@@ -10,11 +10,11 @@ from typing import Literal
 
 from fastapi import Depends, HTTPException
 from hybridteam_workspace.draft_case import SENSITIVE
-from hybridteam_workspace.evidence import HEX, binding, fingerprint
+from hybridteam_workspace.evidence import HEX, fingerprint
 from hybridteam_workspace.metrics import cached_input_tokens, token_samples
 from hybridteam_workspace.request_language import portuguese
 from hybridteam_workspace.store import now
-from lab.codex_review import ACCOUNT, read_file
+from lab.codex_review import ACCOUNT
 from lab.pilot_memory import Strict, check
 from pydantic import Field
 
@@ -100,11 +100,6 @@ def project_data(project, db, task, origin):
             and project.origin(db, task) == status["plan"]["origin"],
             "The local source or scope changed.",
         )
-        saved = json.loads(read_file(project.batch / origin["task"] / "task.json"))
-        check(
-            saved["metadata"]["name"] == origin["task"] and binding(saved) == binding(task),
-            "The saved execution receipt changed.",
-        )
         data = {
             "file": origin["file"].split("/")[-1],
             "test": origin["test"],
@@ -138,7 +133,7 @@ def verified(project, db, user, task, expected=None):
     project.check_scope()
     try:
         current = project.read(db, task)
-        origin = pilot_memory.evidence(project, db, current)
+        origin, receipt = pilot_memory.evidence(project, db, current)
         plan = current["status"]["plan"]
         profile = next(c for c in plan["components"] if c["category"] == "Model")
         model, effort = profile["version"], profile["settings"]["effort"]
@@ -152,7 +147,7 @@ def verified(project, db, user, task, expected=None):
         )
         if expected:
             check(
-                (expected.execution, expected.receipt) == (origin["execution"], origin["evidence"]),
+                (expected.execution, expected.receipt) == (origin["execution"], receipt),
                 "The delivery changed. Reload the task before continuing.",
             )
         data = project_data(project, db, current, origin)
@@ -167,6 +162,7 @@ def verified(project, db, user, task, expected=None):
         RecursionError,
     ):
         raise HTTPException(409, "A verified, completed pilot execution is required.") from None
+    # Proposal hashes stay bound to the immutable execution. Confirmation covers the current review.
     return origin, {
         "execution": origin["execution"],
         "receipt": origin["evidence"],
@@ -174,7 +170,7 @@ def verified(project, db, user, task, expected=None):
         "modelSource": "requested",
         "effort": effort,
         "input": data,
-    }
+    }, receipt
 
 
 def proposal(project, origin, info, raw):
@@ -215,12 +211,12 @@ def turn_usage(reported):
     return usage
 
 
-def describe(db, info):
+def describe(db, info, receipt):
     row = db.execute("SELECT * FROM pilot_learning WHERE execution=?", (info["execution"],)).fetchone()
     if not row:
-        return {**info, "state": "ready"}
+        return {**info, "receipt": receipt, "state": "ready"}
     check(row["receipt"] == info["receipt"], "The original receipt changed.")
-    result = {**info, "state": row["state"]}
+    result = {**info, "receipt": receipt, "state": row["state"]}
     if row["result"] is not None:
         try:
             payload = json.loads(row["result"])
@@ -254,16 +250,16 @@ def register(app, project, reader):
     def inspect(task: str, user=auth):
         with project.store.db() as db:
             db.execute("BEGIN")
-            _, info = verified(project, db, user, task)
-            return describe(db, info)
+            _, info, receipt = verified(project, db, user, task)
+            return describe(db, info, receipt)
 
     @app.post(ROUTE)
     def learn(task: str, body: Confirm, user=auth):
         check(body.confirm, "Confirm one additional Codex call.", 422)
         with project.store.db(write=True) as db:
-            origin, info = verified(project, db, user, task, body)
+            origin, info, receipt = verified(project, db, user, task, body)
             use_pt = portuguese(project.read(db, task)["spec"]["request"])
-            previous = describe(db, info)
+            previous = describe(db, info, receipt)
             if previous["state"] != "ready":
                 return previous
             try:
@@ -279,7 +275,7 @@ def register(app, project, reader):
                 raise HTTPException(409, "Cannot verify the local Codex CLI.") from None
             db.execute(
                 "INSERT INTO pilot_learning(execution,receipt,state,created) VALUES(?,?,'running',?)",
-                (body.execution, body.receipt, pilot_memory.timestamp()),
+                (body.execution, info["receipt"], pilot_memory.timestamp()),
             )
         # Commit the unique claim and release the writer before invoking the provider.
         usage = {}
@@ -295,12 +291,12 @@ def register(app, project, reader):
             result = {**proposal(project, origin, info, raw), "usage": usage}
             state = "proposed" if "document" in result else "abstained"
             with project.store.db(write=True) as db:
-                check(verified(project, db, user, task, body) == (origin, info), "The receipt changed.")
+                check(verified(project, db, user, task, body) == (origin, info, receipt), "The receipt changed.")
                 db.execute(
                     "UPDATE pilot_learning SET state=?,result=?,digest=? WHERE execution=? AND state='running'",
                     (state, json.dumps(result), fingerprint([info, result]), body.execution),
                 )
-                return describe(db, info)
+                return describe(db, info, receipt)
         except (
             HTTPException,
             ValueError,
@@ -324,8 +320,8 @@ def register(app, project, reader):
     @app.post(ROUTE + "/draft")
     def save(task: str, body: Save, user=auth):
         with project.store.db(write=True) as db:
-            origin, info = verified(project, db, user, task, body)
-            result = describe(db, info)
+            origin, info, receipt = verified(project, db, user, task, body)
+            result = describe(db, info, receipt)
             check(
                 result["state"] in ("proposed", "saved") and result["proposalDigest"] == body.proposalDigest,
                 "Review the current proposal before saving a draft.",
@@ -337,6 +333,6 @@ def register(app, project, reader):
             key = fingerprint(["learning", origin["uid"], body.execution])
             draft = pilot_memory.append(db, key, 1, doc, origin, "Codex learning proposal")
             db.execute("UPDATE pilot_learning SET draft=? WHERE execution=?", (draft, body.execution))
-            return describe(db, info)
+            return describe(db, info, receipt)
 
     return True

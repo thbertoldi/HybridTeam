@@ -1,6 +1,7 @@
 """Standalone task studio, using the signed-in Rancher user's project access."""
 
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -33,6 +34,7 @@ from .evidence import (
 from .experience import register_experience
 from .metrics import receipt_metrics, usage_receipts
 from .permissions import register_access
+from .provenance import associate_tasks, provenance, record_source
 from .rancher import Rancher, phase, same_submission, task_summary
 from .sources import Sources, activity_revision, resolve_activity
 from .store import Store, digest, now
@@ -388,6 +390,8 @@ def create_app(*, pilot=None):
     @app.get("/api/tasks/{name}")
     def get_task(name: str, user=Depends(session)):
         task = rancher.task(user["token"], name)
+        if rancher.permitted(user["token"], "list", "engineeringtasks"):
+            task = {**task, "provenance": provenance(store, task)}
         if phase(task) == "Planned" or (phase(task) in ("Succeeded", "Failed") and task["status"].get("run")):
             return {**task, "deliveryReview": review(task, store)}
         if phase(task) in ("Clarifying", "AwaitingConfirmation", "Blocked"):
@@ -403,8 +407,7 @@ def create_app(*, pilot=None):
             raise HTTPException(409, "The brief can no longer be edited.")
         return contract_preview(task, {"outcome": body.outcome, "acceptance": body.acceptance}, report=body.report)
 
-    if pilot is None:
-        register_evidence(app, rancher, store, session)
+    register_evidence(app, rancher, store, session, pilot=pilot)
 
     @app.post("/api/tasks/{name}/case-draft")
     def preview_case(name: str, body: CasePreview, user=Depends(reader)):
@@ -474,9 +477,10 @@ def create_app(*, pilot=None):
             return replay_or_conflict(user, name, body, annotations, paused)
         if not body.sourceRevision or body.sourceRevision != activity_revision(event):
             return replay_or_conflict(user, name, body, annotations, changed)
+        site = sources.validate(source["site"], source["project"], source["ref"])
         if source["catalogRevision"]:
             sources.require_revision(rancher, user["token"], source["catalogRevision"], source)
-        elif sources.validate(source["site"], source["project"], source["ref"])["kind"] != "git":
+        elif site["kind"] != "git":
             raise HTTPException(409, "Bind this connection to an approved activity source first.")
 
         # Review can involve network calls. Recheck the item and connection in one
@@ -489,7 +493,18 @@ def create_app(*, pilot=None):
             return replay_or_conflict(user, name, body, annotations, paused)
         if current["revision"] != source["revision"] or activity_revision(current) != body.sourceRevision:
             return replay_or_conflict(user, name, body, annotations, changed)
-        return rancher.create(user["token"], user["owner"], name, body.request, annotations)
+        context = {**source, "kind": site.get("kind"), "base": site.get("base"),
+                   "tenantProject": site.get("tenantProject")}
+
+        def remember_origin(created):
+            try:
+                record_source(store, created, event, context)
+            except sqlite3.Error:
+                # Creation already succeeded. A retry must never certify an unrecorded revision.
+                logging.getLogger(__name__).warning("Source snapshot unavailable for %s", name)
+
+        return rancher.create(user["token"], user["owner"], name, body.request, annotations,
+                              on_created=remember_origin)
 
     @app.post("/api/tasks/{name}/actions")
     def act(name: str, body: TaskAction, user=Depends(session)):
@@ -653,11 +668,14 @@ def create_app(*, pilot=None):
             events = store.rows(query + " ORDER BY a.recorded DESC,a.id LIMIT 250")
         if not events:
             return []
+        project_tasks = None
+        if pilot is None or any(event["run_ref"] != "[]" for event in events):
+            project_tasks = rancher.items(user["token"], "engineeringtasks")
         executed = {}
         if any(event["run_ref"] != "[]" for event in events):
             executed = {
                 t.get("status", {}).get("executionId"): task_summary(t)
-                for t in rancher.items(user["token"], "engineeringtasks")
+                for t in project_tasks
                 if t.get("status", {}).get("run", {}).get("taskId")
             }
         for event in events:
@@ -676,6 +694,8 @@ def create_app(*, pilot=None):
             ]
         if pilot is not None:
             pilot.link_tasks(user["token"], events)
+        else:
+            associate_tasks(store, events, project_tasks)
         return events
 
     static_dir = os.environ.get("HT_STATIC", str(Path(__file__).resolve().parents[1] / "ui/dist"))

@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi import Depends, HTTPException
 from hybridteam_workspace.catalog import MAX_SKILL_BYTES
 from hybridteam_workspace.draft_case import SENSITIVE, InvalidDraft
-from hybridteam_workspace.evidence import ATTACHMENTS, HEX, fingerprint, review
+from hybridteam_workspace.evidence import HEX, fingerprint, review
 from hybridteam_workspace.rancher import phase
 from hybridteam_workspace.request_language import portuguese
 from hybridteam_workspace.retrieval import search
@@ -98,18 +98,11 @@ def validate_document(doc, project):
 
 
 def evidence(project, db, task):
-    project.verify_delivery(task)
+    """Pair a stable execution origin with the current review digest, including operator items."""
+    task, receipt = project.verify_delivery(db, task)
     meta, status = task["metadata"], task["status"]
     plan, run = status["plan"], status["run"]
-    check(
-        db.execute(
-            "SELECT 1 FROM pilot_runs WHERE grant=? AND execution=?",
-            (plan["scopeSha256"], status["executionId"]),
-        ).fetchone(),
-        "Missing execution claim.",
-    )
     if status.get("classification") == "document":
-        check(not meta.get("annotations", {}).get(ATTACHMENTS), "Document attachments require verification.")
         report = review(task, None)
         check(not report["unavailable"] and report["digest"] and phase(task) == "Succeeded"
               and plan["scopeSha256"] == fingerprint({"document": meta["uid"]})
@@ -120,7 +113,7 @@ def evidence(project, db, task):
             "evidence": report["digest"], "plan": plan["fingerprint"], "agent": run["agent"],
             "document": run["documentSha256"],
             "components": {entry["name"]: entry["version"] for entry in plan["components"]},
-        }
+        }, receipt
     pins, digest = verify_candidate(task)
     return {
         "task": meta["name"],
@@ -138,7 +131,7 @@ def evidence(project, db, task):
         "candidate": run["codeChange"]["candidateSha256"],
         "agent": run["agent"],
         "components": pins,
-    }
+    }, receipt
 
 
 def suggestions(source, *, pt=False):
@@ -238,7 +231,7 @@ def capture(project, db, task):
     if not project.memory or phase(task) != "Succeeded":
         return
     try:
-        origin = evidence(project, db, task)
+        origin, _ = evidence(project, db, task)
         for doc in suggestions(origin, pt=portuguese(task["spec"].get("request", ""))):
             key = fingerprint([origin["uid"], origin["execution"], doc["kind"]])
             if not db.execute(
@@ -300,13 +293,14 @@ def eligibility(project, db, origin):
         return ""
     try:
         task = project.read(db, origin["task"])
-        if evidence(project, db, task) != origin:
+        current, receipt = evidence(project, db, task)
+        if current != origin:
             return "Evidence changed"
         if origin.get("kind") != "document":
             project.source(db, task, historical=True)
         if not task["status"].get("evaluation"):
             return "Awaiting owner evaluation"
-        verify_acceptance(task, origin["evidence"])
+        verify_acceptance(task, receipt)
         return ""
     except (
         InvalidDraft,

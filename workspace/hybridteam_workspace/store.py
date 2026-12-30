@@ -23,6 +23,7 @@ class Store:
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         self.path = folder / "workspace.sqlite3"
+        self.namespace = scope.rsplit("/", 1)[-1]
         self.cipher = Fernet(key)
         with self.db() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -42,6 +43,10 @@ class Store:
                 CREATE INDEX IF NOT EXISTS activity_recorded ON activity(recorded DESC);
                 CREATE INDEX IF NOT EXISTS activity_key ON activity(source_key);
                 CREATE INDEX IF NOT EXISTS activity_url ON activity(url);
+                CREATE TABLE IF NOT EXISTS task_sources(
+                  uid TEXT PRIMARY KEY, task TEXT NOT NULL, connection TEXT NOT NULL, site TEXT NOT NULL, provider TEXT NOT NULL,
+                  project TEXT NOT NULL, ref TEXT NOT NULL, activity TEXT NOT NULL, revision TEXT NOT NULL,
+                  kind TEXT NOT NULL, source_key TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, recorded TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS automations(id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL,
                   kind TEXT NOT NULL, target TEXT NOT NULL, minutes INTEGER NOT NULL, snapshot TEXT NOT NULL,
                   enabled INTEGER NOT NULL, next_due INTEGER NOT NULL, key_id TEXT, credential BLOB,

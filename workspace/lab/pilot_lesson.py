@@ -189,10 +189,18 @@ def verify_acceptance(task, evidence):
     )
 
 
-def draft(task, *, opt_in, name, version, lesson, applicability, counterexample):
+def draft(task, *, opt_in, name, version, lesson, applicability, counterexample, project=None):
     require(opt_in is True, "Case capture requires explicit opt-in.")
     try:
-        pins, evidence = verify_candidate(task)
+        if project is None:
+            pins, evidence = verify_candidate(task)
+        else:
+            with project.store.db() as db:
+                db.execute("BEGIN")
+                meta = task["metadata"]
+                task = project.read(db, meta["name"], meta)
+                execution, evidence = project.verify_delivery(db, task)
+                pins, _ = verify_candidate(execution)
         verify_acceptance(task, evidence)
     except InvalidDraft:
         raise

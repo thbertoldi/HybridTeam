@@ -223,7 +223,10 @@ class GitHubIntake(unittest.TestCase):
             self.assertNotIn(username, json.dumps([issue, task, summary]))
         # Hold the timestamp fixed to isolate the effect of changing only assignment.
         self.issue.update(assignee=None, assignees=[])
-        self.assertEqual(self.sync()["issue"], issue)
+        current = self.sync()["issue"]
+        self.assertEqual(current.pop("tasks"), [{"name": task["metadata"]["name"], "current": True,
+                                               "phase": summary["phase"], "binding": "studio"}])
+        self.assertEqual(current, issue)
         self.post("logout", {})
         self.login("connection-manager")
         self.post("tasks", draft, 409)

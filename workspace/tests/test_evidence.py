@@ -25,6 +25,9 @@ OWNER_LINKS = {
     "github-issue": "https://github.com/example/demo/issues/25",
     "gitlab-merge-request": "https://gitlab.com/group/a.sub-group/demo_1/-/merge_requests/26",
     "gitlab-pipeline": "https://gitlab.com/group/project/-/pipelines/27",
+    "github-commit": "https://github.com/example/demo/commit/" + "a" * 40,
+    "gitlab-issue": "https://gitlab.com/group/project/-/issues/28",
+    "gitlab-commit": "https://gitlab.com/group/subgroup/project/-/commit/" + "b" * 64,
 }
 URL = "/api/tasks/review"
 

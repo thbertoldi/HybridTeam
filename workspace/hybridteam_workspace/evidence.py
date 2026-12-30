@@ -310,7 +310,25 @@ class GitLabPipeline(StrictInput):
     url: str = Field(max_length=300, pattern=GITLAB_PAGE + "pipelines/" + PAGE_ID)
 
 
-OwnerLink = PullRequest | ActionsRun | GitHubIssue | MergeRequest | GitLabPipeline
+class GitLabIssue(StrictInput):
+    kind: Literal["gitlab-issue"]
+    url: str = Field(max_length=300, pattern=GITLAB_PAGE + "issues/" + PAGE_ID)
+
+
+COMMIT_ID = r"(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+
+
+class GitHubCommit(StrictInput):
+    kind: Literal["github-commit"]
+    url: str = Field(max_length=300, pattern=GITHUB_PAGE + "commit/" + COMMIT_ID)
+
+
+class GitLabCommit(StrictInput):
+    kind: Literal["gitlab-commit"]
+    url: str = Field(max_length=300, pattern=GITLAB_PAGE + "commit/" + COMMIT_ID)
+
+
+OwnerLink = PullRequest | ActionsRun | GitHubIssue | MergeRequest | GitLabPipeline | GitLabIssue | GitHubCommit | GitLabCommit
 
 
 class Attachment(StrictInput):
@@ -475,7 +493,7 @@ def stage_evidence(task, store, actor, body, *, runner=None):
     return uid
 
 
-def register_evidence(app, rancher, store, session):
+def register_evidence(app, rancher, store, session, *, pilot=None):
     @app.post("/api/tasks/{name}/evidence")
     def attach(
         name: str,
@@ -489,6 +507,8 @@ def register_evidence(app, rancher, store, session):
             token, "patch", "engineeringtasks", name
         ):
             raise HTTPException(403, "Only the task owner with edit permission can add evidence.")
+        if pilot is not None:
+            return pilot.attach_evidence(user, task, body)
         uid = stage_evidence(task, store, user["owner"], body)
         ids = references(task)
         return rancher.patch(token, task, {}, annotations={ATTACHMENTS: ",".join([*ids, uid])})

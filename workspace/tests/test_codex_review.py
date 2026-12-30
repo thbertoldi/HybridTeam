@@ -155,7 +155,7 @@ class CodexReview(unittest.TestCase):
         running["status"]["phase"] = "Running"
         del running["status"]["run"]
         self.write(running)
-        self.assertEqual(client.get("/api/tasks/first").json(), running)
+        self.assertEqual(client.get("/api/tasks/first").json(), {**running, "provenance": {"state": "direct"}})
         completed = delivery("first")
         failed = delivery("second")
         failed["status"]["phase"] = "Failed"
@@ -166,6 +166,7 @@ class CodexReview(unittest.TestCase):
         self.assertEqual({t["name"]: t["phase"] for t in tasks}, {"first": "Succeeded", "second": "Failed"})
         self.assertTrue(all(t["accepted"] is None for t in tasks))
         task = client.get("/api/tasks/first").json()
+        self.assertEqual(task.pop("provenance"), {"state": "direct"})
         self.assertTrue(task.pop("deliveryReview")["digest"])
         self.assertEqual(task, completed)
         self.assertEqual(client.get("/api/tasks/missing").status_code, 404)
