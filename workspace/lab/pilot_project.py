@@ -36,7 +36,14 @@ from lab.codex_review import (
 from lab.pilot_evidence import EvidenceTransaction, same_execution, verified_execution
 from lab.pilot_sources import REPO, SCOPE, PilotSources
 
-from lab import pilot_elicitation, pilot_learning, pilot_memory, pilot_opinion, pilot_sources
+from lab import (
+    pilot_conversation,
+    pilot_elicitation,
+    pilot_learning,
+    pilot_memory,
+    pilot_opinion,
+    pilot_sources,
+)
 
 SITE = pilot_sources.SITE
 QUESTION = "What should change in the project as a result of this activity?"
@@ -148,6 +155,7 @@ class PilotProject(CodexProject):
             self.entries.update(entries)
         self.store = store
         self.opinion = pilot_opinion.install(self)
+        self.conversation = pilot_conversation.install(self)
         self.elicitor = pilot_elicitation.install(self)
         self.sources = PilotSources(self, self.transport)
         if self.has_code:
@@ -248,6 +256,7 @@ class PilotProject(CodexProject):
             "documentTasks": self.documents,
             "localMemory": self.memory,
             "codexOpinion": {**self.opinion, "scope": self.grant} if self.opinion else None,
+            "codexConversation": {**self.conversation, "scope": self.grant} if self.conversation else None,
             "codexLearning": self.memory and self.learning,
             "caseExport": self.memory and self.has_code,
             "memorySuggestions": self.memory,
@@ -489,6 +498,8 @@ class PilotProject(CodexProject):
     def register_elicitation(self, app, reader):
         if self.opinion:
             pilot_opinion.register(app, self, reader)
+        if self.conversation:
+            pilot_conversation.register(app, self, reader)
         if self.elicitor:
             pilot_elicitation.register(app, self, reader)
 

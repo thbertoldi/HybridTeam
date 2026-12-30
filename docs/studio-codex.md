@@ -4,6 +4,8 @@ Clear to Humans Studio keeps delivery review and the decision to reuse an experi
 
 Start with the outcome you need. The local pilot can produce a document from a brief or propose a scoped change to Python code in this repository from a GitHub activity. Review the scope, confirm a model call and inspect the result before deciding whether it meets the brief. The regular Studio service keeps its Rancher identity and execution path.
 
+Set `HT_CODEX_CONVERSATION=1` to let the owner [discuss a verified delivery](delivery-conversation.md) in **Result**. Opening the conversation is free of model calls. Each submitted question authorizes one additional call.
+
 ## Start a document task without a repository
 
 Use the Studio sources on Linux, uv, Node 22, npm and a signed-in Codex CLI 0.180.0. No Git checkout of a target project, Helm, source connection or cluster is required. Run from the source root. This example uses the pilot's fixed local project identity. Choose a model and effort available to the operator.

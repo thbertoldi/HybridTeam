@@ -6,11 +6,11 @@
 .review-desk h2{font-size:1.15rem;letter-spacing:-.022em}
 .review-desk h3{font-size:1rem;letter-spacing:-.012em}
 .review-desk p{line-height:1.6}
-.review-desk :where(button:not(.btn,.icon),.desk-back,.desk-type,.desk-actions,.desk-tools,.desk-state,.desk-tabs,.desk-switch,
+.review-desk :where(button:not(.btn,.icon):not(:where(.delivery-chat *)),.desk-back,.desk-type,.desk-actions,.desk-tools,.desk-state,.desk-tabs,.desk-switch,
 .desk-file,.desk-icon,.criterion-bar,.criterion-bar span,.desk-hero,.criterion-steps,.desk-scope,.agent-parts a,.desk-validation,
 .criterion-track,.decision-choices,.desk-gap,.desk-limit,.request-sheet>a){display:flex;align-items:center;gap:9px}
-.review-desk button:not(.btn,.icon){border:none;background:none;color:var(--muted);font-weight:590;justify-content:center;padding:9px 14px;border-radius:10px;line-height:1.3}
-.review-desk button:not(.btn,.icon):hover:enabled{color:var(--accent);background:var(--subtle)}
+.review-desk button:not(.btn,.icon):not(:where(.delivery-chat *)){border:none;background:none;color:var(--muted);font-weight:590;justify-content:center;padding:9px 14px;border-radius:10px;line-height:1.3}
+.review-desk button:not(.btn,.icon):not(:where(.delivery-chat *)):hover:enabled{color:var(--accent);background:var(--subtle)}
 .desk-tools{flex-wrap:wrap;color:var(--muted);min-height:44px;font-size:.92rem}
 .desk-divider{margin-inline:2px;opacity:.5}
 .desk-back{font-weight:660;color:var(--muted)}
@@ -192,3 +192,31 @@
 .review-desk .desk-file select {padding:6px 10px;max-width:100%;width:auto;font-size:.89rem;border-radius:9px}
 .desk-view:has(.decision-flow) {min-height:min(430px,72svh)}
 .review-desk button.criterion-priority:not(.icon,.btn) {margin-top:10px;background:var(--warning-soft);color:var(--warning);font-size:.9rem}
+
+/* Reviewing the result and discussing it share the same reading area. */
+.review-desk .desk-tabs .discuss-delivery {
+  margin-left:auto;
+  background:color-mix(in srgb,var(--surface) 77%,var(--aqua));
+  border:1px solid color-mix(in srgb,var(--accent) 25%,var(--surface));
+  color:var(--accent);
+  min-height:44px;
+}
+.review-desk .desk-tabs .discuss-delivery:is([aria-expanded=true],:hover:enabled) {
+  color:var(--accent);
+  background:var(--accent-soft);
+  border-color:var(--accent)
+}
+.desk-body.discussing { grid-template-columns:minmax(0,1fr) clamp(370px,38%,500px) }
+@container(max-width:872px) {
+  .desk-body.discussing { grid-template-columns:minmax(0,1fr) }
+  .desk-body.discussing .desk-result { display:none }
+  .review-desk .desk-tabs .discuss-delivery { --single-pane:1; margin-left:0 }
+}
+@container(max-width:560px) {
+  .review-desk .desk-tabs .discuss-delivery { width:100% }
+  .review-desk .desk-tabs button:nth-child(5) { grid-column:span 2 }
+}
+@container(max-width:16rem) {
+  .review-desk .desk-tabs { grid-template-columns:minmax(0,1fr) }
+  .review-desk .desk-tabs button:is(:nth-child(5),:last-child) { grid-column:1 }
+}

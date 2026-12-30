@@ -126,8 +126,8 @@ def main():
         parser.error("Use a port in 0..65535.")
     dist = Path(os.getenv("HT_STUDIO_DIST") or WORKSPACE / "ui/dist")
     try:
-        with socket.socket() as listener:
-            listener.bind((HOST, args.port))
+        # Reuse a closed loopback address on POSIX, never a live listener's port.
+        with socket.create_server((HOST, args.port)) as listener:
             origin = f"http://{HOST}:{listener.getsockname()[1]}"
             with application(
                 args.state, dist, origin, args.scope, enabled=args.allow_one_run, memory=args.lessons,
@@ -135,7 +135,6 @@ def main():
             ) as (app, login):
                 server = uvicorn.Server(uvicorn.Config(app, access_log=False, proxy_headers=False))
                 signal.signal(signal.SIGTERM, signal.default_int_handler)
-                listener.listen()
                 print(origin, flush=True)
                 print(f"Temporary local login: {login}", file=sys.stderr, flush=True)
                 server.run(sockets=[listener])

@@ -65,10 +65,14 @@
 @media(min-width:721px) and (max-width:1120px){.shell:not(.compact){grid-template-columns:218px minmax(0,1fr)}.shell .sidebar{padding-inline:10px}}
 @media(max-width:720px){
   :root{--gutter:16px}
+  .shell .mobile-top{container-type:inline-size}
   .shell .sidebar{background:var(--surface)}
   .shell .collapse{display:none}
   .shell .content{padding-top:19px}
   .shell .mobile-project{border-left-color:var(--line);color:var(--muted)}
+}
+@container (max-width:21rem){
+  .shell .mobile-top .brand{font-size:0;gap:0}
 }
 @media(prefers-reduced-motion:no-preference) {
   .shell :is(button, a, input, textarea, select) {transition:background-color .14s,color .14s,box-shadow .18s,transform .16s,border-color .16s}

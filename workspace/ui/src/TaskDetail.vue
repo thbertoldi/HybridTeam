@@ -341,6 +341,7 @@ async function change(action, fields = {}) {
   <p v-if="error" id="task-error" tabindex="-1" class="error" role="alert">{{ error }}</p>
   <p v-if="!task">{{ t('Opening task…','Abrindo tarefa…') }}</p>
   <ReviewDesk v-else-if="desk" :opinion="session.codexOpinion" :key="status.executionId" :task="task" :eligible="Boolean(canEvaluate)"
+    :conversation="mine ? session.codexConversation : null"
     :query="query" @refresh="reloadReview" @editing="addingEvidence=$event"
     :busy="busy" :error="error" :notice="reviewNotice" v-model:verdict="verdict" v-model:comment="comment" @evaluate="evaluate" />
   <template v-else

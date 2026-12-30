@@ -4,7 +4,7 @@ import {
   ArrowLeft, ArrowUpRight, ArrowRight, Check, ChevronLeft, ChevronRight, CircleAlert, CircleCheck,
   FileText, ClipboardCheck, Clock3, CodeXml, Command, Boxes, Cpu, FileCode2, FileSearch, Fingerprint, GitBranch,
   Layers3, Maximize2, Minimize2, PackageCheck, ScrollText, ShieldCheck, TestTube2, X, XCircle, Wrench, BookOpen,
-  History, ExternalLink, Workflow
+  History, ExternalLink, Workflow, MessagesSquare
 } from 'lucide-vue-next'
 import { t } from './locale.js'
 import { when, catalogLink, componentLabel, taskLink, taskTitle, validSourceRevision } from './shared.js'
@@ -18,8 +18,9 @@ import CriterionEvidence from './CriterionEvidence.vue'
 import './review-desk.css'
 
 const SecondOpinion = defineAsyncComponent(() => import('./SecondOpinion.vue'))
+const DeliveryConversation = defineAsyncComponent(() => import('./DeliveryConversation.vue'))
 const TaskHistory = defineAsyncComponent(() => import('./TaskHistory.vue'))
-const props = defineProps({ task: Object, opinion: Object, eligible: Boolean, busy: Boolean, error: String, notice: String, query: Object })
+const props = defineProps({ task: Object, opinion: Object, conversation: Object, eligible: Boolean, busy: Boolean, error: String, notice: String, query: Object })
 const emit = defineEmits(['evaluate', 'editing', 'refresh'])
 const verdict = defineModel('verdict', { type: String, required: true })
 const comment = defineModel('comment', { type: String, required: true })
@@ -61,6 +62,11 @@ const decision = ref(null)
 const viewer = ref(null)
 const focusPage = ref(null)
 const expanded = ref(false)
+const discussing = ref(false)
+const visited = ref(false)
+const chatButton = ref()
+const guideAvailable = computed(() => !!props.conversation && matched.value && status.value.phase === 'Succeeded'
+  && (!!document.value || (!!code.value && props.conversation.scope === plan.value.scopeSha256)))
 // Keep the original IDs and sequence. Open the strongest unresolved observation first.
 const issues = computed(() => {
   if (!matched.value) return []
@@ -105,6 +111,43 @@ const sections = computed(() => [
   ['audit', t('Technical details','Detalhes técnicos'), Fingerprint],
 ])
 const page = ref('review')
+watch(page, () => { discussing.value = false })
+watch([() => report.value.digest, guideAvailable], () => {
+  discussing.value = false
+  visited.value = false
+})
+function focusCriterion(id) {
+  const index = report.value.criteria.findIndex(c => c.id === id)
+  if (index >= 0 && index !== current.value) changedCriterion(index)
+}
+function toggleConversation() {
+  expanded.value = false
+  discussing.value = !discussing.value
+  visited.value = true
+  if (!discussing.value) nextTick(() => chatButton.value?.focus())
+}
+async function followCitation(source) {
+  const narrow = getComputedStyle(chatButton.value).getPropertyValue('--single-pane').trim() === '1'
+  if (narrow || source.kind === 'attachment') discussing.value = false
+  focusCriterion(source.criterion)
+  if (source.kind === 'patch') {
+    const path = code.value?.changedFiles?.indexOf(source.title)
+    if (path >= 0) fileIndex.value = path
+  }
+  await nextTick()
+  if (source.kind === 'summary') {
+    hero.value?.focus()
+    return
+  }
+  if (source.kind === 'attachment') return evidence.value?.open(source.id)
+  const view = source.kind === 'test' ? 'test' : source.kind === 'diagram' ? 'diagram'
+    : source.kind === 'document' && source.criterion && passage.value ? 'passage' : 'work'
+  selectItem(view)
+  await nextTick()
+  if (viewer.value) viewer.value.scrollTop = 0
+  viewer.value?.scrollIntoView({ block: 'nearest' })
+}
+const hero = ref()
 const tracing = computed(() => props.query?.get('view') === 'history')
 watch(tracing, active => {
   if (active) page.value = 'history'
@@ -220,6 +263,11 @@ function sent(skill) {
     <nav class="desk-tabs" :aria-label="t('Task views','Seções da tarefa')">
       <button v-for="[id,title,icon] in sections" :key="id" type="button" :aria-pressed="page === id"
         @click="navigate(id)"><component :is="icon" :size="17" />{{ title }}</button>
+      <button v-if="guideAvailable && page === 'review'" type="button" class="discuss-delivery" ref="chatButton"
+        :disabled="editing" :aria-expanded="discussing" :aria-controls="visited ? 'delivery-conversation' : undefined"
+        @click="toggleConversation">
+        <MessagesSquare :size="18" aria-hidden="true" />{{ t('Discuss delivery','Conversar sobre a entrega') }}
+      </button>
     </nav>
     <CaptureExpiry v-if="expired && page!=='history'" :item="expired" />
     <p v-else-if="!matched && !expired" class="error" role="alert">{{ t('The delivery cannot be verified. Refresh before deciding.','Não foi possível verificar a entrega. Atualize a tarefa antes de decidir.') }}</p>
@@ -228,9 +276,9 @@ function sent(skill) {
 
     <TaskHistory v-if="page==='history'" :task="task" :query="query" @inspect="inspect"
       :pinned-import="Boolean(code && source && validSourceRevision(originVersion))" />
-    <div v-else-if="page==='review'" class="desk-body" role="region" :aria-label="t('Review by criterion','Avaliação por critério')" :class="{ expanded }">
+    <div v-if="page==='review' || visited" v-show="page==='review'" class="desk-body" role="region" :aria-label="t('Review by criterion','Avaliação por critério')" :class="{ expanded, discussing }">
       <section class="desk-result">
-        <div class="desk-hero">
+        <div class="desk-hero" tabindex="-1" ref="hero">
           <div class="desk-stamp"><component :is="code ? CodeXml : FileText" :size="27" /></div>
           <div>
             <h2>{{ code ? t('Proposed change','Alteração proposta') : t('Delivered document','Documento entregue') }}</h2>
@@ -256,7 +304,7 @@ function sent(skill) {
           <button v-for="[id,title,icon] in items" :key="id" type="button" :aria-pressed="item===id" @click="selectItem(id)">
             <component :is="icon" :size="16"/>{{ title }}
           </button>
-          <button type="button" class="toggle-size" :aria-label="expanded ? t('Restore','Restaurar') : t('Expand','Ampliar')"
+          <button v-if="!discussing" type="button" class="toggle-size" :aria-label="expanded ? t('Restore','Restaurar') : t('Expand','Ampliar')"
             :aria-pressed="expanded" @click="expanded=!expanded"><component :is="expanded ? Minimize2 : Maximize2" :size="17" /></button>
         </div>
         <section ref="viewer" class="desk-view" tabindex="0"  :aria-label="items.find(x=>x[0]===item)?.[1]" :key="item+current">
@@ -314,7 +362,11 @@ function sent(skill) {
         </section>
       </section>
 
-      <aside class="desk-side" v-show="!expanded">
+      <DeliveryConversation v-if="visited && guideAvailable" v-show="discussing"
+        :key="report.digest" :task="task" :profile="conversation" :active="discussing"
+        :criterion="selected?.id" @focus-criterion="focusCriterion" @close="toggleConversation"
+        @inspect="followCitation" @refresh="emit('refresh')" />
+      <aside class="desk-side" v-show="!expanded && !discussing">
         <section class="criterion-box">
           <div class="criterion-bar"><span><ClipboardCheck :size="19"/>{{ t('Acceptance criteria','Critérios de aceite') }}</span>
             <small v-if="selected">{{ current+1 }} / {{ report.criteria.length }}</small>
@@ -387,7 +439,7 @@ function sent(skill) {
       </aside>
     </div>
 
-    <section v-else-if="page==='agent'" class="desk-secondary">
+    <section v-if="page==='agent'" class="desk-secondary">
       <div class="desk-hero"><div class="desk-stamp"><Boxes :size="28"/></div><div>
         <h2>{{ code ? t('Code agent','Agente de código') : t('Document author','Autor de documentos') }}</h2>
         <p>{{ t('The plan identifies the components. The receipt records the inputs sent to the executor.', 'O plano identifica os componentes. O recibo registra o que foi enviado ao executor.') }}</p>
@@ -422,7 +474,7 @@ function sent(skill) {
         <p v-for="(message,i) in status.dialogue" :key="i">{{ message.text }}</p>
       </details>
     </section>
-    <section v-else class="desk-secondary request-sheet">
+    <section v-else-if="page==='audit'" class="desk-secondary request-sheet">
       <h2>{{ t('Execution record','Registro de execução') }}</h2>
       <p>{{ when(status.finishedAt) }} · {{ run.harness }} · {{ run.model }}</p>
       <a href="#/usage">{{ t('View usage','Ver consumo') }}</a>
