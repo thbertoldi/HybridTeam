@@ -7,7 +7,7 @@ dependencies = [
     "cryptography>=44,<51",
     "fastapi>=0.121,<1",
     "httpx>=0.28,<0.29",
-    "uvicorn>=0.32,<1",
+    "uvicorn>=0.58.0,<1",
 ]
 
 [project.optional-dependencies]
