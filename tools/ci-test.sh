@@ -2,6 +2,7 @@
 set -euo pipefail
 export KUBECONFIG=/dev/null
 export STUDIO_PYTHON="${STUDIO_PYTHON:-$PWD/workspace/.venv/bin/python}"
+export PATH="${STUDIO_PYTHON%/*}:$PATH"
 export HT_STUDIO_DIST="${HT_STUDIO_DIST:-$PWD/workspace/ui/dist}"
 command -v bwrap >/dev/null
 "$STUDIO_PYTHON" -B -m unittest discover -s tests

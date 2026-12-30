@@ -24,10 +24,11 @@ import ReviewExpectations from './ReviewExpectations.vue'
 import TaskBreakdown from './TaskBreakdown.vue'
 import IntakeAgent from './IntakeAgent.vue'
 import TaskTools from './TaskTools.vue'
-import ReviewDesk from './ReviewDesk.vue'
+
 import { t } from './locale.js'
 import ReviewedReference from './ReviewedReference.vue'
 import MemorySuggestions from './MemorySuggestions.vue'
+const ReviewDesk = defineAsyncComponent(() => import('./ReviewDesk.vue'))
 const TaskHistory = defineAsyncComponent(() => import('./TaskHistory.vue'))
 const props = defineProps({ id: String, session: Object, query: Object })
 const emit = defineEmits(['codex-dispatched'])

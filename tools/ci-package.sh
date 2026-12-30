@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Everything scanned and shipped comes from the same committed tree.
 set -euo pipefail
+# The unprivileged container user must be able to read public files from git archive.
+umask 022
 out=$(realpath -m "${1:?choose a new output directory}")
 revision=$(git rev-parse --verify 'HEAD^{commit}')
 [[ "$revision" == "${GITHUB_SHA:-$revision}" && ! -e "$out" && ! -L "$out" ]]
