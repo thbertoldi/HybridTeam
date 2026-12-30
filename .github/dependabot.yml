@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: uv
+    directory: /workspace
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directories:
+      - /deploy/retrieval
+      - /workspace/lab/retrieval
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directories:
+      - /workspace/ui
+      - /tests/rancher-ui
+    schedule:
+      interval: weekly

@@ -1,0 +1,126 @@
+name: Build and verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+  schedule:
+    - cron: '19 6 * * 2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: product-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dependencies:
+    uses: ./.github/workflows/dependency-audit.yml
+
+  build:
+    needs: dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      KUBECONFIG: /dev/null
+      UV_PYTHON: '3.12'
+      TRIVY_SKIP_VERSION_CHECK: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require release tags on reviewed main history
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.12.1'
+          enable-cache: false
+      - name: Install build and audit tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv python install 3.12
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          bash tools/ci-tools.sh "$RUNNER_TEMP/tools"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Install locked dependencies and browser
+        run: |
+          uv sync --directory workspace --locked --no-build --extra s3
+          npm --prefix workspace/ui ci --ignore-scripts --no-audit --no-fund
+          npm --prefix tests/rancher-ui ci --ignore-scripts --no-audit --no-fund
+          tests/rancher-ui/node_modules/.bin/playwright install chromium
+      - name: Test the API, controllers and browser interfaces
+        run: bash tools/ci-test.sh
+      - name: Build and scan the distributable products
+        run: bash tools/ci-package.sh "$RUNNER_TEMP/product"
+      - name: Keep verified build, inventories and checksums
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: product-${{ github.sha }}
+          path: ${{ runner.temp }}/product/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  provenance:
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: product-${{ github.sha }}
+          path: product
+      - name: Check the build identity and each digest
+        working-directory: product
+        run: |
+          test "$(cat REVISION)" = "$GITHUB_SHA"
+          sha256sum --check --strict SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'product/*'
+
+  release:
+    needs: provenance
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: product-${{ github.sha }}
+          path: product
+      - name: Publish the verified files without rebuilding
+        working-directory: product
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(cat REVISION)" = "$GITHUB_SHA"
+          gh attestation verify SHA256SUMS --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA"
+          sha256sum --check --strict SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
+            --title "Clear to Humans $GITHUB_REF_NAME" --notes "Verified build, component inventories and SHA-256 digests." ./*

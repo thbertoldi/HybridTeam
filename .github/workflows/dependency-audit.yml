@@ -1,0 +1,27 @@
+name: Dependency audit
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 5 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Python and npm dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test audit policy
+        run: python3 -I -S tests/test_dependency_audit.py
+      - name: Check locked packages against fresh OSV databases
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -S tools/dependency_audit.py | tee -a "$GITHUB_STEP_SUMMARY"

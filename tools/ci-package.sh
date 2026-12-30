@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Everything scanned and shipped comes from the same committed tree.
+set -euo pipefail
+out=$(realpath -m "${1:?choose a new output directory}")
+revision=$(git rev-parse --verify 'HEAD^{commit}')
+[[ "$revision" == "${GITHUB_SHA:-$revision}" && ! -e "$out" && ! -L "$out" ]]
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/source" "$tmp/studio"
+git archive "$revision" | tar -x -C "$tmp/source"
+tools/package-preview.sh --with-studio "$tmp/release"
+stage="$tmp/release"
+tar -xzf "$stage"/hybridteam-studio-*.tar.gz -C "$tmp/studio"
+chart="$tmp/source/deploy/retrieval/chart"
+helm lint --strict "$chart"
+helm package "$chart" --destination "$stage"
+helm show chart "$stage"/hybridteam-retrieval-*.tgz >/dev/null
+image="clear-to-humans/retrieval:$revision"
+docker build --tag "$image" --file "$tmp/source/deploy/retrieval/Containerfile" "$tmp/source"
+docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
+    --entrypoint /usr/bin/python "$image" -c 'import onnxruntime, hybridteam_workspace.retrieval_service'
+docker save -o "$tmp/image.tar" "$image"
+docker image inspect --format '{{.Id}}' "$image" >"$stage/RETRIEVAL_IMAGE"
+trivy image --download-db-only --no-progress
+trivy --version >"$stage/SCANNER"
+common=(--no-progress --skip-db-update --ignorefile /dev/null --offline-scan --scanners vuln --format cyclonedx)
+trivy fs --scanners secret --ignorefile /dev/null --exit-code 1 --format json --output "$tmp/secrets.json" "$tmp/source"
+trivy fs "${common[@]}" --output "$stage/studio.cdx.json" "$tmp/studio"
+trivy image "${common[@]}" --input "$tmp/image.tar" --output "$stage/retrieval.cdx.json"
+python3 -I -S tools/check_inventory.py "$stage/studio.cdx.json" "$stage/retrieval.cdx.json"
+gzip -n -c "$tmp/image.tar" > "$stage/clear-to-humans-retrieval-linux-amd64.tar.gz"
+(
+    cd "$stage"
+    rm SHA256SUMS
+    sha256sum -- * >"$tmp/hashes"
+    mv "$tmp/hashes" SHA256SUMS
+    sha256sum --check --strict SHA256SUMS
+)
+mv "$stage" "$out"
