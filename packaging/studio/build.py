@@ -77,6 +77,8 @@ def build(stage):
                 "--no-config",
                 "export",
                 "--locked",
+                "--extra",
+                "s3",
                 "--no-dev",
                 "--no-emit-project",
                 "--no-header",

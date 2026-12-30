@@ -5,6 +5,7 @@ import { validSourceRevision, when } from './shared.js'
 import { evidenceType } from './taskTypes.js'
 import { evidenceLink } from './evidenceLinks.js'
 import ReviewAttachment from './ReviewAttachment.vue'
+import CaptureExpiry from './CaptureExpiry.vue'
 import ReviewGallery from './ReviewGallery.vue'
 import ReviewItem from './ReviewItem.vue'
 import ReviewSummary from './ReviewSummary.vue'
@@ -44,6 +45,7 @@ const suggested = computed(() => plannedChecks.value[0]?.[1] ||
   expected.value.find(type => ['screenshots', 'measurement', 'flow', 'test'].includes(type)) ||
   guidance[relevant.value[0]]?.[2] || 'test')
 const attachments = computed(() => report.value.items.filter(i => i.criterion === criterionId.value))
+const expired = computed(() => report.value.items.find(i => i.expired))
 const matchedDocument = computed(() => Boolean(run.value?.document?.artifact && validSourceRevision(report.value.digest) &&
   !report.value.unavailable && run.value.executionId && run.value.executionId === props.task.status.executionId))
 const passage = computed(() => matchedDocument.value && criterion.value?.passage?.text ? criterion.value.passage : null)
@@ -164,7 +166,8 @@ watch(passage, value => {
         <ClipboardCheck :size="17" /> Owner evaluation
       </button>
     </div>
-    <p v-if="report.unavailable" class="error" role="alert">Some evidence is unavailable for this execution. Check the project store and reload before reviewing.</p>
+    <CaptureExpiry v-if="expired" :item="expired" />
+    <p v-else-if="report.unavailable" class="error" role="alert">Some evidence is unavailable for this execution. Check the project store and reload before reviewing.</p>
     <p v-else-if="report.reviewedDigest && report.reviewedDigest !== report.digest" class="error" role="alert">The saved assessment refers to a different evidence revision.</p>
     <p v-else-if="run && !report.digest" class="notice">This receipt has no matching execution ID. Attachments are unavailable.</p>
     <ReviewSummary :task="task" :selected="criterionId" :disabled="adding" :regression="regression || undefined"
@@ -279,7 +282,7 @@ watch(passage, value => {
           <small class="ev-origin">
             <strong>{{ origin(item) }}</strong><template v-if="!item.runner"> · {{ item.by }}</template> · {{ when(item.at) }}
           </small>
-          <ReviewItem :task-name="task.metadata.name" :item="item.id" :title="item.title" :content="item.content"
+          <ReviewItem :task-name="task.metadata.name" :item="item.id" :title="item.title" :content="item.content" :capture="item"
             :runner="item.runner" @expand="(id, side) => gallery.open(id, side)" />
           <p class="preserve">{{ item.note }}</p>
           <small v-if="item.content.kind === 'test' && item.content.expected !== item.content.observed">

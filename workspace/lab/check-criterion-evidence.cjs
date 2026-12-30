@@ -477,3 +477,47 @@ test('a deep link keeps the selected criterion visible in a long mobile overview
   await current.filter({ hasText: /^C1\D/ }).waitFor()
   assert.ok(await visible())
 })
+
+for (const pilot of [true, false]) {
+  test((pilot ? 'pilot' : 'managed') + ' displays capture deadlines and handles expiry during review', async t => {
+    const { page, report, open, dialog, inspect, capture } = await setup(t, { pilot, locale: 'pt-BR' })
+    const dimensions = { width: 1, height: 1 }
+    const pair = { id: digest(75), by: 'owner', at: 1780623900, expiresAt: 1783215900, expired: false,
+      criterion: 'C1', title: 'Busca', note, content: { kind: 'screenshots', before: dimensions, after: dimensions } }
+    report.items.push(pair)
+    let requests = 0, gone = false
+    await page.route('**/api/tasks/demo/evidence/**', route => {
+      requests++
+      if (gone) return route.fulfill({ status: 410, json: { detail: 'The capture has expired.' } })
+      return route.fulfill({ contentType: 'image/png', headers: { 'cache-control': 'no-store' },
+        body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') })
+    })
+    await open()
+    if (pilot) await inspect.click()
+    const article = (pilot ? dialog : page).getByRole('article', { name: 'Busca' })
+    await article.getByText(/Capturas válidas até/).waitFor()
+    assert.equal(await article.locator('time').getAttribute('datetime'), new Date(pair.expiresAt * 1000).toISOString())
+    await page.waitForFunction(() => [...document.querySelectorAll('.ev-shot img')].filter(i => i.naturalWidth === 1).length === 2)
+    assert.equal(requests, 2)
+    gone = true
+    if (pilot) {
+      await button(dialog, 'Ampliar captura (Antes) de Busca').click()
+      const gallery = page.getByRole('dialog', { name: 'Capturas da entrega' })
+      await gallery.getByText(/Este par de capturas expirou/).waitFor()
+    } else {
+      await open()
+      await article.getByText(/Recarregue a tarefa para atualizar a avaliação/).waitFor()
+      assert.equal(await article.locator('.ev-shot').count(), 0)
+    }
+    pair.expired = report.unavailable = true
+    report.digest = null
+    const previous = requests
+    await page.setViewportSize({ width: 360, height: 780 })
+    await open()
+    const status = page.locator(pilot ? '.criterion-evidence .capture-expiry' : '.ev-card .capture-expiry')
+    await status.filter({ hasText: 'Capturas expiradas' }).waitFor()
+    await capture('expired-' + (pilot ? 'pilot' : 'managed'), status)
+    assert.equal(requests, previous, 'do not request expired PNGs')
+    assert.equal(await page.locator('.ev-shot, .criterion-evidence .attach').count(), 0)
+  })
+}

@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .artifacts import MAX_PNG
 from .delivery_inputs import delivery_inputs, skill_sent
 from .delivery_profiles import contract_preview, profiles
 from .rancher import SOURCE_KEYS, phase
@@ -19,7 +20,6 @@ from .store import now
 ATTACHMENTS = "hybridteam.local/review-items"
 REVIEWED = "hybridteam.local/reviewed-evidence"
 MAX_ITEMS = 12
-MAX_PNG = 1024 * 1024
 HEX = r"^[0-9a-f]{64}$"
 
 
@@ -167,7 +167,7 @@ def document_passages(document, criteria):
     return {key: value for key, value in passages.items() if value}
 
 
-def review(task, store):
+def review(task, store, *, history=False):
     status, spec = task["status"], task["spec"]
     brief = spec.get("brief") or status.get("brief") or {}
     preview = contract_preview(task, brief)
@@ -182,12 +182,17 @@ def review(task, store):
         for uid in ids:
             row = by_id.get(uid)
             if row and (record := verified_record(key, row)):
+                if not history:
+                    record.pop("objectTarget", None)
+                if "expiresAt" in record:
+                    record["expired"] = now() >= record["expiresAt"]
                 items.append({**record, "id": uid, "by": row["actor"], "at": row["created"]})
     run = status.get("run") or {}
     mismatch = bool(
         run.get("executionId") and status.get("executionId") and run["executionId"] != status["executionId"]
     )
-    unavailable = mismatch or ids is None or len(items) != len(ids)
+    expired = any(item.get("expired") for item in items)
+    unavailable = mismatch or ids is None or len(items) != len(ids) or (expired and not history)
     digest = fingerprint([key, ids]) if key and not unavailable else None
     if run:
         document = run.get("document")
@@ -240,7 +245,7 @@ class LabResult(StrictInput):
 
     kind: Literal["lab"]
     target: str = Field(pattern=HEX)
-    criterion: str = Field(pattern=r"^C[1-9][0-9]{0,3}$")
+    criterion: str = Field(pattern=r"^C[1-9][0-9]*$")
     scenario: Literal["source-changed", "source-paused"]
     scope: Literal["feature", "persistent"]
     environment: Short
@@ -335,7 +340,7 @@ class Attachment(StrictInput):
     uid: Short
     revision: Short
     digest: str = Field(pattern=HEX)
-    criterion: str = Field(pattern=r"^C[1-9][0-9]{0,3}$")
+    criterion: str = Field(pattern=r"^C[1-9][0-9]*$")
     title: Short
     note: str = Field(min_length=1, max_length=1000)
     content: Comparison | Flow | Measurement | TestReport | LabResult | OwnerLink = Field(discriminator="kind")
@@ -405,22 +410,50 @@ def intact_capture(record, side, data):
     )
 
 
-def checked_review(task, store, expected, *, verify_images=False):
-    report = review(task, store)
+def capture(store, key, uid, side, *, checking=False):
+    column = "before_png" if side == "before" else "after_png"
+    row = store.one(
+        f"SELECT {column}, id, actor, summary FROM evidence WHERE binding=? AND id=?",
+        (key, uid),
+    )
+    record = verified_record(key, row) if row else None
+    if not record or record["content"]["kind"] not in ("screenshots", "lab"):
+        raise HTTPException(409 if checking else 404, "Capture unavailable.")
+    if "expiresAt" in record and now() >= record["expiresAt"]:
+        raise HTTPException(409 if checking else 410, "The capture has expired.")
+    data = row[column]
+    if "objectTarget" in record:
+        objects = store.artifacts.objects
+        if objects is None or objects.target != record["objectTarget"]:
+            raise HTTPException(503, "The original capture store is unavailable.")
+        data = objects.get(uid, side)
+        if now() >= record["expiresAt"]:
+            raise HTTPException(409 if checking else 410, "The capture has expired.")
+    if not intact_capture(record, side, data):
+        raise HTTPException(409 if checking else 404, "A capture is missing or has changed.")
+    return data
+
+
+def checked_review(task, store, expected, *, verify_images=False, history=False):
+    report = review(task, store, history=history)
     if report["unavailable"] or expected != report["digest"]:
         raise HTTPException(
             409,
             "The evidence changed or is incomplete. Reload and inspect it before continuing.",
         )
     if verify_images:
+        key = binding(task)
         for item in report["items"]:
             if item["content"]["kind"] not in ("screenshots", "lab"):
                 continue
-            row = store.one("SELECT before_png, after_png FROM evidence WHERE id=?", (item["id"],))
-            if not row or not all(
-                intact_capture(item, side, row[side + "_png"]) for side in ("before", "after")
-            ):
-                raise HTTPException(409, "A capture is missing or has changed. Check the evidence store.")
+            # A pilot task lookup precedes every image request. Defer remote
+            # bytes to the individual GET, but always re-read them for decisions.
+            if history and (item.get("expired") or "objectTarget" in item):
+                continue
+            for side in ("before", "after"):
+                capture(store, key, item["id"], side, checking=True)
+        if not history and any(now() >= i["expiresAt"] for i in report["items"] if "expiresAt" in i):
+            raise HTTPException(409, "A capture expired during review.")
     return report
 
 
@@ -463,33 +496,54 @@ def stage_evidence(task, store, actor, body, *, runner=None):
                 raise HTTPException(422, "This capture does not match the lab manifest.")
     if runner is not None:
         record["runner"] = runner
-    uid = fingerprint([key, actor, record])
-    if uid in ids or len(ids) >= MAX_ITEMS:
+    # The deadline belongs to the immutable receipt. Compare the submitted fields
+    # separately so a later retry cannot attach the same material twice.
+    duplicate = any(
+        item["by"] == actor and item.get("runner") == runner
+        and all(item.get(field) == value for field, value in record.items())
+        for item in report["items"]
+    )
+    if duplicate or len(ids) >= MAX_ITEMS:
         raise HTTPException(
             409,
             "This item is already attached or the review has reached its item limit.",
         )
 
+    created = now()
+    objects = store.artifacts.objects if images else None
+    if images and store.artifacts.retention_days:
+        record["expiresAt"] = created + store.artifacts.retention_days * 86400
+    if objects:
+        record["objectTarget"] = objects.target
+    uid = fingerprint([key, actor, record])
+    count = "SELECT count(*) AS n FROM evidence WHERE binding=?"
+    full = "The local evidence limit for this execution has been reached."
+    if objects:
+        if store.one(count, (key,))["n"] >= MAX_ITEMS * 2:
+            raise HTTPException(409, full)
+        for side, data in images.items():
+            objects.put(uid, side, data)
+        images.clear()
+
     # Only IDs published by the conditional downstream patch are visible. A stale patch
     # can leave a local, unreachable row. Limit these as well as the visible items.
     with store.db(write=True) as db:
-        if (
-            db.execute("SELECT count(*) FROM evidence WHERE binding=?", (key,)).fetchone()[0]
-            >= MAX_ITEMS * 2
-        ):
-            raise HTTPException(409, "The local evidence limit for this execution has been reached.")
+        if db.execute(count, (key,)).fetchone()[0] >= MAX_ITEMS * 2:
+            raise HTTPException(409, full)
         db.execute(
             "INSERT OR IGNORE INTO evidence VALUES(?,?,?,?,?,?,?)",
             (
                 uid,
                 key,
                 actor,
-                now(),
+                created,
                 json.dumps(record),
                 images.get("before"),
                 images.get("after"),
             ),
         )
+        if "expiresAt" in record:
+            db.execute("INSERT OR IGNORE INTO capture_expiry VALUES(?,?)", (uid, record["expiresAt"]))
     return uid
 
 
@@ -521,11 +575,4 @@ def register_evidence(app, rancher, store, session, *, pilot=None):
         key = binding(task)
         if not key or item not in (references(task) or []):
             raise HTTPException(404, "Capture unavailable.")
-        column = "before_png" if side == "before" else "after_png"
-        row = store.one(
-            f"SELECT {column}, id, actor, summary FROM evidence WHERE binding=? AND id=?",
-            (key, item),
-        )
-        if not row or not intact_capture(verified_record(key, row), side, row[column]):
-            raise HTTPException(404, "Capture unavailable.")
-        return Response(row[column], media_type="image/png")
+        return Response(capture(store, key, item, side), media_type="image/png")

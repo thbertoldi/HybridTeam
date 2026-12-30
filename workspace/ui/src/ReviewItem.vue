@@ -4,15 +4,21 @@ import { Maximize2, ExternalLink, CheckCircle2, AlertCircle } from 'lucide-vue-n
 import { when } from './shared.js'
 import { evidenceLink, linkLabel } from './evidenceLinks.js'
 import { t } from './locale.js'
+import CaptureExpiry, { captureExpired } from './CaptureExpiry.vue'
 
-const props = defineProps({ content: Object, taskName: String, item: String, title: String, runner: Object })
+const props = defineProps({ content: Object, taskName: String, item: String, title: String, runner: Object, capture: Object })
 const emit = defineEmits(['expand'])
 const unavailable = ref({})
+const gone = ref(false)
 const sides = ['before', 'after']
 const sideLabel = side => side === 'before' ? t('Before', 'Antes') : t('After', 'Depois')
 const url = (side) => '/api/tasks/' + encodeURIComponent(props.taskName) + '/evidence/' + encodeURIComponent(props.item) + '/' + side
 const peak = computed(() => Math.max(props.content.before, props.content.after) || 1)
 const link = computed(() => props.item && !props.runner && evidenceLink(props.content.kind))
+async function failed(side) {
+  unavailable.value[side] = true
+  if (props.capture?.expiresAt && await captureExpired(url(side))) gone.value = true
+}
 </script>
 
 <template>
@@ -34,13 +40,14 @@ const link = computed(() => props.item && !props.runner && evidenceLink(props.co
         </div>
       </div>
     </template>
-    <div class="ev-pair">
+    <CaptureExpiry :item="capture" :gone="gone" />
+    <div v-if="!capture?.expired && !gone" class="ev-pair">
       <figure v-for="side in sides" :key="side" class="ev-shot">
         <figcaption><strong>{{ sideLabel(side) }}</strong>
           <small>{{ content[side].width }} × {{ content[side].height }}</small></figcaption>
         <p v-if="unavailable[side]" role="alert">{{ t('Capture unavailable. Reload the task and verify access.', 'Captura indisponível. Recarregue a tarefa e verifique o acesso.') }}</p>
         <button v-else type="button" :aria-label="t('Enlarge ' + side + ' capture of ', 'Ampliar captura (' + sideLabel(side) + ') de ') + title" @click="emit('expand', item, side)">
-          <img :src="url(side)" :alt="title + ' · ' + t(side, sideLabel(side))" @error="unavailable[side] = true" />
+          <img :src="url(side)" :alt="title + ' · ' + t(side, sideLabel(side))" @error="failed(side)" />
           <Maximize2 :size="17" aria-hidden="true" />
         </button>
       </figure>

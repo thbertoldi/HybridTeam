@@ -1,16 +1,25 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
 import { t } from './locale.js'
+import CaptureExpiry, { captureExpired } from './CaptureExpiry.vue'
 import { ArrowLeft, ArrowRight, Maximize2, Minimize2, X } from 'lucide-vue-next'
 
 const props = defineProps({ items: Array, taskName: String })
 const viewer = ref(), position = ref(-1), actual = ref(false), failed = ref(false)
-const frames = computed(() => props.items.filter(i => ['screenshots', 'lab'].includes(i.content.kind))
+const frames = computed(() => props.items.filter(i => !i.expired && ['screenshots', 'lab'].includes(i.content.kind))
   .flatMap(i => ['before','after'].map(side => ({
-    side, title: i.title, criterion: i.criterion, id: i.id,
-    src: '/api/tasks/' + encodeURIComponent(props.taskName) + '/evidence/' + encodeURIComponent(i.id) + '/' + side,
+    side, title: i.title, criterion: i.criterion, id: i.id, expiresAt: i.expiresAt,
+    // A browser can reuse the thumbnail already displayed in this document.
+    // Expiring captures need a fresh authorization check on enlargement.
+    src: '/api/tasks/' + encodeURIComponent(props.taskName) + '/evidence/' + encodeURIComponent(i.id) + '/' + side +
+      (i.expiresAt ? '?view=gallery' : ''),
   }))))
 const current = computed(() => frames.value[position.value])
+async function imageFailed(frame) {
+  failed.value = true
+  if (frame.expiresAt && await captureExpired(frame.src) && current.value?.src === frame.src)
+    failed.value = 'expired'
+}
 const sideLabel = side => side === 'before' ? t('Before', 'Antes') : t('After', 'Depois')
 async function open(id, side) {
   const index = frames.value.findIndex(f => f.id === id && f.side === side)
@@ -51,6 +60,7 @@ defineExpose({ open })
         <div class="gallery-info" aria-live="polite" aria-atomic="true">
           <span>{{ current.criterion }} · {{ position + 1 }} {{ t('of', 'de') }} {{ frames.length }} · {{ sideLabel(current.side) }}</span>
           <strong>{{ current.title }}</strong>
+          <CaptureExpiry :item="current" :gone="failed === 'expired'" />
         </div>
         <button type="button" @click="actual = !actual">
           <component :is="actual ? Minimize2 : Maximize2" :size="16" aria-hidden="true" />{{ actual ? t('Fit image', 'Ajustar imagem') : t('Actual size', 'Tamanho real') }}
@@ -59,9 +69,10 @@ defineExpose({ open })
       </div>
       <div class="ev-canvas" tabindex="0" role="region" :aria-label="t('Enlarged capture', 'Captura ampliada')"
         @touchstart.passive="start" @touchend.passive="swipe" @touchcancel="touch = null">
-        <p v-if="failed" role="alert">{{ t('Capture unavailable. Choose another image or reload the task.', 'Captura indisponível. Escolha outra imagem ou recarregue a tarefa.') }}</p>
+        <p v-if="failed === 'expired'" role="alert">{{ t('This pair has expired.', 'Este par de capturas expirou.') }}</p>
+        <p v-else-if="failed" role="alert">{{ t('Capture unavailable. Choose another image or reload the task.', 'Captura indisponível. Escolha outra imagem ou recarregue a tarefa.') }}</p>
         <img v-else :key="current.src" :src="current.src" :alt="current.title + ' · ' + t(current.side, sideLabel(current.side))"
-          :class="{ actual }" @error="failed = true" />
+          :class="{ actual }" @error="imageFailed(current)" />
       </div>
       <div class="gallery-bar controls" v-if="frames.length > 1">
         <button type="button" :aria-label="t('Previous image', 'Imagem anterior')" aria-keyshortcuts="ArrowLeft" @click="move(position - 1)">

@@ -9,3 +9,11 @@ dependencies = [
     "httpx>=0.28,<0.29",
     "uvicorn>=0.32,<1",
 ]
+
+[project.optional-dependencies]
+s3 = ["boto3>=1.36,<2"]
+
+[dependency-groups]
+dev = [
+    "pyyaml==6.0.5",
+]

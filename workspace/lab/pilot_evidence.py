@@ -18,8 +18,9 @@ from lab.codex_review import ACCOUNT
 class EvidenceTransaction:
     """Use the existing evidence store API inside the caller's task transaction."""
 
-    def __init__(self, db):
+    def __init__(self, db, artifacts):
         self.connection = db
+        self.artifacts = artifacts
 
     def db(self, write=False):
         if write and not self.connection.in_transaction:
@@ -33,7 +34,7 @@ class EvidenceTransaction:
         return self.connection.execute(sql, args).fetchone()
 
 
-def verified_execution(task, db):
+def verified_execution(task, db, artifacts, *, history=False):
     """Separate the original execution from the verified digest of the run and its attachments."""
     meta, spec, status = task["metadata"], task["spec"], task["status"]
     annotations = meta["annotations"]
@@ -48,7 +49,9 @@ def verified_execution(task, db):
         raise HTTPException(409, "A verified local execution is required.")
     digest = fingerprint([key, ids])
     if ids:
-        report = checked_review(task, EvidenceTransaction(db), digest, verify_images=True)
+        report = checked_review(
+            task, EvidenceTransaction(db, artifacts), digest, verify_images=True, history=history
+        )
         criteria = {c["id"] for c in report["criteria"]}
         if any(
             item["by"] != ACCOUNT or "runner" in item or item["criterion"] not in criteria

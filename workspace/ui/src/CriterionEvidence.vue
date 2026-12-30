@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowUpRight, ChevronLeft, ChevronRight, Link2, Paperclip, Plus, X } from 'lucide-vue-next'
 import ReviewAttachment from './ReviewAttachment.vue'
+import CaptureExpiry from './CaptureExpiry.vue'
 import ReviewGallery from './ReviewGallery.vue'
 import ReviewItem from './ReviewItem.vue'
 import { evidenceLink } from './evidenceLinks.js'
@@ -16,6 +17,7 @@ const report = computed(() => props.task.deliveryReview)
 const available = computed(() => !report.value.unavailable && validSourceRevision(report.value.digest) &&
   props.task.status.executionId && props.task.status.executionId === props.task.status.run?.executionId)
 const items = computed(() => available.value ? report.value.items.filter(i => i.criterion === props.criterion?.id) : [])
+const expired = computed(() => report.value.items.find(i => i.criterion === props.criterion?.id && i.expired))
 const full = computed(() => report.value.items.length >= report.value.limit)
 const canAdd = computed(() => props.editable && available.value && !full.value)
 const suggested = computed(() => (props.criterion.expected || report.value.expected || [])
@@ -71,7 +73,8 @@ defineExpose({ open })
 
 <template>
   <div v-if="criterion" class="criterion-evidence">
-    <span v-if="!available">{{ t('Attachments unavailable', 'Anexos indisponíveis') }}</span>
+    <CaptureExpiry v-if="expired" :item="expired" />
+    <span v-else-if="!available">{{ t('Attachments unavailable', 'Anexos indisponíveis') }}</span>
     <button v-else-if="items.length" ref="opener" type="button" class="icon inspect" aria-haspopup="dialog" @click="open()">
       <Paperclip :size="17" aria-hidden="true" /> {{ count }} <ArrowUpRight :size="15" aria-hidden="true" />
     </button>
@@ -116,7 +119,7 @@ defineExpose({ open })
                   : t('Owner attachment', 'Anexo do responsável') }}</b>
                 <span v-if="!item.runner">{{ item.by }}</span><span>{{ when(item.at) }}</span>
               </div>
-              <ReviewItem :task-name="task.metadata.name" :item="item.id" :title="item.title" :content="item.content"
+              <ReviewItem :task-name="task.metadata.name" :item="item.id" :title="item.title" :content="item.content" :capture="item"
                 :runner="item.runner" @expand="(id, side) => gallery.open(id, side)" />
               <div class="attachment-note">
                 <b>{{ t('Source and conditions', 'Origem e condições') }}</b>
@@ -124,6 +127,7 @@ defineExpose({ open })
               </div>
             </article>
           </template>
+          <CaptureExpiry v-else-if="expired" :item="expired" />
           <p v-else-if="selected" role="alert">{{ t('Attachment unavailable. Reload the task.', 'Anexo indisponível. Recarregue a tarefa.') }}</p>
         </div>
       </dialog>

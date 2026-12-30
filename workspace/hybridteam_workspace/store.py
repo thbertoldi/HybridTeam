@@ -9,6 +9,8 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
+from .artifacts import Artifacts
+
 
 def now():
     return int(time.time())
@@ -20,6 +22,7 @@ def digest(value):
 
 class Store:
     def __init__(self, folder, key, scope):
+        self.artifacts = Artifacts.configure(scope)
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         self.path = folder / "workspace.sqlite3"
@@ -59,6 +62,9 @@ class Store:
                   id TEXT PRIMARY KEY, binding TEXT NOT NULL, actor TEXT NOT NULL, created INTEGER NOT NULL,
                   summary TEXT NOT NULL, before_png BLOB, after_png BLOB);
                 CREATE INDEX IF NOT EXISTS evidence_by_run ON evidence(binding);
+                CREATE TABLE IF NOT EXISTS capture_expiry(
+                  id TEXT PRIMARY KEY REFERENCES evidence(id), expires INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS captures_due ON capture_expiry(expires);
             """)
             saved = db.execute("SELECT scope FROM project").fetchone()
             if saved is None:
