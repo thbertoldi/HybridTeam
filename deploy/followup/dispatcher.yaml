@@ -1,0 +1,54 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cth-check-isolation
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cth-check-dispatcher
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cth-check-dispatcher
+rules:
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    resourceNames: [cth-check-isolation]
+    verbs: [get]
+  # An additional allow rule can open traffic even with the deny policy present.
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [list]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, delete]
+  - apiGroups: [""]
+    resources: [serviceaccounts, secrets]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cth-check-dispatcher
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cth-check-dispatcher
+subjects:
+  # An omitted ServiceAccount namespace resolves to the RoleBinding namespace.
+  - kind: ServiceAccount
+    name: cth-check-dispatcher

@@ -1,7 +1,8 @@
 <script setup>
 import { ArrowUpRight, CircleAlert, CircleCheck, FlaskConical } from 'lucide-vue-next'
 import { t } from './locale.js'
-import { byPriority, scores, testState } from './followupState.js'
+import { when } from './shared.js'
+import { byPriority, runnerLabel, scores, testState } from './followupState.js'
 
 defineProps({ records: Object, disabled: Boolean, compact: Boolean })
 defineEmits(['inspect'])
@@ -14,8 +15,10 @@ defineEmits(['inspect'])
       <button type="button" v-for="row in byPriority(records.items)" :key="row.id" class="icon extra-row"
         :disabled="disabled" :data-tone="testState(row).tone" aria-haspopup="dialog" @click="$emit('inspect',row)">
         <span>{{ row.criterion }} · {{ row.title || t('Test request', 'Pedido de teste') }}
-          <small v-if="row.observation">{{ t('Scenarios passed','Cenários que passaram') }} ·
-            {{ scores(row.observation).map(s => s.label + ' ' + s.count).join(' → ') }}
+          <small v-if="row.title">{{ runnerLabel(row.runner) }} · {{ when(row.created) }}
+            <template v-if="row.observation"> · {{ t('Scenarios passed','Cenários que passaram') }} ·
+              {{ scores(row.observation).map(s => s.label + ' ' + s.count).join(' → ') }}
+            </template>
           </small>
         </span>
         <b><component :is="testState(row).tone==='pass' ? CircleCheck : testState(row).tone==='neutral' ? FlaskConical : CircleAlert"
@@ -26,7 +29,8 @@ defineEmits(['inspect'])
     <details v-if="!compact && records.previous?.length">
       <summary>{{ t('Earlier evidence revisions','Revisões anteriores das evidências') }} · {{ records.previous.length }}</summary>
       <p>{{ t('Excluded from the current decision.','Estes testes ficaram fora da avaliação atual.') }}</p>
-      <p v-for="row in records.previous" :key="row.id">{{ row.criterion }} · {{ row.title || t('Test request', 'Pedido de teste') }} · {{ testState(row).text }}</p>
+      <p v-for="row in records.previous" :key="row.id">{{ row.criterion }} · {{ row.title || t('Test request', 'Pedido de teste') }}
+        <template v-if="row.title"> · {{ runnerLabel(row.runner) }}</template> · {{ testState(row).text }}</p>
     </details>
   </section>
 </template>

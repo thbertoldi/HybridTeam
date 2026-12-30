@@ -128,7 +128,7 @@ def validate(test):
 # Redirect Python and native stdout before importing the tests. A per-process
 # marker distinguishes a complete run from an early exit or incidental output.
 # The suite still runs in the interpreter it tests and requires owner review.
-_HARNESS = """
+_HARNESS_TEMPLATE = """
 import json, os, resource, sys, unittest
 from pathlib import Path
 
@@ -136,7 +136,7 @@ def run():
     report = os.dup(1)
     os.dup2(2, 1)
     marker = sys.stdin.buffer.read()
-    names = json.loads(Path('/work/cases.json').read_text())
+    names = json.loads(%(cases)s)
     for limit, size in ((resource.RLIMIT_CPU, 4), (resource.RLIMIT_AS, 384 << 20),
                         (resource.RLIMIT_NPROC, 16), (resource.RLIMIT_FSIZE, len(names) + len(marker))):
         resource.setrlimit(limit, (size, size))
@@ -163,7 +163,7 @@ def run():
         def addSubTest(self, case, subtest, err):
             if err:
                 self.record(3 if issubclass(err[0], case.failureException) else 4)
-    sys.path.insert(0, '/work')
+    sys.path.insert(0, %(path)s)
     try:
         import check
     except ImportError:
@@ -181,6 +181,8 @@ def run():
 run()
 """
 
+# Keep the local script byte-for-byte stable for previously approved plans.
+_HARNESS = _HARNESS_TEMPLATE % {"cases": "Path('/work/cases.json').read_text()", "path": "'/work'"}
 _STATES = {1: "passed", 2: "skipped", 3: "failed", 4: "error"}
 _SANDBOX = (
     "bwrap", "--unshare-all", "--new-session", "--die-with-parent", "--cap-drop", "ALL",

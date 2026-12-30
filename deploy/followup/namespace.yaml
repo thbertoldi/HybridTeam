@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cth-check-example
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    followup.hybridteam.local/enforce: v1

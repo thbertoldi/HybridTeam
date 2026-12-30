@@ -7,6 +7,12 @@ export function verifiedDecision(report, decision) {
 
 export const inFlight = row => ['planning', 'running'].includes(row.state)
 
+export function runnerLabel(runner) {
+  if (runner === 'Kubernetes · Python unittest') return 'Kubernetes'
+  if (runner === 'Bubblewrap · Python unittest') return 'Local'
+  return t('Environment unknown', 'Ambiente desconhecido')
+}
+
 export const comparisons = (report, id) => (report.followups?.items || [])
   .filter(row => row.criterion === id && row.state === 'completed')
 

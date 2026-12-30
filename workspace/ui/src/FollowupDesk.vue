@@ -1,12 +1,12 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
-  ArrowRight, ArrowUpRight, Check, CircleAlert, CircleCheck, CircleMinus, CodeXml, FileText, FlaskConical,
-  LoaderCircle, MessageSquareText, Play, RefreshCw, ShieldCheck, X, XCircle,
+  ArrowLeft, ArrowRight, ArrowUpRight, Check, CircleAlert, CircleCheck, CircleMinus, CodeXml, FileText, FlaskConical,
+  LoaderCircle, MessageSquareText, Play, RefreshCw, Server, ShieldCheck, X, XCircle,
 } from 'lucide-vue-next'
-import { api, catalogLink, when } from './shared.js'
+import { api, catalogLink, validSourceRevision, when } from './shared.js'
 import { t } from './locale.js'
-import { inFlight, scores, testState } from './followupState.js'
+import { inFlight, runnerLabel, scores, testState } from './followupState.js'
 
 const props = defineProps({ task:Object, target:Object, profile:Object })
 const emit = defineEmits(['close','pending','refresh','draft','submitted'])
@@ -14,6 +14,7 @@ const dialog = ref()
 const viewport = ref()
 const heading = ref()
 const preview = ref()
+const recheck = ref()
 const record = ref()
 const error = ref('')
 const busy = ref('')
@@ -27,28 +28,86 @@ const selected = computed(() => props.task.deliveryReview.criteria.find(c => c.i
 const context = computed(() => preview.value?.context)
 const source = computed(() => record.value || context.value)
 const proposal = computed(() => record.value?.proposal)
-const observation = computed(() => record.value?.observation)
+const observation = computed(() => recheck.value ? null : record.value?.observation)
 const original = computed(() => new Map(observation.value?.original?.map(item => [item.name,item.state])))
 const active = computed(() => record.value && inFlight(record.value))
-const canRun = computed(() => record.value?.state === 'proposed' && props.profile &&
-  record.value.profile === props.profile.profile && record.value.agent === props.profile.agent)
-const environment = computed(() => record.value?.environment || preview.value?.environment)
 const design = computed(() => record.value || preview.value)
+const environment = computed(() => recheck.value?.environment || design.value?.environment)
+const cluster = computed(() => environment.value?.kubernetes)
+const jobs = computed(() => observation.value?.kubernetes?.jobs || [])
+const attempts = computed(() => !recheck.value && record.value?.state === 'failed'
+  ? Object.values(record.value.dispatches || {}) : [])
+const diagnosis = computed(() => {
+  if (!cluster.value || recheck.value || record.value?.state !== 'failed') return
+  switch (record.value.failure) {
+    case 'isolation': return t('Studio could not verify the network policy for this namespace.',
+      'O Studio não conseguiu verificar a política de rede deste namespace.')
+    case 'admission': return t('The cluster did not confirm the required admission rules for the Job and its inputs.',
+      'O cluster não confirmou as regras de admissão exigidas para o Job e seus dados.')
+    case 'authentication': return t('Studio could not authenticate to the cluster. Ask the operator to check its credentials.',
+      'O Studio não conseguiu se autenticar no cluster. Peça ao operador para conferir as credenciais.')
+    case 'permission': return t('Kubernetes denied access. Ask the operator to check permissions in this namespace.',
+      'O Kubernetes negou o acesso. Peça ao operador para conferir as permissões neste namespace.')
+    case 'deadline': return t('The Job did not report completion within the time limit.',
+      'O Job não informou a conclusão dentro do prazo.')
+    case 'connection': return t('Studio could not confirm communication with the cluster.',
+      'O Studio não conseguiu confirmar a comunicação com o cluster.')
+    case 'environment': return t('Studio could not verify the approved execution environment.',
+      'O Studio não conseguiu verificar o ambiente de execução autorizado.')
+    case 'image': return t('Studio could not verify the container image against the approved image.',
+      'O Studio não conseguiu confirmar se a imagem do contêiner corresponde à autorizada.')
+  }
+})
+const sameDesigner = computed(() => props.profile && design.value?.profile === props.profile.profile &&
+  design.value?.agent === props.profile.agent)
+const eligible = computed(() => sameDesigner.value && proposal.value && validSourceRevision(record.value.proposalDigest))
+const canRun = computed(() => eligible.value && (recheck.value || record.value.state === 'proposed') &&
+  matchesTarget(environment.value, props.profile.kubernetes))
+const canRecheck = computed(() => eligible.value && props.profile.kubernetes && !recheck.value && !canRun.value &&
+  ['proposed','completed','failed'].includes(record.value.state))
 const isCode = computed(() => environment.value?.kind === 'code')
 const result = computed(() => record.value && testState(record.value))
 const states = computed(() => ({
   passed:[CircleCheck,t('Passed','Passou')], failed:[XCircle,t('Failed','Falhou')],
   error:[CircleAlert,t('Error','Erro')], skipped:[CircleMinus,t('Skipped','Ignorado')],
 }))
-const title = computed(() => observation.value ? t('Test result','Resultado do teste')
+const title = computed(() => recheck.value ? t('Review a new run','Revisar nova execução')
+  : observation.value ? t('Test result','Resultado do teste')
+  : record.value?.state === 'failed' ? t('No verified result','Sem resultado verificado')
   : proposal.value ? t('Review the test','Revisar teste') : t('Request a test','Pedir teste'))
 const count = value => value == null ? '—' : value.toLocaleString(t('en','pt-BR'))
 let alive = true
 let timer
 let pendingId = props.target.pendingId
+let authorized
+
+function matchesTarget(plan, target) {
+  if (!target) return !plan?.kubernetes && plan?.runner === 'Bubblewrap · Python unittest'
+  return plan?.runner === 'Kubernetes · Python unittest' && plan.kubernetes && target.target && target.namespace &&
+    ['target','namespace','destinationSha256','image','deadlineSeconds','runtimeClassName']
+      .every(key => plan.kubernetes[key] === target[key])
+}
+
+function sameInputs(plan, previous) {
+  return ['kind','originalSha256','candidateSha256'].every(key => plan[key] === previous[key]) &&
+    ['files','localOnly'].every(key => JSON.stringify(plan[key]) === JSON.stringify(previous[key]))
+}
+
+function matchesRun(item) {
+  const { previous, plan, reuse } = authorized
+  return (reuse ? item.parent === previous.id && item.parentDigest === previous.proposalDigest &&
+      validSourceRevision(item.proposalDigest) && ['running','completed','failed'].includes(item.state)
+    : item.proposalDigest === previous.proposalDigest) &&
+    item.agent === previous.agent && item.profile === previous.profile &&
+    item.criterion === previous.criterion && item.goal === previous.goal &&
+    ['test','title','expected','limitation'].every(key => item.proposal?.[key] === previous.proposal[key]) &&
+    matchesTarget(item.environment, plan.kubernetes) && sameInputs(item.environment, plan) &&
+    item.environment.runnerSha256 === plan.runnerSha256
+}
 
 function reveal() {
   nextTick(() => {
+    if (dialog.value) dialog.value.scrollTop = 0
     if (viewport.value) viewport.value.scrollTop = 0
     heading.value?.focus({preventScroll:true})
   })
@@ -61,8 +120,9 @@ function close() {
 
 async function request(mode='load') {
   if (busy.value || !alive) return
-  const generate = mode === 'design', run = mode === 'run'
-  if (generate && (!preview.value || !selected.value || !props.profile || record.value)) return
+  const generate = mode === 'design', prepare = mode === 'prepare', run = mode === 'run'
+  if (generate && (!preview.value || !selected.value || !sameDesigner.value || record.value)) return
+  if (prepare && !canRecheck.value) return
   if (run && !canRun.value) return
   clearTimeout(timer)
   let path = url
@@ -72,11 +132,16 @@ async function request(mode='load') {
     pendingId = crypto.randomUUID()
     body = { execution, receipt, turn: props.target.turn, preview: preview.value.preview,
       criterion: criterion.value, goal: goal.value.trim(), requestId: pendingId, confirm:true }
-  } else if (run) {
-    path += '/' + encodeURIComponent(current.value) + '/run'
-    body = { execution, receipt, proposalDigest: record.value.proposalDigest, confirm:true }
-  } else if (current.value || pendingId) path += '/' + encodeURIComponent(current.value || pendingId)
+  } else if (prepare || run) {
+    path += '/' + encodeURIComponent(current.value) + (prepare || recheck.value ? '/recheck' : '/run')
+  } else if (authorized || current.value || pendingId) path += '/' + encodeURIComponent(authorized?.id || current.value || pendingId)
   else path += '?turn=' + encodeURIComponent(props.target.turn)
+  if (run) {
+    body = { execution, receipt, proposalDigest: record.value.proposalDigest, confirm:true }
+    if (recheck.value) Object.assign(body, { preview:recheck.value.preview, requestId:crypto.randomUUID() })
+    // Keep the authorized inputs and new ID across a lost response. Recovery only reads that ID.
+    authorized = { id:body.requestId || current.value, previous:record.value, plan:environment.value, reuse:!!recheck.value }
+  }
   busy.value = mode
   error.value = ''
   if (changing) emit('pending',true)
@@ -84,23 +149,34 @@ async function request(mode='load') {
     const data = await api(path, body)
     if (!alive) return
     if (data.execution !== execution || data.receipt !== receipt) throw new Error()
-    const id = current.value || pendingId
-    if (id) {
+    const id = authorized?.id || current.value || pendingId
+    if (prepare) {
+      if (!canRecheck.value || data.proposalDigest !== record.value.proposalDigest || !validSourceRevision(data.preview) ||
+          !matchesTarget(data.environment, props.profile.kubernetes) || !sameInputs(data.environment, record.value.environment))
+        throw new Error()
+      recheck.value = data
+      reveal()
+    } else if (id) {
       const item = changing ? data.items?.find(row => row.id === id) : data.item
       if (!item || item.id !== id || item.turn !== props.target.turn ||
-          (run && item.proposalDigest !== record.value.proposalDigest)) throw new Error()
+          (authorized && !matchesRun(item))) throw new Error()
+      const destination = item.environment.kubernetes, observed = item.observation?.kubernetes
+      if (item.observation && (observed?.target !== destination?.target || observed?.namespace !== destination?.namespace))
+        throw new Error()
       if (pendingId) emit('submitted')
       current.value = id
       pendingId = null
       record.value = item
-      preview.value = null
+      preview.value = recheck.value = null
       if (inFlight(item)) timer = setTimeout(() => request('poll'),2400)
+      else authorized = null
       if (mode !== 'poll' || !inFlight(item)) {
         emit('refresh')
         reveal()
       }
     } else {
       if (data.turn !== props.target.turn || !data.preview || !data.context || !props.profile ||
+          !matchesTarget(data.environment, props.profile.kubernetes) ||
           data.profile !== props.profile.profile || data.agent !== props.profile.agent) throw new Error()
       preview.value = data
       reveal()
@@ -114,10 +190,16 @@ async function request(mode='load') {
       pendingId = null
       error.value = 'missing'
     } else {
-      preview.value = record.value = null
-      error.value = err.status === 403 ? 'denied' : run ? 'local' : (generate || pendingId) ? 'uncertain' : 'changed'
+      preview.value = recheck.value = record.value = null
+      error.value = err.status === 403 ? 'denied' : authorized ? 'run' : (generate || pendingId) ? 'uncertain' : 'changed'
+      if (authorized?.reuse && !changing && err.status === 404) {
+        current.value = authorized.previous.id
+        authorized = null
+        error.value = 'missingRun'
+      }
       emit('refresh')
     }
+    reveal()
   } finally {
     if (alive) {
       if (changing) emit('pending',false)
@@ -140,8 +222,10 @@ const message = computed(() => ({
   denied:t('This session cannot access this request.', 'Esta sessão não tem acesso ao pedido.'),
   missing:t('No saved request was found. Recheck what will be shared before submitting.',
     'Não encontramos o pedido salvo. Confira de novo o que será enviado antes de prosseguir.'),
-  local:t('Check the saved result before continuing. The local runner does not call the model.',
-    'Confira o estado da execução antes de continuar. O teste local não aciona o modelo.'),
+  run:t('Check the run status before continuing. No model call or automatic retry.',
+    'Confira o estado da execução antes de continuar. Não há chamada ao modelo nem repetição automática.'),
+  missingRun:t('No record of this run was found. Return to the saved test to review the destination again.',
+    'Não encontramos esta execução. Volte ao teste salvo para conferir o destino de novo.'),
   uncertain:t('Check the saved request before continuing. A model call may have been billed. Nothing will be repeated automatically.',
     'Confira o pedido salvo antes de continuar. Uma chamada ao modelo pode ter sido cobrada. Não haverá repetição automática.'),
   changed:t('The test or its evidence could not be verified. Refresh the delivery.',
@@ -163,23 +247,30 @@ const message = computed(() => ({
         <div v-if="error" class="test-warning">
           <p role="alert">{{ message }}</p>
           <button v-if="!preview && error!=='denied'" class="btn" :disabled="!!busy" @click="request()">
-            <RefreshCw :size="16"/>{{ error==='missing' ? t('Refresh preview','Atualizar prévia') : t('Check status','Conferir estado') }}
+            <RefreshCw :size="16"/>{{ error==='missing' ? t('Refresh preview','Atualizar prévia') :
+              error==='missingRun' ? t('Back to saved test','Voltar ao teste salvo') : t('Check status','Conferir estado') }}
           </button>
         </div>
         <div v-if="busy && busy!=='poll' || active" class="test-wait" role="status">
           <LoaderCircle :size="23"/>
-          {{ busy==='design' || record?.state==='planning' ? t('Designing the test…','Preparando o teste…') :
-             busy==='run' || record?.state==='running' ? t('Running in isolation…','Executando em ambiente isolado…') :
+          {{ busy==='design' || record?.state==='planning' ? t('The specialist is designing the test…','O especialista está preparando o teste…') :
+             busy==='prepare' ? t('Verifying the Kubernetes destination…','Conferindo o destino no Kubernetes…') :
+             busy==='run' || record?.state==='running' ? (cluster ? t('Waiting for Kubernetes…','Aguardando o Kubernetes…') :
+               t('Running locally…','Executando localmente…')) :
              t('Verifying the evidence…','Conferindo as evidências…') }}
         </div>
         <template v-if="source">
           <template v-if="record">
-            <p class="test-kicker" :data-tone="result.tone">{{ record.criterion }} · {{ result.text }} · {{ when(record.finished || record.created) }}</p>
+            <button v-if="recheck" class="btn test-return" type="button" :disabled="!!busy" @click="recheck=null; reveal()">
+              <ArrowLeft :size="16"/>{{ t('Back to saved test','Voltar ao teste salvo') }}
+            </button>
+            <p v-else class="test-kicker" :data-tone="result.tone">{{ record.criterion }} · {{ result.text }} · {{ when(record.finished || record.created) }}</p>
             <h3 v-if="proposal">{{ proposal.title }}</h3>
-            <p v-if="record.reason">{{ record.reason }}</p>
-            <p class="test-warning" v-if="record.state==='failed'">{{ proposal ?
-              t('The isolated run returned no verifiable observation. This does not establish a test failure.',
-                'A execução isolada ficou sem resultado verificável. Isso não comprova uma falha na entrega.') :
+            <p v-if="record.state==='abstained'">{{ record.reason }}</p>
+            <p class="test-warning" v-if="!recheck && record.state==='failed'">
+              <strong v-if="diagnosis">{{ diagnosis }}</strong>{{ proposal ?
+              t('The run returned no verifiable observation. This does not establish a test failure.',
+                'A execução ficou sem resultado verificável. Isso não comprova uma falha na entrega.') :
               t('No verified proposal was saved. The model call may have been billed.',
                 'Nenhuma proposta verificável foi salva. A chamada pode ter sido cobrada.') }}</p>
             <div v-if="observation" class="test-scores">
@@ -190,16 +281,8 @@ const message = computed(() => ({
                 <span v-if="score.unknown">{{ t('Inconclusive','Inconclusivos') }} · {{ score.unknown }}</span>
               </section>
             </div>
-            <div v-if="proposal && !observation" class="test-expect">
-              <b>{{ t('Test criterion','Critério do teste') }} · {{ record.criterion }}</b>
-              <p>{{ selected?.text }}</p>
-              <template v-if="record.goal">
-                <b>{{ t('Requested scenario', 'Cenário solicitado') }}</b>
-                <p>{{ record.goal }}</p>
-              </template>
-            </div>
-            <div v-if="proposal" class="test-expect"><b>{{ t('Expected behavior','Comportamento esperado') }}</b><p>{{ proposal.expected }}</p></div>
-            <p v-if="proposal" class="test-limit"><CircleAlert :size="18"/>{{ proposal.limitation }}</p>
+            <p v-if="record.parent && !recheck" class="test-caption">{{ t('This run reused the saved test without a new model call.',
+              'Esta execução reutilizou o teste salvo sem nova chamada ao modelo.') }}</p>
             <details v-if="observation" class="test-breakdown">
               <summary><FlaskConical :size="18"/>{{ t('Scenario results','Resultados por cenário') }} · {{ observation.candidate.length }}</summary>
               <div class="test-table" tabindex="0" :aria-label="t('Scenario results','Resultados por cenário')">
@@ -221,6 +304,65 @@ const message = computed(() => ({
               t('This test examined the delivered text. External facts still need independent sources.',
                 'O teste examinou o texto entregue. Os fatos externos ainda precisam de fontes independentes.') }}</p>
             </details>
+            <section v-if="proposal" class="test-destination">
+              <b><Server :size="18"/>{{ t('Test environment','Ambiente do teste') }} · {{ runnerLabel(environment.runner) }}</b>
+              <template v-if="cluster">
+                <p class="test-target">{{ cluster.target }} · Namespace <strong>{{ cluster.namespace }}</strong></p>
+                <template v-if="canRun">
+                  <p v-if="isCode">{{ t('The cluster receives the test and the full contents of','O cluster recebe o teste e o conteúdo completo de') }}
+                    <strong>{{ environment.files.length }} {{ environment.files.length===1 ? t('file','arquivo') : t('files','arquivos') }}</strong>
+                    {{ t('per version. The original and delivery run in separate Jobs.',
+                      'por versão. O original e a entrega rodam em Jobs separados.') }}</p>
+                  <p v-else>{{ t('The cluster receives the test and the full text of the delivered document for one Job.',
+                    'O cluster recebe o teste e o texto completo do documento entregue em um único Job.') }}</p>
+                  <p v-if="environment.localOnly.length">{{ t('Files shared with the designer by name only',
+                    'Arquivos informados ao especialista apenas pelo nome') }} · <strong>{{ environment.localOnly.length }}</strong></p>
+                  <p class="test-caption">{{ t('Each Job uses a temporary identity without Kubernetes API credentials. Network policy requests a block on incoming and outgoing traffic. Enforcement depends on the cluster network plugin.',
+                    'Cada Job usa uma identidade temporária sem credenciais da API do Kubernetes. A política de rede solicita o bloqueio do tráfego de entrada e saída. A aplicação depende do plugin de rede do cluster.') }}</p>
+                </template>
+                <p v-if="jobs.some(job => !job.cleaned) || attempts.some(job => !job.cleaned)" class="test-warning">{{ t('Removal of all Jobs and Pods could not be confirmed.',
+                  'Não foi possível confirmar a remoção de todos os Jobs e Pods.') }}</p>
+                <details :key="jobs.length" class="test-cluster">
+                  <summary>{{ jobs.length || attempts.length ? t('Jobs and execution details','Jobs e detalhes da execução') : t('Files and Job settings','Arquivos e configuração dos Jobs') }}</summary>
+                  <p v-for="entry in attempts" :key="entry.name">
+                    {{ entry.version==='original' ? t('Original','Original') : t('Delivery','Entrega') }} ·
+                    {{ entry.name }} · {{ entry.uid || t('Creation unconfirmed','Criação sem confirmação') }} ·
+                    {{ entry.cleaned ? t('Removal confirmed','Remoção confirmada') : t('Removal unconfirmed','Remoção sem confirmação') }}
+                  </p>
+                  <p>{{ t('Job inputs in Kubernetes Secrets','Arquivos do Job em Secrets do Kubernetes') }} · check.py, cases.json</p>
+                  <ul class="test-files">
+                    <li v-for="file in environment.files" :key="file">{{ file }}
+                      <small v-if="environment.localOnly.includes(file)">{{ t('Contents excluded from the designer’s prompt',
+                        'Conteúdo fora do pedido ao especialista') }}</small>
+                    </li>
+                  </ul>
+                  <p>{{ t('Image','Imagem') }} · {{ cluster.image }}</p>
+                  <p>{{ t('Time limit per Job','Limite por Job') }} · {{ cluster.deadlineSeconds }} s</p>
+                  <p v-if="cluster.runtimeClassName">RuntimeClass · {{ cluster.runtimeClassName }}</p>
+                  <details v-for="job in jobs" :key="job.uid">
+                    <summary>{{ job.version==='original' ? t('Original','Original') : t('Delivery','Entrega') }} · {{ when(job.finished) }}</summary>
+                    <p>{{ when(job.started) }} → {{ when(job.finished) }}</p>
+                    <p>{{ job.cleaned ? t('Job and Pod removal confirmed','Remoção do Job e do Pod confirmada') :
+                      t('Job and Pod removal unconfirmed','Remoção do Job e do Pod sem confirmação') }}</p>
+                    <p>Job · {{ job.name }} · {{ job.uid }}</p>
+                    <p>Pod · {{ job.pod }}<template v-if="job.podUID"> · {{ job.podUID }}</template></p>
+                    <p>ServiceAccount · {{ job.serviceAccount }}</p>
+                    <p>{{ t('Image ID','Identificador da imagem') }} · {{ job.imageID }}</p>
+                  </details>
+                </details>
+              </template>
+              <p v-else class="test-caption">{{ environment.runner }}</p>
+            </section>
+            <div v-if="proposal && !observation" class="test-expect">
+              <b>{{ t('Test criterion','Critério do teste') }} · {{ record.criterion }}</b>
+              <p>{{ selected?.text }}</p>
+              <template v-if="record.goal">
+                <b>{{ t('Requested scenario', 'Cenário solicitado') }}</b>
+                <p>{{ record.goal }}</p>
+              </template>
+            </div>
+            <div v-if="proposal" class="test-expect"><b>{{ t('Expected behavior','Comportamento esperado') }}</b><p>{{ proposal.expected }}</p></div>
+            <p v-if="proposal" class="test-limit"><CircleAlert :size="18"/>{{ proposal.limitation }}</p>
             <details v-if="proposal" class="test-code">
               <summary><CodeXml :size="18"/>{{ t('Test code', 'Código do teste') }} · Python</summary>
               <pre tabindex="0">{{ proposal.test }}</pre>
@@ -255,8 +397,10 @@ const message = computed(() => ({
               <details v-for="src in context.sources" :key="src.id"><summary>{{ src.title }}</summary><pre tabindex="0">{{ src.text }}</pre></details>
               <details v-for="(text,file) in context.originals" :key="file"><summary>{{ t('Original','Original') }} · {{ file }}</summary><pre tabindex="0">{{ text }}</pre></details>
               <p>{{ t('File names', 'Nomes dos arquivos') }} · {{ context.files.join(', ') }}</p>
-              <p v-if="context.localOnly.length">{{ t('Contents kept local', 'Conteúdo mantido localmente') }} · {{ context.localOnly.join(', ') }}</p>
+              <p v-if="context.localOnly.length">{{ t('Contents excluded from the specialist’s prompt', 'Conteúdo fora do pedido ao especialista') }} · {{ context.localOnly.join(', ') }}</p>
             </details>
+            <p v-if="cluster" class="test-caption">{{ t('Only a separate run authorization sends test inputs to Kubernetes.',
+              'Os dados do teste só seguem para o Kubernetes após autorização separada.') }} {{ cluster.target }} · Namespace {{ cluster.namespace }}</p>
           </template>
           <details class="test-runner">
             <summary><ShieldCheck :size="18"/>{{ t('Agent, environment and usage', 'Agente, ambiente e consumo') }}</summary>
@@ -264,14 +408,17 @@ const message = computed(() => ({
               {{ t('Test designer in catalog','Especialista no catálogo') }} <ArrowUpRight :size="16"/>
             </a>
             <p>{{ design.agent }} · {{ t('Requested model', 'Modelo solicitado') }} · {{ design.model }} · {{ design.effort }}</p>
-            <p>{{ environment.runner }} · {{ environment.files.join(', ') }}</p>
+            <p v-if="!cluster">{{ environment.runner }} · {{ environment.files.join(', ') }}</p>
             <template v-if="record">
-              <p>{{ t('Input tokens','Tokens de entrada') }} {{ count(record.usage?.inputTokens) }} ·
-                {{ t('Output','Saída') }} {{ count(record.usage?.outputTokens) }} ·
-                {{ t('Cached input included','Cache incluído na entrada') }} {{ count(record.usage?.cachedInputTokens) }}</p>
-              <p>{{ t('A dash means usage was not reported.', 'O traço indica consumo não informado.') }}</p>
-              <p>{{ t('Requested','Solicitado') }} · {{ when(record.created) }}</p>
-              <p v-if="record.started">{{ t('Run authorized','Execução autorizada') }} · {{ when(record.started) }}</p>
+              <p v-if="recheck || record.parent">{{ t('The saved proposal requires no new model call.', 'A proposta salva dispensa nova chamada ao modelo.') }}</p>
+              <template v-else>
+                <p>{{ t('Input tokens','Tokens de entrada') }} {{ count(record.usage?.inputTokens) }} ·
+                  {{ t('Output','Saída') }} {{ count(record.usage?.outputTokens) }} ·
+                  {{ t('Cached input included','Cache incluído na entrada') }} {{ count(record.usage?.cachedInputTokens) }}</p>
+                <p>{{ t('A dash means usage was not reported.', 'O traço indica consumo não informado.') }}</p>
+                <p>{{ t('Requested','Solicitado') }} · {{ when(record.created) }}</p>
+              </template>
+              <p v-if="!recheck && record.started">{{ t('Run authorized','Execução autorizada') }} · {{ when(record.started) }}</p>
               <p v-if="record.proposalDigest">{{ t('Proposal digest','Identificador da proposta') }} · {{ record.proposalDigest }}</p>
             </template>
           </details>
@@ -283,22 +430,26 @@ const message = computed(() => ({
             'Uma chamada ao Codex envia esta troca, todas as fontes e os originais dos arquivos alterados. Pode haver cobrança. A execução exige autorização separada.') :
             t('One Codex call shares this exchange, the document and all listed sources. Charges may apply. Authorize execution separately.',
               'Uma chamada ao Codex envia esta troca, o documento e todas as fontes. Pode haver cobrança. A execução exige autorização separada.') }}</p>
-          <button type="button" class="btn primary" @click="request('design')" :disabled="!!busy || !profile || !selected">
+          <button type="button" class="btn primary" @click="request('design')" :disabled="!!busy || !sameDesigner || !selected">
             {{ t('Generate proposal','Gerar proposta') }}<ArrowRight :size="18"/>
           </button>
         </template>
         <template v-else>
-          <p>{{ isCode ? t('Runs on both versions locally without network access or another model call.',
-            'Roda nas duas versões em isolamento, sem rede ou nova chamada ao modelo.') :
-            t('Checks the document locally without network access or another model call.',
-              'Verifica o documento em isolamento, sem rede ou nova chamada ao modelo.') }}</p>
-          <button type="button" class="btn primary" @click="request('run')" :disabled="!!busy">
+          <p id="run-consent" v-if="cluster">{{ t('Send the test and listed inputs to Kubernetes.',
+            'Enviar o teste e os dados indicados ao Kubernetes.') }} {{ cluster.target }} / {{ cluster.namespace }} ·
+            {{ t('No new model call.', 'Sem nova chamada ao modelo.') }}</p>
+          <p id="run-consent" v-else>{{ t('Run this exact test locally without another model call.',
+            'Executar este teste localmente sem nova chamada ao modelo.') }}</p>
+          <button type="button" class="btn primary" aria-describedby="run-consent" @click="request('run')" :disabled="!!busy">
             <Play :size="18"/>{{ t('Authorize and run', 'Autorizar e executar') }}
           </button>
         </template>
       </footer>
       <footer v-else-if="record && !active">
-        <p>{{ record.state==='proposed' ? t('This test can only be viewed in the current session.', 'Nesta sessão, o teste está disponível apenas para consulta.') :
+        <button v-if="canRecheck" class="btn" type="button" :disabled="!!busy" @click="request('prepare')">
+          <Server :size="18"/>{{ t('Test on Kubernetes','Testar no Kubernetes') }}<ArrowRight :size="16"/>
+        </button>
+        <p v-else>{{ record.state==='proposed' ? t('This test can only be viewed in the current session.', 'Nesta sessão, o teste está disponível apenas para consulta.') :
           t('The original delivery and your decision remain separate.', 'A entrega original foi preservada. A decisão continua com você.') }}</p>
         <button class="btn" type="button" @click="close"><Check :size="18"/>{{ t('Back to review','Voltar à revisão') }}</button>
       </footer>

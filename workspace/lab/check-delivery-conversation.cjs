@@ -8,6 +8,8 @@ const dist = path.resolve(process.env.HT_STUDIO_DIST || path.join(__dirname, '..
 const origin = 'https://studio.test'
 const execution = 'ht-' + 'a'.repeat(32), receipt = 'e'.repeat(64)
 const profile = { agent: 'codex-delivery-guide', model: 'example', effort: 'high', scope: 'current' }
+const cluster = { target:'review-lab', namespace:'test-checks', deadlineSeconds:90, runtimeClassName:'test-runtime',
+  image:'registry.test/check@sha256:'+'c'.repeat(64), destinationSha256:'d'.repeat(64) }
 async function open(t, opts = {}) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH })
   const page = await browser.newPage({ offline: true, serviceWorkers: 'block', locale: opts.locale || 'en-US',
@@ -18,7 +20,8 @@ async function open(t, opts = {}) {
   page.on('pageerror', error => errors.push(error.message))
   const session = {
     codexPilot: true, codexConversation: opts.disabled ? null : profile,
-    codexFollowup: opts.designer ? { agent:'test-designer', profile:'known', model:'example', effort:'high' } : null,
+    codexFollowup: opts.designer ? { agent:'test-designer', profile:'known', model:'example', effort:'high',
+      ...(opts.kubernetes ? {kubernetes:cluster} : {}) } : null,
     owner: 'operator', display: 'Operator', readTasks: true, editTasks: true, projectName: 'Local fixture',
   }
   const criteria = [{ id: 'C1', text: 'Count zero.' }, { id: 'C2', text: 'Exclude missing samples. '.repeat(18) + 'End.' }]
@@ -225,50 +228,92 @@ test('no invitation for an inactive guide, another owner or a retired code scope
 async function designer(t, options = {}) {
   const desk = await open(t, {designer:true, ...options})
   const { page, input, panel, turns, task, session, sources } = desk
-  const calls = []
-  const environment = {kind:options.document ? 'document' : 'code', runner:'unittest',
-    files:options.document ? ['delivery_document.py'] : ['data.py','helper.py'], localOnly:options.document ? [] : ['helper.py']}
+  const calls = [], lookups = [], records = new Map()
+  const plan = () => ({
+    kind:options.document ? 'document' : 'code',
+    files:options.document ? ['delivery_document.py'] : ['data.py','helper.py'], localOnly:options.document ? [] : ['helper.py'],
+    ...(session.codexFollowup.kubernetes ? { runner:'Kubernetes · Python unittest', kubernetes:cluster } :
+      { runner:'Bubblewrap · Python unittest' }),
+  })
+  function observed(environment) {
+    const versions = options.document ? ['candidate'] : ['original','candidate']
+    const jobs = versions.map(version=>({ version, name:'job-'+version, uid:'uid-'+version, pod:'pod-'+version,
+      serviceAccount:'temp-'+version, imageID:cluster.image, started:'2026-12-01T10:00:00Z',
+      finished:'2026-12-01T10:01:00Z', cleaned:!options.cleanupPending }))
+    return { original:options.document ? null : [{name:'Check.test_zero',state:'failed'}],
+      candidate:[{name:'Check.test_zero',state:options.failed?'failed':'passed'}],
+      ...(environment.kubernetes ? {kubernetes:{target:cluster.target,namespace:cluster.namespace,jobs}} : {}) }
+  }
+  function store(row) {
+    records.set(row.id,row)
+    const digest = (records.size>1 ? '5' : row.state==='completed' ? '4':'3').repeat(64)
+    const items = [...records.values()]
+    task.deliveryReview.followups = {digest,items:items.map(item=>({
+      id:item.id, turn:item.turn, created:item.created, criterion:item.criterion, title:item.proposal?.title,
+      observation:item.observation, state:item.state, runner:item.environment.runner,
+    })),previous:[]}
+    return {execution,receipt,digest,items}
+  }
   const base = '/api/tasks/demo/followups'
-  let saved
   await page.route('**/api/tasks/demo/followups**', route => {
     const request = route.request(), url = new URL(request.url())
-    const listing = {execution,receipt}
+    const [,id,action] = url.pathname.slice(base.length).split('/')
+    const previous = records.get(id)
     if (request.method() === 'GET') {
+      lookups.push(url.pathname)
       if (url.pathname === base) {
-        return route.fulfill({json:{ ...session.codexFollowup,...listing, environment, preview:'b'.repeat(64),
-          turn:url.searchParams.get('turn'), context:{...turns[0], ...environment, sources, originals:{'data.py':'return 1'}} }})
+        const {files,localOnly} = plan()
+        return route.fulfill({json:{ ...session.codexFollowup,execution,receipt, environment:plan(), preview:'b'.repeat(64),
+          turn:url.searchParams.get('turn'), context:{...turns[0], files, localOnly, sources,
+            originals:options.document ? {} : {'data.py':'return 1'}} }})
       }
-      if (!saved) return route.fulfill({status:404,json:{}})
-      assert.equal(url.pathname,base+'/'+saved.id)
-      return route.fulfill({json:{...listing,item:saved}})
+      if (!previous) return route.fulfill({status:404,json:{}})
+      if (action==='recheck') {
+        const environment = plan()
+        if (options.changedTarget) environment.kubernetes = {...cluster,destinationSha256:'f'.repeat(64)}
+        return route.fulfill({json:{execution,receipt,environment,preview:'7'.repeat(64),
+          proposalDigest:options.changedProposal ? '8'.repeat(64) : previous.proposalDigest}})
+      }
+      if (previous.state==='running') store({...previous,state:'completed',observation:observed(previous.environment)})
+      return route.fulfill({json:{execution,receipt,item:records.get(id)}})
     }
     const data = request.postDataJSON()
     calls.push(data)
+    let saved
     if (url.pathname===base) {
       if (options.conflict && calls.length===1) return route.fulfill({status:409,json:{}})
-      saved = { ...session.codexFollowup, environment, answer:turns[0].answer, question:turns[0].question,
+      saved = { ...session.codexFollowup, environment:plan(), answer:turns[0].answer, question:turns[0].question,
         id:data.requestId, turn:data.turn, state:options.abstain?'abstained':'proposed', created:new Date().toISOString(),
         criterion:data.criterion, goal:data.goal, usage:{inputTokens:8,outputTokens:3,cachedInputTokens:0},
         reason:options.abstain?'No evidence for that claim.':'', proposalDigest:'a'.repeat(64),
         proposal:options.abstain?null:{title:'Count a zero', expected:'Keep zero counts.',limitation:'One sample.',
           test:'test code <script> not markup'} }
     } else {
-      assert.equal(url.pathname,base+'/'+saved.id+'/run')
-      saved = { ...saved, state:'completed', observation:{
-        original:options.document ? null : [{name:'Check.test_zero',state:'failed'}],
-        candidate:[{name:'Check.test_zero',state:options.failed?'failed':'passed'}] } }
+      assert.ok(previous && ['run','recheck'].includes(action))
+      if (action==='recheck' && options.unreserved) return route.fulfill({status:409,json:{}})
+      const reuse = action==='recheck'
+      const environment = reuse ? plan() : previous.environment
+      const state = reuse && options.running ? 'running' : !reuse && options.runFailed ? 'failed' : 'completed'
+      saved = { ...previous, state, environment, started:new Date().toISOString(),
+        ...(state==='failed' ? {failure:options.failure, dispatches:{
+          original:{name:'original-job',uid:'first-uid',version:'original',cleaned:true},
+          candidate:{name:'delivery-job',version:'candidate'},
+        }} : {}),
+        ...(reuse ? {id:data.requestId, parent:previous.id, parentDigest:previous.proposalDigest,
+          proposalDigest:'9'.repeat(64),usage:{}} : {}),
+        observation:state==='completed' ? observed(environment) : null }
     }
-    const digest = (saved.state==='completed' ? '4':'3').repeat(64)
-    task.deliveryReview.followups = {digest,items:[{...saved,title:saved.proposal?.title}],previous:[]}
-    if (options.lostDesign && calls.length===1) return route.abort()
-    return route.fulfill({json:{...listing,digest,items:[saved]}})
+    const listing = store(saved)
+    if ((options.lostDesign && calls.length===1) || (options.lostRecheck && action==='recheck')) return route.abort()
+    if (options.wrongParent && action==='recheck') listing.items = [{...saved,parent:'wrong'}]
+    return route.fulfill({json:listing})
   })
   await input.fill('What about zero?')
   await input.press('Control+Enter')
   await panel.locator('.guide-check').click()
   const modal = page.locator('.test-desk')
   await modal.locator('textarea').waitFor()
-  return {...desk, modal, calls}
+  return {...desk, modal, calls, lookups}
 }
 
 test('one conversation turn authorizes design and a separate immutable local run, then binds the decision', async t => {
@@ -323,10 +368,20 @@ test('one conversation turn authorizes design and a separate immutable local run
   assert.equal(await panel.locator('.guide-check').count(),0)
 })
 
-test('the mobile document test distinguishes a failed assertion and survives loss of the design response', async t => {
-  const {page,modal,calls} = await designer(t,{document:true,width:320,locale:'pt-BR',lostDesign:true,failed:true})
+test('the mobile Kubernetes document test distinguishes a failed assertion and survives loss of the design response', async t => {
+  const {page,modal,calls} = await designer(t,{kubernetes:true,document:true,width:320,locale:'pt-BR',lostDesign:true,failed:true})
+  assert.match(await modal.innerText(), /só seguem para o Kubernetes após autorização separada/)
   await modal.getByRole('button',{name:'Gerar proposta'}).click()
   await modal.getByRole('button',{name:'Conferir estado'}).click()
+  await modal.getByRole('button',{name:'Autorizar e executar'}).waitFor()
+  assert.match(await modal.innerText(), /texto completo do documento entregue/)
+  assert.match(await modal.innerText(), /identidade temporária sem credenciais da API do Kubernetes/)
+  assert.match(await modal.innerText(), /depende do plugin de rede do cluster/)
+  assert.doesNotMatch(await modal.innerText(), /em isolamento|sem rede|módulos listados/)
+  assert.equal(calls.length,1)
+  await modal.locator('.test-cluster summary').click()
+  assert.match(await modal.innerText(), /delivery_document.py/)
+  assert.equal(await modal.locator('.test-body').evaluate(el=>el.scrollWidth-el.clientWidth),0)
   await modal.getByRole('button',{name:'Autorizar e executar'}).click()
   await modal.locator('.test-breakdown summary').click()
   await modal.locator('table').waitFor()
@@ -335,6 +390,164 @@ test('the mobile document test distinguishes a failed assertion and survives los
   assert.equal(await modal.evaluate(el=>el.scrollWidth-el.clientWidth),0)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0)
   assert.equal(calls.length,2)
+})
+
+test('design shares names only for dependencies, then the owner reviews the Kubernetes payload and exact proposal', async t => {
+  const {modal,calls,turns} = await designer(t,{kubernetes:true,cleanupPending:true})
+  await modal.getByText('What goes to the specialist?').click()
+  assert.match(await modal.innerText(),/Contents excluded from the specialist’s prompt · helper.py/)
+  assert.match(await modal.locator('footer').innerText(),/One billable Codex call/)
+  assert.equal(calls.length,0)
+  await modal.getByRole('button',{name:'Generate proposal'}).click()
+  await modal.getByRole('button',{name:'Authorize and run'}).waitFor()
+  assert.deepEqual(calls,[{execution,receipt,turn:turns[0].requestId,criterion:'C1',goal:'',
+    preview:'b'.repeat(64),confirm:true,requestId:calls[0].requestId}])
+  assert.match(await modal.innerText(),/review-lab · Namespace test-checks/)
+  assert.match(await modal.innerText(),/full contents of 2 files per version/)
+  assert.match(await modal.innerText(),/Files shared with the designer by name only · 1/)
+  assert.doesNotMatch(await modal.innerText(),/helper\.py|data\.py/)
+  assert.match(await modal.innerText(),/without Kubernetes API credentials/)
+  assert.match(await modal.innerText(),/Enforcement depends on the cluster network plugin/)
+  assert.match(await modal.locator('footer').innerText(),/No new model call/)
+  assert.equal(await modal.getByRole('button',{name:'Test on Kubernetes'}).count(),0)
+  await modal.locator('.test-cluster summary').click()
+  assert.match(await modal.innerText(),/data\.py\s+helper\.py\s+Contents excluded from the designer’s prompt/)
+  assert.match(await modal.innerText(),/test-runtime/)
+  await modal.getByRole('button',{name:'Authorize and run'}).click()
+  await modal.locator('.test-scores').waitFor()
+  assert.deepEqual(calls[1],{execution,receipt,proposalDigest:'a'.repeat(64),confirm:true})
+  assert.match(await modal.innerText(),/Removal of all Jobs and Pods could not be confirmed/)
+  assert.doesNotMatch(await modal.innerText(),/uid-original|pod-candidate|temp-original/)
+  const details = modal.locator('.test-cluster')
+  await details.locator('summary').first().click()
+  assert.equal(await details.locator('details').count(),2)
+  await details.locator('details summary').first().click()
+  assert.match(await details.innerText(),/uid-original/)
+  assert.match(await details.innerText(),/temp-original/)
+  assert.equal(calls.length,2)
+})
+
+async function reopenWithCluster(desk, kubernetes = cluster) {
+  const {page,session,modal} = desk
+  session.codexFollowup.kubernetes = kubernetes
+  await page.reload()
+  await page.locator('.desk-result .extra-row').first().click()
+  await modal.locator('.test-code').waitFor()
+}
+
+test('a local result can be tested again on Kubernetes and recovered by its new ID without a second submission', async t => {
+  const desk = await designer(t,{lostRecheck:true})
+  const {page,modal,calls,lookups,task} = desk
+  await modal.getByRole('button',{name:'Generate proposal'}).click()
+  await modal.getByRole('button',{name:'Authorize and run'}).click()
+  await modal.locator('.test-scores').waitFor()
+  await reopenWithCluster(desk)
+  assert.match(await modal.innerText(),/Test environment · Local/)
+  const parent = calls[0].requestId
+  await modal.getByRole('button',{name:'Test on Kubernetes'}).press('Enter')
+  await modal.getByText('Review a new run').waitFor()
+  assert.equal(lookups.at(-1),'/api/tasks/demo/followups/'+parent+'/recheck')
+  assert.equal(await modal.locator('.test-scores').count(),0)
+  assert.match(await modal.innerText(),/Count a zero/)
+  assert.match(await modal.innerText(),/Count zero\./)
+  assert.match(await modal.innerText(),/review-lab · Namespace test-checks/)
+  await modal.locator('.test-code summary').click()
+  assert.match(await modal.innerText(),/test code <script>/)
+  assert.equal(calls.length,2)
+  await modal.getByRole('button',{name:'Back to saved test'}).click()
+  await modal.locator('.test-scores').waitFor()
+  await modal.getByRole('button',{name:'Test on Kubernetes'}).click()
+  await modal.getByRole('button',{name:'Authorize and run'}).click()
+  await modal.getByRole('alert').waitFor()
+  assert.match(await modal.innerText(),/No model call or automatic retry/)
+  const requestId = calls[2].requestId
+  assert.ok(requestId && requestId!==parent)
+  assert.deepEqual(calls[2], {execution,receipt,preview:'7'.repeat(64),proposalDigest:'a'.repeat(64),requestId,confirm:true})
+  await modal.getByRole('button',{name:'Check status'}).click()
+  await modal.locator('.test-scores').waitFor()
+  assert.equal(lookups.at(-1),'/api/tasks/demo/followups/'+requestId)
+  assert.match(await modal.innerText(),/reused the saved test without a new model call/)
+  assert.match(await modal.innerText(),/Test environment · Kubernetes/)
+  assert.doesNotMatch(await modal.innerText(),/uid-original|temp-candidate|sha256:/)
+  await modal.getByRole('button',{name:'Back to review'}).click()
+  const rows = page.locator('.desk-result .extra-row')
+  assert.equal(await rows.count(),2)
+  assert.match(await rows.first().innerText(),/Local/)
+  assert.match(await rows.last().innerText(),/Kubernetes/)
+  assert.equal(task.deliveryReview.digest,receipt)
+  await rows.first().click()
+  await modal.locator('.test-scores').waitFor()
+  assert.match(await modal.innerText(),/Test environment · Local/)
+  assert.equal(calls.length,3)
+})
+
+test('a stored proposal cannot silently move to another environment and a pending recheck only polls the new run', async t => {
+  const desk = await designer(t,{running:true})
+  const {modal,calls,lookups} = desk
+  await modal.getByRole('button',{name:'Generate proposal'}).click()
+  await modal.getByRole('button',{name:'Authorize and run'}).waitFor()
+  await reopenWithCluster(desk)
+  assert.equal(await modal.getByRole('button',{name:'Authorize and run'}).count(),0)
+  await modal.getByRole('button',{name:'Test on Kubernetes'}).click()
+  await modal.getByRole('button',{name:'Authorize and run'}).click()
+  await modal.getByText('Waiting for Kubernetes…').waitFor()
+  assert.equal(await modal.getByRole('button',{name:'Test on Kubernetes'}).count(),0)
+  await modal.locator('.test-scores').waitFor()
+  assert.equal(lookups.at(-1),'/api/tasks/demo/followups/'+calls[1].requestId)
+  assert.equal(calls.length,2)
+
+  const existing = await designer(t,{kubernetes:true})
+  await existing.modal.getByRole('button',{name:'Generate proposal'}).click()
+  await existing.modal.getByRole('button',{name:'Authorize and run'}).waitFor()
+  await reopenWithCluster(existing,null)
+  assert.equal(await existing.modal.getByRole('button',{name:/Authorize and run|Test on Kubernetes/}).count(),0)
+  assert.equal(existing.calls.length,1)
+})
+
+test('a changed proposal or cluster identity blocks recheck consent and keeps the saved test intact', async t => {
+  for (const options of [{changedProposal:true},{changedTarget:true}]) {
+    const desk = await designer(t,options)
+    const {modal,calls} = desk
+    await modal.getByRole('button',{name:'Generate proposal'}).click()
+    await modal.getByRole('button',{name:'Authorize and run'}).waitFor()
+    await reopenWithCluster(desk)
+    await modal.getByRole('button',{name:'Test on Kubernetes'}).click()
+    await modal.getByRole('alert').waitFor()
+    assert.equal(await modal.getByRole('button',{name:'Authorize and run'}).count(),0)
+    await modal.getByRole('button',{name:'Check status'}).click()
+    await modal.getByRole('button',{name:'Test on Kubernetes'}).waitFor()
+    assert.equal(calls.length,1)
+  }
+})
+
+test('a failed run can be checked again, but a missing reservation or mismatched parent never shows a result', async t => {
+  for (const options of [{unreserved:true,failure:'isolation'},{wrongParent:true,failure:'unrecognized-diagnostic'}]) {
+    const desk = await designer(t,{kubernetes:true,runFailed:true,...options})
+    const {modal,calls,lookups} = desk
+    await modal.getByRole('button',{name:'Generate proposal'}).click()
+    await modal.getByRole('button',{name:'Authorize and run'}).click()
+    await modal.getByRole('heading',{name:'No verified result'}).waitFor()
+    if (options.unreserved) assert.match(await modal.innerText(),/could not verify the network policy/)
+    assert.doesNotMatch(await modal.innerText(),/unrecognized-diagnostic/)
+    await modal.getByText('Removal of all Jobs and Pods could not be confirmed.').waitFor()
+    await modal.locator('.test-cluster > summary').click()
+    assert.match(await modal.innerText(),/original-job · first-uid · Removal confirmed/)
+    assert.match(await modal.innerText(),/delivery-job · Creation unconfirmed · Removal unconfirmed/)
+    await modal.getByRole('button',{name:'Test on Kubernetes'}).click()
+    await modal.getByRole('button',{name:'Authorize and run'}).click()
+    await modal.getByRole('alert').waitFor()
+    assert.equal(await modal.locator('.test-scores').count(),0)
+    await modal.getByRole('button',{name:'Check status'}).click()
+    if (options.unreserved) {
+      await modal.getByRole('button',{name:'Back to saved test'}).click()
+      await modal.getByRole('button',{name:'Test on Kubernetes'}).waitFor()
+      assert.equal(lookups.at(-1),'/api/tasks/demo/followups/'+calls[0].requestId)
+    } else {
+      await modal.locator('.test-scores').waitFor()
+      assert.equal(lookups.at(-1),'/api/tasks/demo/followups/'+calls[2].requestId)
+    }
+    assert.equal(calls.length,3)
+  }
 })
 
 test('a specialist can decline without creating a runnable test', async t => {

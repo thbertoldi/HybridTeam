@@ -4,7 +4,7 @@ Clear to Humans Studio keeps delivery review and the decision to reuse an experi
 
 Start with the outcome you need. The local pilot can produce a document from a brief or propose a scoped change to Python code in this repository from a GitHub activity. Review the scope, confirm a model call and inspect the result before deciding whether it meets the brief. The regular Studio service keeps its Rancher identity and execution path.
 
-Set `HT_CODEX_CONVERSATION=1` to let the owner [discuss a verified delivery](delivery-conversation.md) in **Result**. Opening the conversation is free of model calls. Each submitted question authorizes one additional call. Also set `HT_CODEX_FOLLOWUP=1` to [design and run an additional test](delivery-conversation.md#request-an-additional-test) before the decision.
+Set `HT_CODEX_CONVERSATION=1` to let the owner [discuss a verified delivery](delivery-conversation.md) in **Result**. Opening the conversation is free of model calls. Each submitted question authorizes one additional call. Also set `HT_CODEX_FOLLOWUP=1` to [design and run an additional test](delivery-conversation.md#request-an-additional-test) before the decision. To run these additional tests in a project namespace, follow the [Kubernetes setup](../deploy/followup/README.md) and set `HT_CODEX_FOLLOWUP_KUBERNETES` to the absolute path of the private destination file. The delivery generator, original checks and conversation still run through the local pilot.
 
 ## Start a document task without a repository
 

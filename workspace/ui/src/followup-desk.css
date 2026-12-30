@@ -36,6 +36,16 @@
 .test-body summary svg,.test-body a {color:var(--accent)}
 .test-body a {display:inline-flex;align-items:center;gap:6px;font-weight:620}
 .test-body details details {margin:0 0 0 16px}
+.test-destination {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;background:var(--subtle);
+  border-radius:14px;padding:14px 17px;font-size:.94rem;line-height:1.45}
+.test-destination>b {display:flex;align-items:center;gap:8px;font-weight:640}
+.test-destination svg {color:var(--accent)}
+.test-destination .test-target {color:var(--accent);font-weight:540}
+.test-destination .test-cluster {margin:3px 0 -6px}
+.test-cluster summary {font-size:.9rem}
+.test-cluster p {overflow-wrap:anywhere}
+.test-files {padding-left:20px;display:grid;gap:6px}
+.test-files small {display:block;color:var(--muted);font-size:.86rem}
 .test-origin b {font-size:.94rem;font-weight:620;display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .test-origin svg {color:var(--accent)}
 .test-body .test-question {padding:14px 17px;background:var(--accent-soft);border-radius:4px 15px 15px;
@@ -48,6 +58,7 @@
 .test-body :is(.test-criterion,.test-caption,.test-limit) {font-size:.92rem;color:var(--muted)}
 .test-expect {display:grid;gap:5px}
 .test-expect b {font-size:.92rem}
+.test-desk .test-return {justify-self:start;min-height:42px;max-width:100%;white-space:normal}
 .test-body .test-limit {align-items:flex-start;gap:9px}
 .test-limit svg {margin-top:3px}
 .test-scores {display:flex;gap:10px}
@@ -72,6 +83,7 @@
 .test-body .test-kicker {font-weight:630;font-size:.9rem;color:var(--muted)}
 .test-warning {display:grid;justify-items:start;gap:12px;color:var(--warning);background:var(--warning-soft);padding:13px 16px;border-radius:12px}
 .test-desk footer {border-top:1px solid var(--line);justify-content:space-between;gap:20px}
+.test-desk footer:has(>button:first-child) {flex-wrap:wrap}
 .test-desk footer p {font-size:.89rem;line-height:1.4;color:var(--muted)}
 .test-desk footer .btn {min-height:46px;max-width:100%;flex:none;white-space:normal;text-align:center}
 .test-wait {padding:14px;border-radius:14px;background:var(--accent-soft);color:var(--accent);font-weight:600}
@@ -90,4 +102,7 @@
   .test-table :is(td,th) {padding:9px 3px;font-size:.84rem}
   .test-table td span {font-size:.8rem;gap:4px}
   .test-table th:not(:first-child),.test-table td {width:28%}
+}
+@media(max-height:560px){
+  .test-body {overflow:visible;flex:none}
 }

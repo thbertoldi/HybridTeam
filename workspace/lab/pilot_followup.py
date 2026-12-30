@@ -10,10 +10,12 @@ from fastapi import Depends, HTTPException
 from hybridteam_workspace.evidence import HEX, fingerprint
 from lab.codex_review import catalog
 from lab.conversation_context import _screen
+from lab.followup_cluster import Cluster, ClusterError
 from lab.pilot_learning import Receipt, codex_exec, codex_work, turn_usage
 from lab.pilot_memory import Strict, check, timestamp
 from pydantic import Field
 
+from lab import followup_jobs
 from lab import pilot_conversation as guide
 
 ROUTE = "/api/tasks/{name}/followups"
@@ -68,6 +70,11 @@ class Authorize(Receipt):
     confirm: bool
 
 
+class Recheck(Authorize):
+    requestId: str = Field(pattern=ID)
+    preview: str = Field(pattern=HEX)
+
+
 class Design(Strict):
     kind: Literal["test", "abstain"]
     title: str
@@ -98,10 +105,11 @@ def composition(scope):
     return entries
 
 
-def _profile(scope, entries):
+def _profile(scope, entries, cluster=None):
     return {
         "agent": AGENT, "model": scope["model"], "modelSource": "requested", "effort": scope["effort"],
         "profile": fingerprint([entries, SCHEMA]),
+        **({"kubernetes": cluster.public()} if cluster else {}),
     }
 
 
@@ -111,6 +119,7 @@ def _installed(db):
 
 def install(project):
     enabled = bool(project.conversation) and os.getenv("HT_CODEX_FOLLOWUP") == "1"
+    project.check_cluster = Cluster.configured(project.scope["project"]) if enabled else None
     with project.store.db(write=True) as db:
         if enabled:
             db.execute("""CREATE TABLE IF NOT EXISTS pilot_followups(
@@ -126,7 +135,7 @@ def install(project):
         return None
     entries = composition(project.scope)
     project.entries.update(entries)
-    return _profile(project.scope, entries)
+    return _profile(project.scope, entries, project.check_cluster)
 
 
 def _proposal_digest(item):
@@ -147,6 +156,8 @@ def _load(row):
 
 def _replace(db, execution, receipt, item, state, **updates):
     result = {**item, **updates, "state": state}
+    if state == "completed":
+        result.pop("dispatches", None)  # Superseded by the verified per-version receipts.
     changed = db.execute("""UPDATE pilot_followups SET state=?, record=?, digest=?
                          WHERE request_id=? AND execution=? AND receipt=? AND state=? AND digest=?""",
                          (state, json.dumps(result), fingerprint([execution, receipt, result]), item["id"],
@@ -161,6 +172,7 @@ def review(db, execution, receipt):
     if not _installed(db):
         return result
     histories = {}
+    earlier = {}
     for row in db.execute("""SELECT * FROM pilot_followups WHERE execution=? AND receipt=? ORDER BY sequence""",
                           (execution, receipt)):
         item = _load(row)
@@ -173,6 +185,12 @@ def review(db, execution, receipt):
         check(turn and turn["state"] == "completed" and fingerprint(turn) == item["turnDigest"]
               and turn["question"] == item["question"] and turn["answer"] == item["answer"]
               and turn["criterion"] == item["originalCriterion"], "The linked exchange changed.")
+        if "parent" in item:
+            parent = earlier.get(item["parent"])
+            check(parent and parent["proposalDigest"] == item.get("parentDigest") and all(
+                parent[key] == item[key] for key in ("proposal", "turn", "criterion", "goal", "profile")
+            ), "The original test proposal changed.")
+        earlier[item["id"]] = item
         result["items"].append(item)
     if result["items"]:
         result["digest"] = fingerprint([execution, receipt, result["items"]])
@@ -188,6 +206,8 @@ def _test_source(item, portuguese):
     )
     states = {"passed": "passou", "failed": "falhou", "error": "erro", "skipped": "ignorado"} if portuguese else {}
     lines = [f"{expected} — {proposal['expected']}", f"{limit} — {proposal['limitation']}", heading]
+    if "kubernetes" in observed:
+        lines[-1] = "Resultado no Kubernetes" if portuguese else "Kubernetes result"
     baseline = {case["name"]: case["state"] for case in observed["original"] or []}
     for case in observed["candidate"]:
         name, state = case["name"], case["state"]
@@ -199,7 +219,8 @@ def _test_source(item, portuguese):
         lines.append(" · ".join(columns))
     return {
         "id": "check-" + item["id"], "kind": "additional", "criterion": item["criterion"],
-        "title": _screen(proposal["title"]), "text": _screen("\n".join(lines)),
+        "title": ("Kubernetes · " if "kubernetes" in observed else "") + _screen(proposal["title"]),
+        "text": _screen("\n".join(lines)),
     }
 
 
@@ -224,8 +245,13 @@ def additional_sources(info, listing):
 def _preview(project, db, user, name, turn, *, writing=False):
     import codex_followup
 
+    try:
+        destination = Cluster.configured(project.scope["project"])
+    except ValueError:
+        raise HTTPException(403, "The test destination cannot be verified.") from None
+    check(destination == project.check_cluster, "The test destination changed. Restart Studio and review it again.", 403)
     entries = composition(project.scope)
-    check(project.followup == _profile(project.scope, entries)
+    check(project.followup == _profile(project.scope, entries, project.check_cluster)
           and all(project.entries.get(key) == entry for key, entry in entries.items()),
           "The test design profile or permission changed.", 403)
     info = guide.describe(db, guide.verified(project, db, user, name))
@@ -239,13 +265,16 @@ def _preview(project, db, user, name, turn, *, writing=False):
     check(receipt == info["receipt"], "The evidence changed.")
     try:
         inputs = codex_followup.prepare(project.scope, task)
-        environment = codex_followup.plan(inputs)
+        environment = (followup_jobs.environment(project.check_cluster, inputs)
+                       if project.check_cluster else codex_followup.plan(inputs))
         originals = {}
         if environment["kind"] == "code":
             changed = task["status"]["run"]["codeChange"]["changedFiles"]
             files = dict(inputs.original)
             originals = {path: _screen(files[path]) for path in changed if path not in environment["localOnly"]}
             check(list(originals) == changed, "Only authorized changed modules may enter the test prompt.")
+    except ClusterError:
+        raise HTTPException(403, "This project has not authorized sending all check dependencies to Kubernetes.") from None
     except (ValueError, TypeError, KeyError, AttributeError, OSError, subprocess.SubprocessError):
         raise HTTPException(409, "The test inputs could not be verified.") from None
 
@@ -339,12 +368,62 @@ def _failed(project, body, item, **updates):
     raise HTTPException(409, "No verified result was saved. The operation will not repeat.") from None
 
 
+def _execute(project, user, name, body, running, inputs):
+    import codex_followup
+
+    def verify():
+        # An owner can lose access, or a new receipt may arrive between the two Jobs.
+        with project.store.db() as db:
+            db.execute("BEGIN")
+            current, _ = _preview(project, db, user, name, running["turn"], writing=True)
+            check(current["source"] == running["source"] and running in current["items"],
+                  "The authorization changed before dispatch.")
+
+    def checkpoint(dispatch):
+        # Preserve the identity and cleanup status even if another version fails or the operator disconnects.
+        dispatches = {**running.get("dispatches", {}), dispatch["version"]: dispatch}
+        with project.store.db(write=True) as db:
+            saved = _replace(db, body.execution, body.receipt, running, "running", dispatches=dispatches)
+        running.update(saved)
+
+    try:
+        project.check_scope()
+        if "kubernetes" in running["environment"]:
+            check(project.check_cluster, "The authorized Kubernetes destination is unavailable.")
+            observed = followup_jobs.observe(project.check_cluster, inputs, running, verify, checkpoint)
+        else:
+            check(project.check_cluster is None, "The local execution grant changed.")
+            observed = codex_followup.observe(inputs, running["proposal"]["test"])
+        return _complete(project, user, name, running, body, "completed", observation=observed, finished=timestamp())
+    except ClusterError as exc:
+        _failed(project, body, running, failure=str(exc))
+    except ERRORS:
+        _failed(project, body, running)
+
+
+def _recheck(project, db, user, name, request_id):
+    check(project.check_cluster, "No Kubernetes destination is configured.", 403)
+    listing = _listing(project, db, user, name)
+    source = next((r for r in listing["items"] if r["id"] == request_id), None)
+    check(source and source["state"] in ("completed", "failed", "proposed")
+          and source["proposal"] and source["profile"] == project.followup["profile"],
+          "Select a test proposed by the current designer.")
+    info, inputs = _preview(project, db, user, name, source["turn"], writing=True)
+    check(source["turnDigest"] == info["turnDigest"] and all(
+        source["environment"][key] == info["environment"][key]
+        for key in ("kind", "files", "localOnly", "originalSha256", "candidateSha256")
+    ), "The proposed test belongs to different inputs.")
+    info["preview"] = fingerprint(["recheck", info["preview"], source["id"], source["proposalDigest"]])
+    return info, source, inputs
+
+
 def register(app, project, reader):
     from hybridteam_workspace.app import delivery_input
 
     operator = Depends(reader)
     plan_input = delivery_input(Request, Request, project)
     run_input = delivery_input(Authorize, Authorize, project)
+    recheck_input = delivery_input(Recheck, Recheck, project)
 
     @app.get(ROUTE)
     def inspect(name: str, turn: str | None = None, user=operator):
@@ -388,8 +467,6 @@ def register(app, project, reader):
 
     @app.post(ROUTE + "/{request_id}/run")
     def run(name: str, request_id: str, body: Authorize = run_input, user=operator):
-        import codex_followup
-
         check(body.confirm, "Confirm one isolated run of the displayed test.", 422)
         with project.store.db(write=True) as db:
             listing = _listing(project, db, user, name)
@@ -403,10 +480,31 @@ def register(app, project, reader):
             check(info["source"] == item["source"], "The approved test environment or profile changed.")
             _busy(db, body.execution)
             running = _replace(db, body.execution, body.receipt, item, "running", started=timestamp())
-        try:
-            project.check_scope()
-            observed = codex_followup.observe(inputs, running["proposal"]["test"])
-            return _complete(project, user, name, running, body, "completed",
-                             observation=observed, finished=timestamp())
-        except ERRORS:
-            _failed(project, body, running)
+        return _execute(project, user, name, body, running, inputs)
+
+    @app.get(ROUTE + "/{request_id}/recheck")
+    def inspect_recheck(name: str, request_id: str, user=operator):
+        with project.store.db() as db:
+            db.execute("BEGIN")
+            info, source, _ = _recheck(project, db, user, name, request_id)
+            return {**{k: info[k] for k in ("execution", "receipt", "preview", "environment")},
+                    "proposalDigest": source["proposalDigest"]}
+
+    @app.post(ROUTE + "/{request_id}/recheck")
+    def recheck(name: str, request_id: str, body: Recheck = recheck_input, user=operator):
+        check(body.confirm, "Confirm the additional Kubernetes run.", 422)
+        with project.store.db(write=True) as db:
+            info, source, inputs = _recheck(project, db, user, name, request_id)
+            check(source["proposalDigest"] == body.proposalDigest, "The original test changed.")
+            intent = Request(**body.model_dump(exclude={"proposalDigest"}), turn=source["turn"],
+                             criterion=source["criterion"], goal=source["goal"])
+            if _reserved(db, info, intent):
+                existing = next(item for item in info["items"] if item["id"] == body.requestId)
+                check(existing.get("parent") == request_id, "The request ID belongs to another test.")
+                return review(db, body.execution, body.receipt)
+            item = _reserve(db, info, intent)
+            digest = _proposal_digest({**item, "proposal": source["proposal"]})
+            running = _replace(db, body.execution, body.receipt, item, "running", started=timestamp(),
+                               proposal=source["proposal"], proposalDigest=digest, parent=request_id,
+                               parentDigest=body.proposalDigest)
+        return _execute(project, user, name, body, running, inputs)

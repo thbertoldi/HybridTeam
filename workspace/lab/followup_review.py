@@ -23,6 +23,8 @@ def _summary(item):
     return {
         **{key: item[key] for key in ("id", "turn", "criterion", "state", "created")},
         "title": proposal.get("title") or "",
+        "finished": item.get("finished"),
+        "runner": item["environment"]["runner"],
         "observation": item.get("observation"),
     }
 

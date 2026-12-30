@@ -1,0 +1,193 @@
+# Check both the submitted Job and the Pod after admission-time mutations.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: cth-check-workloads.hybridteam.local
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [jobs]
+        scope: Namespaced
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+        scope: Namespaced
+  variables:
+    - name: job
+      expression: "request.resource.resource == 'jobs'"
+    # JobSpec and PodSpec differ. Select the PodSpec once for both resources.
+    - name: spec
+      expression: dyn(object.spec)
+    - name: pod
+      expression: "variables.job ? variables.spec.template.spec : variables.spec"
+    - name: jobName
+      expression: "variables.job ? object.metadata.name : object.metadata.ownerReferences[0].name"
+    - name: container
+      expression: variables.pod.containers[0]
+    - name: security
+      expression: variables.container.securityContext
+  validations:
+    - expression: >-
+        variables.job ?
+          request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':cth-check-dispatcher' :
+          request.userInfo.username in ['system:serviceaccount:kube-system:job-controller', 'system:kube-controller-manager'] &&
+          size(object.metadata.ownerReferences) == 1 &&
+          object.metadata.ownerReferences.all(o, o.apiVersion == 'batch/v1' && o.kind == 'Job' && o.controller && o.uid != '')
+      message: Only the local dispatcher can submit a Job and only the Job controller can create its Pod.
+    - expression: "namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted'"
+      message: The check namespace must enforce restricted Pod Security.
+    - expression: >-
+        'followup.hybridteam.local/runtime' in namespaceObject.metadata.labels ?
+          variables.pod.runtimeClassName == namespaceObject.metadata.labels['followup.hybridteam.local/runtime'] :
+          !has(variables.pod.runtimeClassName)
+      message: Use the runtime class selected by the namespace operator.
+    - expression: >-
+        variables.jobName.matches('^cth-check-[0-9a-f]{32}-[ab]$') &&
+        variables.pod.serviceAccountName == variables.jobName &&
+        (!has(variables.pod.serviceAccount) || variables.pod.serviceAccount == variables.jobName)
+      message: CTH_JOB_IDENTITY requires a dedicated ServiceAccount matching the check Job.
+      reason: Invalid
+    - expression: >-
+        !variables.job || (
+          variables.spec.parallelism == 1 && variables.spec.completions == 1 &&
+          variables.spec.backoffLimit == 0 && variables.spec.ttlSecondsAfterFinished == 300 &&
+          variables.spec.podReplacementPolicy == 'Failed' &&
+          variables.spec.activeDeadlineSeconds == variables.pod.activeDeadlineSeconds &&
+          (!has(variables.spec.suspend) || !variables.spec.suspend) &&
+          (!has(variables.spec.manualSelector) || !variables.spec.manualSelector) &&
+          !has(variables.spec.podFailurePolicy) && !has(variables.spec.managedBy) &&
+          !has(object.metadata.finalizers) && !has(object.metadata.ownerReferences) &&
+          !has(variables.spec.template.metadata.annotations) && !has(variables.spec.template.metadata.finalizers))
+      message: Submit one finite Job with no retries, suspension, external controller or custom finalizers.
+    - expression: >-
+        !has(object.metadata.annotations) &&
+        variables.pod.activeDeadlineSeconds >= 1 && variables.pod.activeDeadlineSeconds <= 600 &&
+        (!has(variables.pod.terminationGracePeriodSeconds) || variables.pod.terminationGracePeriodSeconds <= 30) &&
+        variables.pod.restartPolicy == 'Never' &&
+        !variables.pod.automountServiceAccountToken && !variables.pod.enableServiceLinks &&
+        !has(variables.pod.imagePullSecrets) && !has(variables.pod.initContainers) &&
+        !has(variables.pod.ephemeralContainers) && size(variables.pod.containers) == 1
+      message: Run one bounded container without annotations, injected credentials or service discovery.
+    - expression: >-
+        (!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) &&
+        (!has(variables.pod.hostIPC) || !variables.pod.hostIPC) &&
+        (!has(variables.pod.hostPID) || !variables.pod.hostPID) &&
+        (!has(variables.pod.shareProcessNamespace) || !variables.pod.shareProcessNamespace) &&
+        !has(variables.pod.nodeName) &&
+        !has(variables.pod.resourceClaims) && !has(variables.pod.resources) &&
+        (!has(variables.pod.os) || variables.pod.os.name == 'linux') &&
+        variables.pod.securityContext.runAsNonRoot && variables.pod.securityContext.runAsUser == 65532 &&
+        variables.pod.securityContext.runAsGroup == 65532 &&
+        variables.pod.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+        !has(variables.pod.securityContext.windowsOptions) && !has(variables.pod.securityContext.sysctls) &&
+        !variables.security.allowPrivilegeEscalation && variables.security.readOnlyRootFilesystem &&
+        variables.security.capabilities.drop == ['ALL'] && !has(variables.security.capabilities.add) &&
+        (!has(variables.security.privileged) || !variables.security.privileged) &&
+        !has(variables.security.runAsUser) && !has(variables.security.runAsGroup) &&
+        !has(variables.security.runAsNonRoot) && !has(variables.security.seccompProfile) &&
+        !has(variables.security.windowsOptions) && !has(variables.security.procMount)
+      message: Use the unprivileged Linux security profile with UID and GID 65532 and no host access.
+    - expression: >-
+        variables.container.image == 'cgr.dev/chainguard/python@sha256:07604424bf6426df2ad2f71f054ffa896a2a3a5a030a90cbcb6e79d1ae787b86' &&
+        variables.container.command[0] == '/usr/bin/python' && variables.container.command[1] == '-I' &&
+        variables.container.command[2] == '-B' && variables.container.command[3] == '-S' &&
+        variables.container.command[4] == '-c' && !has(variables.container.args) &&
+        (!has(variables.container.stdin) || !variables.container.stdin) &&
+        (!has(variables.container.tty) || !variables.container.tty) &&
+        !has(variables.container.env) && !has(variables.container.envFrom) &&
+        !has(variables.container.ports) && !has(variables.container.volumeDevices) &&
+        !has(variables.container.lifecycle) && !has(variables.container.startupProbe) &&
+        !has(variables.container.readinessProbe) && !has(variables.container.livenessProbe)
+      message: Use the pinned Python runner without environment inputs, devices, ports, hooks or probes.
+    - expression: >-
+        variables.container.resources.requests == {'cpu': '100m', 'memory': '128Mi', 'ephemeral-storage': '16Mi'} &&
+        variables.container.resources.limits == {'cpu': '1', 'memory': '512Mi', 'ephemeral-storage': '128Mi'} &&
+        !has(variables.container.resources.claims)
+      message: Use the fixed CPU, memory and ephemeral storage budget.
+    - expression: >-
+        size(variables.pod.volumes) == 2 &&
+        variables.pod.volumes.exists(v, v.name == 'inputs' && has(v.projected) && v.projected.defaultMode == 292 &&
+          size(v.projected.sources) > 0 && v.projected.sources.all(s,
+            has(s.secret) && s == {'secret': {'name': s.secret.name}} &&
+            s.secret.name.matches('^' + variables.jobName + '-input-[0-9]+$'))) &&
+        variables.pod.volumes.exists(v, v.name == 'scratch' && has(v.emptyDir) &&
+          v.emptyDir.medium == 'Memory' && v.emptyDir.sizeLimit == '64Mi') &&
+        size(variables.container.volumeMounts) == 2 &&
+        variables.container.volumeMounts.exists(m, m.name == 'inputs' && m.mountPath == '/input' && m.readOnly) &&
+        variables.container.volumeMounts.exists(m, m.name == 'scratch' && m.mountPath == '/tmp') &&
+        variables.container.volumeMounts.all(m, !has(m.subPath) && !has(m.subPathExpr) && !has(m.mountPropagation))
+      message: Mount only the Job's input Secrets read-only at /input and a bounded memory emptyDir at /tmp.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: cth-check-workloads.hybridteam.local
+spec:
+  policyName: cth-check-workloads.hybridteam.local
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        followup.hybridteam.local/enforce: v1
+---
+# The dispatcher can create these objects but cannot read or update them.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: cth-check-inputs.hybridteam.local
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [serviceaccounts, secrets]
+        scope: Namespaced
+  matchConditions:
+    # Allow the cluster and operator to bootstrap the two infrastructure accounts.
+    - name: check-inputs
+      expression: >-
+        request.resource.resource == 'secrets' ||
+        !(object.metadata.name in ['default', 'cth-check-dispatcher']) ||
+        request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':cth-check-dispatcher'
+  variables:
+    - name: owner
+      expression: object.metadata.ownerReferences[0]
+    - name: input
+      expression: dyn(object)
+  validations:
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':cth-check-dispatcher' &&
+        namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted' &&
+        !has(object.metadata.annotations) && !has(object.metadata.finalizers) &&
+        size(object.metadata.ownerReferences) == 1 && variables.owner.apiVersion == 'batch/v1' &&
+        variables.owner.kind == 'Job' && variables.owner.uid != '' &&
+        variables.owner.name.matches('^cth-check-[0-9a-f]{32}-[ab]$')
+      message: Only the dispatcher may create inputs with one check Job owner and no annotations or finalizers.
+    - expression: >-
+        request.resource.resource == 'secrets' ?
+          variables.input.type == 'Opaque' && variables.input.immutable &&
+          object.metadata.name.matches('^' + variables.owner.name + '-input-[0-9]+$') :
+          object.metadata.name == variables.owner.name &&
+          !variables.input.automountServiceAccountToken &&
+          !has(variables.input.secrets) && !has(variables.input.imagePullSecrets)
+      message: CTH_JOB_INPUT requires immutable Opaque inputs or the Job's credential-free ServiceAccount.
+      reason: Invalid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: cth-check-inputs.hybridteam.local
+spec:
+  policyName: cth-check-inputs.hybridteam.local
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        followup.hybridteam.local/enforce: v1

@@ -10,7 +10,7 @@ import { evidenceLink, linkLabel } from './evidenceLinks.js'
 import { historyLink, provider, sourceFileLink, sourceLink, sourceName } from './traceLinks.js'
 import CaptureExpiry from './CaptureExpiry.vue'
 import IntakeAgent from './IntakeAgent.vue'
-import { byPriority, comparisons, testState, verifiedDecision } from './followupState.js'
+import { byPriority, comparisons, runnerLabel, testState, verifiedDecision } from './followupState.js'
 import './task-history.css'
 
 const props = defineProps({ task: Object, query: Object, disabled: Boolean, pinnedImport: Boolean })
@@ -348,7 +348,8 @@ function roleOf(part) {
             <h4 v-if="followups.length">{{ t('Tests from the conversation', 'Testes da conversa') }}</h4>
             <button v-for="test in followups" :key="test.id" type="button" class="icon trace-row" :disabled="disabled"
               aria-haspopup="dialog" @click="$emit('inspect','followup',selected.id,test.id)">
-              <TestTube2 :size="18"/><span>{{ test.title || t('Test request', 'Pedido de teste') }}<small>{{ testState(test).text }} · {{ when(test.created) }}</small></span>
+              <TestTube2 :size="18"/><span>{{ test.title || t('Test request', 'Pedido de teste') }}
+                <small>{{ runnerLabel(test.runner) }} · {{ testState(test).text }} · {{ when(test.finished || test.created) }}</small></span>
               <ArrowRight :size="16"/>
             </button>
             <p v-if="!items.length && !followups.length && selected && !linkedChecks && !selected.passage">{{ t('No separate evidence linked to this criterion.', 'Nenhum anexo ou trecho específico para este critério.') }}</p>

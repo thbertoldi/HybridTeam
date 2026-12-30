@@ -6,7 +6,7 @@ import {
 } from 'lucide-vue-next'
 import { api, catalogLink } from './shared.js'
 import { t } from './locale.js'
-import { testState } from './followupState.js'
+import { runnerLabel, testState } from './followupState.js'
 import mark from './mark.svg'
 
 const props = defineProps({ task: Object, profile: Object, active: Boolean, criterion: String, allowCheck: Boolean })
@@ -296,7 +296,7 @@ watch(() => props.active, active => {
               <button v-for="item in checks(row.requestId)" :key="item.id" type="button" class="guide-check-link"
                 :data-tone="testState(item).tone" aria-haspopup="dialog" @click="emit('check', item)">
                 <FlaskConical :size="17"/><span>{{ item.title || t('Additional test','Teste adicional') }}
-                  <small>{{ item.criterion }} · {{ testState(item).text }}</small>
+                  <small>{{ item.criterion }} · {{ runnerLabel(item.runner) }} · {{ testState(item).text }}</small>
                 </span>
                 <ArrowUpRight :size="15"/>
               </button>
