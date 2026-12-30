@@ -33,7 +33,7 @@ ENV HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \
     TOKENIZERS_PARALLELISM=false OPENBLAS_NUM_THREADS=1
 
 COPY --from=wheels /deps/ /usr/lib/python3.12/site-packages/
-COPY --chmod=0444 workspace/hybridteam_workspace/__init__.py \
+COPY --chmod=0555 workspace/hybridteam_workspace/__init__.py \
      workspace/hybridteam_workspace/retrieval.py \
      workspace/hybridteam_workspace/retrieval_encoder.py \
      workspace/hybridteam_workspace/retrieval_service.py /app/hybridteam_workspace/
