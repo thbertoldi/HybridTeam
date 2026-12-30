@@ -1,18 +1,6 @@
-# Clear to Humans and the execution platform
+# How a managed project works
 
-Clear to Humans aims to let an organization complete more work without a proportional increase in human supervision. The unit of work is a task. The owner specifies the outcome, agrees on evidence and authorizes an agent configuration. The review starts with what the agent delivered, what an independent source confirms and which claims still need a decision. A reviewer can open the underlying document, test, patch or runtime record when needed.
-
-For example, an author summarized a bilingual search comparison in the local Studio. Its first guide attributed an irrelevant suggestion to a request that should have received no result. The underlying records showed a correct result accompanied by an irrelevant second suggestion. Both methods had stayed silent on all eight requests without targets. The distinction changes what a team should fix. A second task corrected the guide using the supplied records. A [learning proposal](codex-learning.md) turned this observation into a draft procedure for scoring expected matches, extra suggestions and silence separately.
-
-The author and learning turns ran through the [local pilot](studio-codex.md). A reviewer found the error by reading the original evidence. A separate decision on the delivery and on the proposed revision still determines eligibility for reuse. Measure [active review time and total cost per accepted delivery](delivery-cost.md), including rework and missed errors, to test the benefit.
-
-[Task governance](task-governance.md) describes which decisions belong to the owner, project policy, component curator and execution environment. Elicitation is the starting point for agent selection. Every agent that participates in this process needs its own declared composition and authority.
-
-## How we assess a product change
-
-Follow one task from its source to the owner's decision. A product change should let the owner answer three questions in their own words. What changed? Which observation supports the claim? What remains uncertain? The person responsible for the overall change reviews the integrated experience, including error recovery and a narrow screen. Design and engineering can work in parallel on the same task.
-
-For a test of supervision, compare equivalent tasks with the current workflow and with Studio. Counterbalance the order. Record active review time, rework and known defects missed in each condition. A faster decision that overlooks more defects is a reason to revisit the design. Record whether the next task actually used a reviewed lesson separately.
+A task owner agrees on the outcome and evidence, chooses whether to dispatch and assesses the result. [Task governance](task-governance.md) separates those decisions from curation. The [local Codex pilot](studio-codex.md) has its own operator identity and private state.
 
 ## A task from the developer's perspective
 
@@ -50,32 +38,4 @@ Changing a component specification creates a new Kubernetes generation. The cura
 
 Consider a developer asking in Rancher, “Help us migrate the search API.” The HybridTeam profile lets Liz open a draft, read the project elicitor's question and record a reply. The elicitor might ask which clients must keep working. Liz shows the exact wording it proposes to save, and the owner can accept it or cancel and correct it. The returned link opens the same task in Studio for the owner to confirm the brief, adapt the executor and start the run. On every task operation the bridge authenticates the Rancher user. A reply is bound to the task UID, revision and pending question. [Install the Liz integration](../deploy/rancher-ai/README.md) · [Liz in the Rancher UI](https://documentation.suse.com/cloudnative/rancher-ai/latest/en/how-tos/how-to-user.html)
 
-A second experiment could let Liz formulate the questions and submit a proposed outcome, context, constraints and acceptance criteria. Compare the two approaches on the same incomplete requests. Count how many questions the owner answers, which assumptions they correct and whether every acceptance criterion traces back to their words. Keep the owner-confirmed task in HybridTeam in both trials.
-
-On 10 December 2026 Rancher AI 1.1.1 and its official UI extension joined the management lab running Rancher Community 2.14.2. The released chat panel requires Rancher Prime. The downstream kagent 1.0.1 namespace contained `codex-default`, `claude-default` and `kagent-default`, all referring to the same worker pool. Every installed Agent used `kagent-default`. The HybridTeam verifier currently requires that native harness. The following paths are candidates for the same remote execution contract. [Official extension at 1.1.1](https://github.com/rancher/rancher-ai-ui/blob/rancher-ai-ui-1.1.1/pkg/rancher-ai-ui/index.ts) · [Runtime verifier](../charts/hybridteam-catalog/files/run_substrate.py) · [kagent harness contract](https://kagent.dev/docs/kagent/latest/agents/agent-harness/)
-
-| Coding agent | Integration path and first check |
-| --- | --- |
-| Codex | Use the shipped App Server harness with a project-authorized model. Its OpenAI path requires Responses. The lab's OpenAI-compatible Qwen binding uses Chat Completions. Verify a returned patch and observed operations through the new binding. [Codex harness at 1.0.1](https://github.com/kagent-dev/kagent/blob/v1.0.1/go/harness/codex/README.md) |
-| Claude Code | Use the shipped Claude Code harness with a supported provider. Claude can see all operations on a bound MCP server. For a read-only task, bind a server that exposes only that operation and verify the destination identity's access. [Claude harness at 1.0.1](https://github.com/kagent-dev/kagent/blob/v1.0.1/go/harness/claude/README.md) |
-| OpenCode | Host a pinned OpenCode version inside a project-built worker. Its SDK supports programmatic sessions and events. A separate OpenCode 1.19.6 trial showed that the consuming project could select the skill revision loaded during the run. [OpenCode SDK](https://opencode.ai/docs/build/sdk/) |
-| Pi | Wrap its SDK or JSONL RPC process. A separate Pi 0.78.1 trial showed an extension vetoing a write before the tool ran. Repeat the check with the cluster's filesystem and destination permissions. [Pi RPC](https://github.com/earendil-works/pi/blob/v0.78.1/packages/coding-agent/docs/rpc.md) · [Pi extensions](https://github.com/earendil-works/pi/blob/v0.78.1/packages/coding-agent/docs/extensions.md) |
-| Google Antigravity | Run the documented headless CLI in the worker and consume its structured events. ACP also offers an editor-facing interface. Verify unattended authentication, which tools the chosen profile exposes, and the artifact produced under the project's grants. [Headless CLI](https://antigravity.google/docs/cli/headless/) · [ACP](https://antigravity.google/docs/cli/acp/) |
-
-For OpenCode, Pi or Antigravity, kagent's bring-your-own harness requires a digest-pinned image serving its private A2A gRPC and task-state contracts. Across all five candidates, the first adapter must handle the result explicitly. The current HybridTeam template requests `artifact` or `missingInput` through kagent's structured output feature, which its compiler supports only on the native kagent harness. Each adapter must preserve the difference between a delivered artifact and a question, and correlate the result and observed operations with the task. [BYO runtime contract](https://kagent.dev/docs/kagent/latest/agents/bring-your-own-agent/) · [Compiler at 1.0.1](https://github.com/kagent-dev/kagent/blob/v1.0.1/go/core/internal/translator/compiler.go)
-
-The next executor trial can compare the existing executor with Codex on one supplied diff, using the same acceptance criteria and a read-only workspace. Check the resulting artifact, observed tool calls and what happens when a requested destination grant is missing. Each executor needs a project-authorized model endpoint. [Execution architecture](architecture.md)
-
-## Product direction
-
-The [product roadmap](roadmap.md) sets the order of work and the conditions for delegating decisions. The integration examples below can be evaluated independently.
-
-| Increment | What would demonstrate it |
-| --- | --- |
-| Enterprise model and tool integrations | Add a permitted provider behind a project-scoped credential reference. Verify its actual model and operation, return a receipt and demonstrate that revoked access blocks the next run. Use the same checks for a managed MCP gateway. |
-| SUSE project content | Let an authorized project curate approved agents, existing skills, brand guidance and organizational knowledge by revision and audience. Use one of those revisions for a real task and show which content reached the executor. The organization supplies the sources, access policy and rights to use that content. |
-| Team notifications and a Herdr client | Open the same task in the web workspace and an authorized developer client. Deliver task-state notifications with a link back to the project record. Both clients must preserve the person's identity, scope and the same execution history. |
-| Optional runtime isolation | Evaluate an OpenShell-backed execution option against the supported Substrate path using the same task contract, expected evidence, isolation and destination permissions. Record quality, resource use and operator effort before selecting it for a project. |
-| Operating beyond the lab | The Studio already exposes recorded executor tokens and observed tool calls. Next, measure per-stage latency, reserve project budgets before dispatch and compare spend with owner evaluations. Shared hosting, identity federation, credential rotation and recovery also need acceptance in the target environment. [Usage and observability roadmap](usage.md) |
-
-Current product flows use the local Rancher account and project namespace. A loopback Jira fixture exercises reviewed source imports with synthetic credentials. Provisioned provider access, a notifier, Herdr and an OpenShell execution adapter each need their own integration and acceptance evidence. [Workspace deployment and tests](../workspace/README.md) · [Runtime measurements](architecture.md)
+The [managed runtime verifier](../charts/hybridteam-catalog/files/run_substrate.py) checks the native kagent harness. The local CLI workflow runs outside the managed project. Installing a different harness alone cannot satisfy the managed contract for a structured artifact or missing input and an attributable receipt. [Runtime architecture](architecture.md)

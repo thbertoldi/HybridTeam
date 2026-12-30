@@ -1,17 +1,13 @@
-# Use HybridTeam to propose changes to HybridTeam
+# Plan and review a local Codex batch
 
-One operator can run up to two independent tasks against a pinned revision of this repository. Each task has one brief, one Python file, one acceptance criterion and a separate local regression test. The [batch manager](../tools/codex_work.py) creates a task record, dispatches the requests concurrently and saves a patch and receipt per task. **The operator decides what to integrate.** The review service has no write path to the checkout, Kubernetes or GitHub.
+One operator can run up to two independent tasks against a pinned revision of this repository. Each task in the [example batch](examples/codex-work.json) has one brief, one Python file, one acceptance criterion and a separate local regression test. The [batch manager](../tools/codex_work.py) creates a task record, dispatches the requests concurrently and saves a patch and receipt per task. **The operator decides what to integrate.** The review service has no write path to the checkout, Kubernetes or GitHub.
 
-## What the first batch delivered
-
-The [example batch](examples/codex-work.json) ran against `cde027b86008c2cc8096b2c647e6a741840f6862`. Both original modules failed their respective assertions. Both exact candidates passed. An integration check then matched the files in the working tree to the saved diffs and repeated the assertions.
+## Check the example scope
 
 | Task | Observable change | Independent check |
 | --- | --- | --- |
 | [Cache accounting](../workspace/hybridteam_workspace/metrics.py) | Studio and Prometheus distinguish zero cached tokens from a missing reading. Cache reuse stays inside reported input. | [Three inputs of ten, twelve cached, thirty counted](../workspace/tests/test_cached_inputs.py) |
 | [File provenance](../workspace/hybridteam_workspace/delivery_inputs.py) | Inputs identifies the file and base commit. A matching dispatch receipt is required to show **Sent to executor**. | [Missing digest, altered digest, different commit and legacy tasks](../workspace/tests/test_file_provenance.py) |
-
-The CLI reported 21,499 input tokens and 6,671 output tokens across the two completed turns. Both turns reported zero cached input. The runs overlapped for about 57 seconds. These figures describe this pair of requests only. They do not estimate prices, total development cost, review quality or throughput under load.
 
 ## Inspect the plan offline
 
@@ -28,11 +24,11 @@ cat "$work/plan.json"
 
 Review each task and the complete source at the selected commit with `git show "$base:workspace/hybridteam_workspace/metrics.py"` and `git show "$base:workspace/hybridteam_workspace/delivery_inputs.py"`. Check that the files and brief may be sent to the selected provider. The operator supplies the regression modules from the local workspace. Their SHA-256 values enter the plan. The adapter does not include their source in the prompt.
 
-The profile `codex-patch-author` requests `gpt-6.3-astra` at `max` reasoning effort. Set the model and effort explicitly in your own batch if your account differs. The adapter records the requested model, without independent confirmation of provider routing. HybridTeam renders `revise-code` and `generate-evidence` version 1.0.0 from the pinned chart. This is a local selection of the packaged instructions. It grants no project approval or cluster permission.
+The example profile `codex-patch-author` requests `gpt-6.3-astra` at `max` reasoning effort. Set the model and effort explicitly in your own batch if your account differs. The adapter records the requested model, without independent confirmation of provider routing. HybridTeam renders `revise-code` and `generate-evidence` version 1.0.0 from the pinned chart. This is a local selection of the packaged instructions. It grants no project approval or cluster permission.
 
 ## Dispatch deliberately
 
-This command consumes the operator's Codex allowance. It uses the existing host login and the tested CLI 0.180.0. See [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/) and the [CLI adapter](../tools/codex_exec.py). Copy the digest of the plan you reviewed.
+This command consumes the operator's Codex allowance. It uses the existing host login and the tested CLI 0.180.0. See [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/) and the [CLI adapter](../tools/codex_exec.py). Set `plan_sha256` to the `planSha256` value from the plan you reviewed.
 
 ```sh
 python3 -B tools/codex_work.py "$batch" --base "$base" \
@@ -47,9 +43,9 @@ The [check runner](../tools/codex_check.py) puts only the selected module and tr
 
 ## Inspect, integrate and verify
 
-Inspect `TASK/task.json` and `TASK/change.patch` in the batch output. A failed task can retain a rejected candidate. Check its recorded state before considering any change. On a separate integration checkout at the matching base, inspect each diff, then use `git apply --check` and `git apply` only for selected changes. This repository already includes the first two changes. Fresh generations can differ.
+Inspect `TASK/task.json` and `TASK/change.patch` in the batch output. A failed task can retain a rejected candidate. Check its recorded state before considering any change. On a separate integration checkout at the matching base, inspect each diff, then use `git apply --check` and `git apply` only for selected changes. A new proposal can differ from the implementation in the checkout.
 
-With both original receipts and their matching files in the checkout, check integration without a model call.
+With the saved receipts and matching files in the integration checkout, check integration without a model call.
 
 ```sh
 python3 -B tools/codex_work.py "$batch" --base "$base" --verify "$work/receipts"
@@ -78,4 +74,4 @@ For the two sample deliveries, [the browser walkthrough](../workspace/lab/rehear
 
 ## Boundary with the shared project
 
-The operator starts these batch tasks from a file. They use Studio-compatible records on disk. They never enter the Substrate queue or change live CatalogEntries. The [interactive Studio pilot](studio-codex.md) can also dispatch a single confirmed task and recheck its GitHub source and local allowance. The local actor `operator` is independent of any project user. Human assessment and Case promotion remain separate decisions. See the [roadmap](roadmap.md#use-hybridteam-on-itself).
+The operator starts these batch tasks from a file. They use Studio-compatible records on disk. They never enter the Substrate queue or change live CatalogEntries. The [interactive Studio pilot](studio-codex.md) can also dispatch a single confirmed task and recheck its GitHub source and local allowance. The local actor `operator` is independent of any project user. Human assessment and Case promotion remain separate decisions. See [decision rights](task-governance.md#decision-rights).

@@ -26,10 +26,25 @@ The local patterns cover common wording. They cannot determine whether an excerp
 
 The plan fingerprint covers the contract, the original brief and the requirements. Changing a definition revision triggers review on the next pre-dispatch check. An older planned task with a different fingerprint must be replanned. Older results remain readable without a contract. No task specification changes are required. The separate CI report workflow keeps its existing checks.
 
+## Multiple outputs
+
+While editing the brief, inspect **Suggested scope** in the [Studio preview](../workspace/ui/src/TaskBreakdown.vue). It can ask you to clarify an explicit dependency or a change of responsibility. The preview uses the draft wording. The confirmed plan also checks the capabilities identified for this task.
+
+The [planner](../charts/hybridteam-catalog/files/task_granularity.py) can include `workItems` in `status.plan.deliveryContract`. Each item has an `id`, `capability`, `deliverable` and `state`. The IDs identify proposed outputs separately from acceptance criteria such as `C1` and `C2`. Inspect the owner's wording when an item is marked `needs-confirmation`. A supporting skill alone cannot establish an explicit request.
+
+| Confirmed outcome | How to read the plan |
+| --- | --- |
+| Propose a patch and write regression tests | The fix and its checks can be one delivery. The number of criteria does not determine the number of outputs. |
+| Propose a patch and write a separate test plan | The change and test plan can be proposed separately when the required capabilities are present. |
+| Write a README and write a migration guide | Two explicit results can share `docs.write`. |
+| Review the API and, if needed, write a migration guide | A conditional mention cannot establish both results. Clarify the intended scope. |
+
+These descriptions affect the plan fingerprint. They preserve one task, selection, execution and assessment. They do not schedule dependencies, confer grants or create additional runs. Check the [breakdown tests](../tests/test_task_breakdown.py) with `python3 -B tests/test_task_breakdown.py`.
+
 ## Adding a family
 
 Add a versioned entry in [FAMILIES](../charts/hybridteam-catalog/files/task_contract.py). Give it capability identifiers, an outcome pattern, an operation, an input description, a deliverable, an evidence kind and description, and a verifier identifier. The first matching definition wins. Unrecognized work uses the general engineering definition. A direct run request takes precedence over an inferred test proposal.
 
 Select an existing verifier or register a function in `VERIFIERS` that accepts the brief, requirements and definition and returns unresolved requirements as strings. Verifiers run during planning. A new evidence-producing operation would also need a runtime binding, authority and a receipt. Reuse an existing capability only when it covers the work. Increment the definition version when its semantics change.
 
-Run `python3 tests/test_task_contract.py` with Helm and PyYAML available. The tests use the rendered catalog and an offline runtime boundary. One registers a risk register and its verifier using the existing artifact capability. It checks a missing policy, a successful plan with the same executor components and a fingerprint change after a revision. No repository access, code change or patch is required for this delivery.
+Run `python3 tests/test_task_contract.py` with Helm and PyYAML available. The tests use the rendered catalog and an offline runtime boundary. One registers a risk register and its verifier using the existing artifact capability. It checks a missing policy, a successful plan with the same executor components and a fingerprint change after a revision.

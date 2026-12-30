@@ -34,6 +34,8 @@ When organizational memory is enabled, an approved Case can offer a baseline by 
 
 ## File-based sharing
 
+Before sharing a configuration, check [what transfers between projects](../knowledge/agent-configurations.md#what-transfers-between-projects) and the [interfaces the receiving project needs to bind](../knowledge/integration-contracts.md).
+
 Store each package at `catalog/<name>/<version>/package.yaml`. The [manifest schema](../schemas/agent-package-v1alpha1.json) defines the owner, stage, task types, agent definition and skills. Each asset has a SHA-256 digest.
 
 The file-package CLI uses PyYAML and jsonschema. Point it at a directory containing your own packages. A clean checkout ships the project components as Helm manifests. With the default empty package directory, `verify` reports `0 packages`. To inspect the installed catalog, use **Agent catalog** in the Studio or query `catalogentries.hybridteam.local` in the project namespace. [Preview the shipped components locally](../README.md#try-it)
@@ -69,7 +71,7 @@ kubectl get validatingadmissionpolicybinding "$guard" -o json |
 kubectl apply -f charts/hybridteam-catalog/crds/catalogentries.yaml
 ```
 
-Apply the task schema on the target before upgrading the controller and clients. Version 0.3.5 added optional `spec.caseDecision`. Version 0.3.6 adds `spec.caseDecision.editedCheck` for the text from the additional check editor. Older tasks remain readable. The confirmed brief is always the source of execution criteria.
+Apply the task schema on the target before upgrading the controller and clients. The optional `spec.caseDecision` records a choice and `spec.caseDecision.editedCheck` keeps the text from the additional check editor. Older tasks remain readable. The confirmed brief is always the source of execution criteria.
 
 ```sh
 kubectl apply -f charts/hybridteam-catalog/crds/engineeringtasks.yaml
@@ -92,9 +94,9 @@ On a test cluster, run `bash tests/catalog-rbac.sh CONTEXT` with kubectl, jq and
 
 ## Scope for engineering work
 
-**Upgrade to 0.3.8.** Apply the [CatalogEntry schema](../charts/hybridteam-catalog/crds/catalogentries.yaml) before the controller. Chart upgrades leave CRDs in place. Check the limits of the target runtime before dispatching large instructions. The controller wakes when a worker releases a slot and guards live execution IDs within one replica. Keep one active controller per project. Native Ollama requests now use provider capacity defaults unless overridden by the binding.
+**Upgrade checks.** Follow the [schema and admission procedure](#install-the-catalog-and-upgrade-its-schema) before relying on new fields. Keep one active controller per project. Check the target runtime limits before dispatching large instructions. Native Ollama requests use provider capacity defaults unless overridden by the binding.
 
-**Upgrade to 0.3.7.** An engineering plan now binds a [delivery contract](task-contract.md), a [component analysis](composition.md) and the effect of any Case on selection. Rebuild plans created with older code before dispatch. A mismatch blocks the old plan. Existing receipts remain readable. The CRD still accepts earlier objects. A controller rollback restores the earlier matching rules. Pause submissions and review outstanding tasks before any rollback.
+The plan binds a [delivery contract](task-contract.md), a [component analysis](composition.md) and the effect of Case selection. Rebuild pending plans with changed fingerprints before dispatch. Existing receipts remain readable. Pause submissions and review outstanding tasks before a rollback because it can restore earlier matching rules.
 
 A reviewed Case needs a matching scope to influence a configuration. Older Cases with only narrative applicability and component pins stay available for inspection. Add a matching rule and have the resulting revision reviewed before expecting reuse. A general skill can omit the rule. For a specialist use the two optional fields in **Register a component → Skill**, or set the following public values in its catalog spec.
 

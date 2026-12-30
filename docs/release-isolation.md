@@ -1,6 +1,6 @@
-# Can two projects own independent catalog releases?
+# Check release isolation before installation
 
-**Blocked for chart 0.3.7 on a shared cluster.** Two workflow releases each render 85 objects. They would claim the same 13 objects in `kagent` and the same four cluster-wide review controls. Changing the release and project namespaces leaves those identities unchanged.
+**Independent releases collide on a shared cluster.** The [catalog chart](../charts/hybridteam-catalog/Chart.yaml) defines the version under test. Two workflow releases each render 85 objects. They would claim the same 13 objects in `kagent` and the same four cluster-wide review controls. Changing the release and project namespaces leaves those identities unchanged.
 
 ## Repeat the check offline
 
@@ -9,16 +9,21 @@ Run from the repository root with Python 3, PyYAML and Helm 3 or 4. Set `HELM` t
 ```sh
 python3 -B tools/check_release_scope.py
 PYTHONPATH=tests python3 -B -m unittest -v test_release_scope
-python3 -B tools/check_release_scope.py --json --require-disjoint
-# To check the packaged chart
-python3 -B tools/check_release_scope.py --chart ../hybridteam-preview/hybridteam-catalog-0.3.7.tgz --require-disjoint
+python3 -B tests/test_blueprint_isolation.py -v
 ```
 
-The diagnostic command prints the collision list. The tests pin the known identities, so a green test run reproduces the finding. The **strict** commands exit **1** for a collision in either workflow mode, **0** for disjoint renders, and **2** if the check could not produce valid inventories.
+The diagnostic command prints the collision list. The tests pin the known identities, so a green test run reproduces the finding. The strict command exits **1** for a collision in either workflow mode, **0** for disjoint renders, and **2** for invalid inventories. For the packaged check, use a [preview](studio-package.md#build-from-a-checkout) with one catalog archive.
+
+```sh
+python3 -B tools/check_release_scope.py --json --require-disjoint
+python3 -B tools/check_release_scope.py --chart ../hybridteam-preview/hybridteam-catalog-*.tgz --require-disjoint
+```
 
 The [checker](../tools/check_release_scope.py) runs local `helm template` with Kubernetes capabilities set to 1.30.0 and kubeconfig disabled. For each of `alpha` and `beta`, it uses `system-<release>` and `workflow.projectNamespace=project-<release>`. It compares API group, kind, effective namespace and name. Different served versions in one group refer to the same identity. Unknown scopes, empty inputs and duplicate identities within a release invalidate the comparison. The report contains counts and identities only. Helm's separate CRD installation, dependencies, effective permissions, references and live release metadata need separate qualification.
 
-The [Factory isolation trial](blueprint-isolation-trial.md) also checks the fixed Blueprint release name and system namespace. Those coordinates increase the overlap to **33** on a common target, with the two CRDs counted separately.
+The [Factory check](../tests/test_blueprint_isolation.py) follows the [project workload](../deploy/ai-factory/aiworkloads/hybridteam-project.yaml) to its pinned Blueprint and chart. It renders two projects with release `hybridteam-catalog` in `hybridteam-system`. On a common target, **33 identities overlap** across the two renders. Five belong to the system namespace, 15 to `kagent` and 13 are cluster-wide. The two CRDs are counted separately. These coordinates also select the same Helm release.
+
+Separate cluster names can resolve to a single target. Verify the underlying cluster identities. Renaming colliding objects alone can leave stale references to another project's Agent, MCP server or Secret. Check the [Factory prerequisites](../deploy/ai-factory/README.md), dependencies, credentials and destinations on each target.
 
 ## Shared objects by scope
 
@@ -36,13 +41,12 @@ The [Factory isolation trial](blueprint-isolation-trial.md) also checks the fixe
 
 **Partial control.** Setting `workflow.enabled=false` leaves ten objects per release. All four admission objects still collide. Removing review enforcement to clear the count would invalidate the next checks.
 
-## Recovery criteria before a shared pilot
+## Access and recovery checks
 
-These are acceptance conditions for a future isolated rehearsal. No install, upgrade or recovery is performed by the checker.
+[Managed Studio](../workspace/README.md) uses Rancher local accounts and the downstream proxy. The [direct-access comparison](../workspace/tests/test_standalone_trial.py) uses pre-issued credentials and simulated projects. Its identity, denial and revocation assertions cover a test transport only. It provides no independent login, live admission, delegated schedule credentials or direct Kubernetes deployment mode.
 
-1. Require zero shared project-owned identities in both modes. Verify that runtime references, credentials and effective grants point to the intended project. Any shared admission controls need a single accountable owner and effective review checks in both projects. A separate platform release is one possible design.
-2. With synthetic fixtures, capture the release versions, schema versions, policy and binding owners, UIDs, specs and enforcement, task and execution IDs, decisions tied to exact revisions, connections and paused schedules. Protect backups containing credentials. Record an unfinished task, an unevaluated delivery, an approved fixture and a pending revision separately.
-3. Install, upgrade, roll back and remove project B on a qualified test target. After each step verify that A's resources, ownership and review enforcement survive unchanged. Check authorized access, cross-project denial, rejection after grant revocation and rejection of an unreviewed revision. Any loss of enforcement stops dispatch.
-4. Exercise a separate restore with compatible schemas and application versions. Compare history, attribution, schedules and effective permissions with the baseline. Keep schedules paused and reconcile in-flight execution IDs before any retry. Never transfer an approval to a recreated identity or changed revision. Require fresh review when identity cannot be proven. An absent verdict must remain absent.
+```sh
+(cd workspace && KUBECONFIG=/dev/null .venv/bin/python -B -m unittest discover -s tests -p test_standalone_trial.py)
+```
 
-A successful comparison addresses resource identity only. Record the above lifecycle evidence before qualifying a shared release. [Packaging and release roadmap](roadmap.md#p1-give-a-second-team-an-installable-release)
+For an isolated [upgrade and rollback](execution-recovery.md#rehearse-an-upgrade-and-rollback), compare resource owners, review enforcement, task UIDs, execution IDs and decision revisions. Verify another project is unaffected. Keep schedules paused during recovery. Reconcile in-flight effects and check that restored records still identify the authorized owner and approved revision. A Helm rollback alone cannot recover deleted project data.

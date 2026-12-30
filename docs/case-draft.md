@@ -31,7 +31,7 @@ Use `-` instead of the file name for standard input. A successful command prints
 ## What the tool checks
 
 - Each invocation requires `--opt-in`. The exported plan must record organizational memory as enabled.
-- The controller must have observed the task's current generation. Only completed, successful, tool-free engineering runs with passing checks qualify. The owner's recorded `accepted` verdict and comment must match the submitted evaluation. Unassessed and `needs-work` runs are excluded from this first increment.
+- The controller must have observed the task's current generation. Only completed, successful, tool-free engineering runs with passing checks qualify. The owner's recorded `accepted` verdict and comment must match the submitted evaluation. Unassessed and `needs-work` runs are ineligible.
 - The tool recomputes the [plan fingerprint](../charts/hybridteam-catalog/files/adaptation.py) and [execution ID](../charts/hybridteam-catalog/files/workflow.py). It checks the selected model, harness, runtime and skill revisions against the [execution receipt](../charts/hybridteam-catalog/files/run_substrate.py). The export is evidence of internal consistency. Offline checks cannot authenticate its origin or verify current access.
 
 ## Review before reuse

@@ -95,11 +95,11 @@ Start the planned task through the normal workflow. The runner waits up to ten m
 
 Inspect **Lab environment and inputs** for the Studio commit, build, image, Job, Pod, tracker revisions and cleanup. The stored runner receipt includes `revision`, `build`, `entrypointSHA256`, the pinned `image` and observed `imageID`. The tracker revisions describe the synthetic issue. The **Sources** view includes the full recorded references.
 
-## What still needs work
+## Trust and recovery limits
 
 - The operator selects a trusted Studio commit, toolchain and image. The local rebuild and Job checks rely on that trust. They provide no independent attestation of the image or its dependencies. The tested commit alone cannot establish which revision the task intended, who authored it or whether the agent contributed to it.
 - This pilot exercises a known product build. It never applies a generated patch, clones a user branch or executes untrusted project code. Browser and fixture restrictions do not provide cluster network isolation.
 - A single operator and one Studio database are assumed. Process loss can leave a namespace or an unpublished row. Use the [recovery procedure](temporary-environments.md#review-interrupted-cleanup) on partial cleanup. Do not rely on a permanent cleanup controller.
-- The next step for shared installations is a project-scoped runner identity, delegated permission checked at dispatch, independently attested builds and durable artifact retention. Add links from authenticated connector receipts when a real PR or deployment is created. A manually supplied PR link remains an owner reference.
+- A manually supplied pull request link remains an owner reference. The runner cannot attest that a patch was merged or deployed.
 
 See the [operator](../tools/evidence_runner.py), [Job contract](../tools/evidence_job.py), [browser entry point](../workspace/lab/runner-job.cjs), [build tests](../workspace/tests/test_evidence_build.py) and [runner tests](../workspace/tests/test_evidence_runner.py).
