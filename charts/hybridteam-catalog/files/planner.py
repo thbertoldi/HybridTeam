@@ -257,6 +257,8 @@ def select_ordered(candidates, source, marker, verify_binding):
     first_failed = None
     for candidate in candidates:
         if candidate["gaps"]:
+            if CHOICE_REQUIRED in candidate["gaps"]:
+                return candidate
             return first_failed or candidate
         if verify_binding is None:
             return candidate

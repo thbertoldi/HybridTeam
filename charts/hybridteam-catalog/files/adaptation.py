@@ -119,8 +119,28 @@ def _case_order(comparison):
     return match_basis == "version-only", distance, entry["metadata"]["name"]
 
 
+def _merge_case_preferences(ranked):
+    """Pool Cases at each composition's best rank without moving catalog entries."""
+    best_orders, by_order = {}, {}
+    for order in sorted(ranked):
+        _, cases = ranked[order]
+        if len(order) != 8 or not cases:
+            by_order[order] = cases
+            continue
+        # Omit only the retained skill count. The rank includes the agent and
+        # all component names, whose versions are fixed for this planning run.
+        # Keep the original position for ambiguity checks even after every Case moves.
+        by_order.setdefault(order, [])
+        composition = order[:4] + order[5:]
+        for entry in cases:
+            target = order if entry is None else best_orders.setdefault(composition, order)
+            by_order.setdefault(target, []).append(entry)
+    return {order: (ranked[order][0], cases) for order, cases in by_order.items()}
+
+
 def adapted_candidates(ranked, forced, memory):
     """Build revision evidence only for candidates reached during binding verification."""
+    ranked = _merge_case_preferences(ranked)
     for order in ordered_choices(ranked):
         if order is None:
             yield {"agent": "", "components": [], "gaps": [CHOICE_REQUIRED]}

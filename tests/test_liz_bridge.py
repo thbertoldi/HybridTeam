@@ -668,7 +668,11 @@ class TlsTest(unittest.TestCase):
             warnings.simplefilter("always", ResourceWarning)
             with socket.create_connection(("127.0.0.1", port)) as plain:
                 plain.sendall(b"POST /mcp HTTP/1.1\r\nHost: x\r\n\r\n")
-                plain.recv(1024)
+                try:
+                    # TLS rejects plaintext with an EOF or a reset, depending on the socket timing.
+                    self.assertEqual(plain.recv(1024), b"")
+                except ConnectionResetError:
+                    pass
             with socket.create_connection(("127.0.0.1", port)) as raw:
                 with self.client.wrap_socket(raw, server_hostname="127.0.0.1") as tls:
                     tls.sendall(b"POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{")
