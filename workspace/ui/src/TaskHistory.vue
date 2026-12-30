@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, CheckCheck, CircleAlert, ClipboardCheck, CodeXml,
   Cpu, ExternalLink, FileSearch, FileText, GitBranch, GitCommitHorizontal, History, Link2, MessageSquareText,
-  MonitorCheck, Play, Terminal, TestTube2, UserRound, Waypoints, Wrench } from 'lucide-vue-next'
+  MonitorCheck, Paperclip, Play, Terminal, TestTube2, UserRound, Waypoints, Wrench } from 'lucide-vue-next'
 import { catalogLink, componentLabel, validSourceRevision, when } from './shared.js'
 import { t } from './locale.js'
 import { evidenceType, workType } from './taskTypes.js'
@@ -46,6 +46,26 @@ const agentTitle = computed(() => plan.value?.agent === 'codex-patch-author' ? t
 const criteria = computed(() => report.value.criteria || [])
 const selected = computed(() => criteria.value.find(c => c.id === props.query?.get('criterion')) || criteria.value[0])
 const items = computed(() => checked.value ? (report.value.items || []).filter(i => i.criterion === selected.value?.id) : [])
+const differences = ['text-differs', 'unexpected-lab']
+const difference = computed(() => {
+  const signal = selected.value?.signal
+  return differences.includes(signal?.kind) && items.value.find(i => i.id === signal.item)
+})
+const overview = computed(() => {
+  if (!checked.value || criteria.value.length < 2) return []
+  return criteria.value.map(c => {
+    const linked = (report.value.items || []).filter(i => i.criterion === c.id)
+    const signal = c.signal
+    if (differences.includes(signal?.kind) && linked.some(i => i.id === signal.item))
+      return [c, CircleAlert, t('Discrepancy', 'Divergência'), 'difference']
+    if (c.passage && !linked.length) return [c, FileText, t('Linked passage','Trecho vinculado')]
+    if (!linked.length) return [c, FileSearch, t('No attachment or passage','Sem anexo ou trecho'), 'gap']
+    if (linked.every(i => evidenceLink(i.content.kind)))
+      return [c, Link2, c.passage ? t('Passage and links','Trecho e links') : t('Links only','Apenas links')]
+    if (signal?.kind === 'observation') return [c, Activity, t('Observation','Observação')]
+    return [c, Paperclip, linked.length === 1 ? t('Attachment','Anexo') : t('Attachments','Anexos')]
+  })
+})
 const preview = computed(() => items.value.find(i => ['screenshots','lab'].includes(i.content.kind))?.id)
 const unavailable = ref('')
 const captureUrl = side => '/api/tasks/' + encodeURIComponent(meta.value.name) + '/evidence/' + encodeURIComponent(preview.value) + '/' + side
@@ -77,6 +97,15 @@ const href = (target, id = selected.value?.id) => historyLink(props.task, target
 function selectCriterion(id) { window.location.hash = href(step.value, id) }
 const title = ref()
 const frame = ref()
+const indexPanel = ref()
+function revealSelectedCriterion() {
+  const panel = indexPanel.value
+  const row = panel?.querySelector('[aria-current]')
+  if (!row || panel.scrollHeight <= panel.clientHeight) return
+  const offset = row.getBoundingClientRect().top - panel.getBoundingClientRect().top
+  if (offset < 0 || offset + row.offsetHeight > panel.clientHeight)
+    panel.scrollTop += offset - (panel.clientHeight - row.offsetHeight) / 2
+}
 const linkBox = ref()
 const showingLink = ref(false)
 const external = computed(() => t('Opens in a new tab','Abre em outra aba'))
@@ -92,11 +121,13 @@ async function revealLink() {
 watch([step, () => selected.value?.id], async () => {
   showingLink.value = false
   await nextTick()
+  revealSelectedCriterion()
   title.value?.focus({ preventScroll: true })
   const top = title.value?.getBoundingClientRect().top
   if (top < 0 || top >= window.innerHeight - 120) title.value.scrollIntoView({ block: 'center' })
 })
 onMounted(() => {
+  revealSelectedCriterion()
   const top = frame.value?.getBoundingClientRect().top
   if (top < 0 || top > window.innerHeight * .42) frame.value.scrollIntoView({ block: 'start' })
 })
@@ -231,9 +262,23 @@ function roleOf(part) {
           <slot name="tools"/>
         </template>
         <template v-else-if="step==='evidence'">
+          <nav v-if="overview.length" ref="indexPanel" class="trace-overview" :aria-label="t('Evidence by criterion','Evidências por critério')">
+            <a v-for="[c, icon, caption, state] in overview" :key="c.id" :class="state" :href="href('evidence', c.id)"
+              :aria-current="c.id === selected.id ? 'true' : undefined" :title="c.text">
+              <component :is="icon" :size="17" aria-hidden="true"/>
+              <strong>{{ c.id }}</strong>{{ caption }}
+            </a>
+          </nav>
           <div v-if="selected" class="trace-callout">
             <b>{{ t('Acceptance criterion','Critério de aceite') }} · {{ selected.id }}</b>
             <p>{{ selected.text }}</p>
+            <button v-if="difference" type="button" class="icon trace-difference" :disabled="disabled"
+              @click="$emit('inspect','support',selected.id,difference.id)">
+              <CircleAlert :size="17" aria-hidden="true"/>
+              {{ selected.signal.kind === 'unexpected-lab' ? t('Inspect unexpected lab result','Conferir resultado inesperado do laboratório') :
+                t('Compare expected and observed values','Comparar o esperado com o observado') }}
+              <ArrowRight :size="16" aria-hidden="true"/>
+            </button>
           </div>
           <p v-if="!run">{{ t('No delivery yet.', 'Ainda não há entrega.') }}
             {{ selected?.expected?.map(kind => evidenceType(kind).label).join(' · ') }}</p>

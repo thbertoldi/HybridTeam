@@ -10,6 +10,8 @@ Start with the question you need to answer.
 
 ## Follow the work
 
+For a verified delivery with several criteria, **Evidence** shows one shortcut per criterion. A discrepancy points to a reported difference between expected and observed values or an unexpected lab result. Follow the comparison button to inspect that observation, even if someone attached another result later. **Links only** and **No attachment or passage** describe the material linked to that criterion. The whole delivery may still contain relevant work. None of these labels decides acceptance.
+
 | Step | What to check |
 | --- | --- |
 | Source | Compare the intake title with the request. Open the provider page or the current Studio import. A warning identifies an import that changed after intake. A direct request begins in Studio. |

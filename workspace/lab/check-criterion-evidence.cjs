@@ -350,7 +350,8 @@ for (const provider of ['github', 'gitlab']) {
     await detail.waitFor()
     assert.equal(await history.locator('.trace-nav a').count(), 6)
     assert.equal(await page.locator('.origin-badge').getAttribute('href'), source.url)
-    assert.equal(await history.locator('[aria-current]').getAttribute('href'), url.slice(origin.length + 1))
+    for (const current of ['.trace-nav [aria-current="step"]', '.trace-overview [aria-current="true"]'])
+      assert.equal(await history.locator(current).getAttribute('href'), url.slice(origin.length + 1))
     assert.match(await detail.innerText(), /Compare the search latency/)
     const file = detail.getByRole('link', { name: /Arquivo original/ })
     assert.equal(await file.getAttribute('href'), original)
@@ -406,4 +407,73 @@ test('missing provenance, plan mismatches and stale reviews never imply a verifi
   assert.equal(await page.locator('.desk-state.done').count(), 0)
   assert.match(await history.locator('.trace-banner h4').innerText(), /Unverified review/)
   assert.match(await history.locator('.trace-detail').innerText(), /Previous assessment/)
+})
+
+for (const pilot of [true, false]) {
+  test((pilot ? 'pilot' : 'managed') + ' flags conflicting observations and opens the exact one without a verdict', async t => {
+    const { page, task, report, capture, dialog, uploads } = await setup(t, { pilot, locale: 'pt-BR' })
+    const item = { by: 'owner', at: 1780623900, note }
+    report.criteria = [
+      { id: 'C1', text: 'Manter o título visível.', expected: ['screenshots'], signal: { kind: 'missing' } },
+      { id: 'C2', text: 'Manter a busca abaixo de 100 ms.', expected: ['test'], signal: { kind: 'text-differs', item: digest(2) } },
+      { id: 'C3', text: 'Publicar a revisão.', expected: [], signal: { kind: 'links-only', item: digest(4) } },
+    ]
+    report.items = [
+      { ...item, criterion: 'C2', id: digest(2), title: 'Teste com cache frio', content: { kind: 'test', expected: '100 ms', observed: '220 ms' } },
+      { ...item, criterion: 'C2', id: digest(3), title: 'Teste com cache quente', content: { kind: 'test', expected: '80 ms', observed: '80 ms' } },
+      { ...item, criterion: 'C3', id: digest(4), title: 'Publicação', content: { kind: 'github-commit', url: 'https://github.com/owner/repo/commit/' + 'a'.repeat(40) } },
+    ]
+    await page.goto(origin + '/#/task/demo?view=history&step=evidence&criterion=C1')
+    const history = page.locator('.trace')
+    const index = history.getByRole('navigation', { name: 'Evidências por critério' })
+    await index.waitFor()
+    assert.equal(await index.getByRole('link').count(), 3)
+    assert.match(await index.innerText(), /Sem anexo ou trecho/)
+    await index.getByRole('link', { name: /Apenas links/ }).press('Enter')
+    await history.locator('.trace-callout').getByText('Publicar a revisão.').waitFor()
+    assert.equal(await history.locator('.trace-difference').count(), 0)
+    await index.getByRole('link', { name: /Divergência/ }).press('Enter')
+    const compare = button(history, 'Comparar o esperado com o observado')
+    await compare.waitFor()
+    assert.match(page.url(), /criterion=C2$/)
+    await capture('overview-' + (pilot ? 'pilot' : 'managed'), history)
+    await page.setViewportSize({ width: 320, height: 780 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await capture('overview-narrow-' + (pilot ? 'pilot' : 'managed'), history)
+    await compare.press('Enter')
+    if (pilot) await dialog.getByRole('article', { name: 'Teste com cache frio' }).waitFor()
+    else await page.locator('#review-item-' + digest(2) + ':focus').waitFor()
+    assert.equal(task.status.evaluation, undefined)
+    assert.deepEqual(uploads, [])
+    report.criteria[1].signal.item = digest(4)
+    await page.goto(origin + '/#/task/demo?view=history&step=evidence&criterion=C2')
+    await page.reload()
+    await index.waitFor()
+    assert.equal(await history.locator('.trace-difference').count(), 0, 'never jump to another criterion')
+    report.unavailable = true
+    await page.reload()
+    await history.locator('.trace-warn').waitFor()
+    assert.equal(await index.count(), 0)
+  })
+}
+
+test('a deep link keeps the selected criterion visible in a long mobile overview', async t => {
+  const { page, report } = await setup(t)
+  report.criteria = Array.from({ length: 18 }, (_, i) => ({
+    id: 'C' + (i + 1), text: 'Criterion ' + (i + 1), expected: [], signal: { kind: 'missing' },
+  }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(origin + '/#/task/demo?view=history&step=evidence&criterion=C18')
+  const index = page.locator('.trace-overview')
+  const current = index.locator('[aria-current]')
+  await current.waitFor()
+  const visible = () => current.evaluate(el => {
+    const a = el.getBoundingClientRect(), b = el.parentElement.getBoundingClientRect()
+    return a.top >= b.top && a.bottom <= b.bottom
+  })
+  assert.match(await current.innerText(), /C18/)
+  assert.ok(await visible())
+  await page.locator('.trace-head select').selectOption('C1')
+  await current.filter({ hasText: /^C1\D/ }).waitFor()
+  assert.ok(await visible())
 })
