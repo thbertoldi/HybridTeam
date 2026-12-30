@@ -15,12 +15,15 @@ import CaptureExpiry from './CaptureExpiry.vue'
 import IntakeAgent from './IntakeAgent.vue'
 import ReviewText from './ReviewText.vue'
 import CriterionEvidence from './CriterionEvidence.vue'
+import AdditionalChecks from './AdditionalChecks.vue'
+import { byPriority, comparisons, inFlight, testState, verifiedDecision } from './followupState.js'
 import './review-desk.css'
 
 const SecondOpinion = defineAsyncComponent(() => import('./SecondOpinion.vue'))
 const DeliveryConversation = defineAsyncComponent(() => import('./DeliveryConversation.vue'))
+const FollowupDesk = defineAsyncComponent(() => import('./FollowupDesk.vue'))
 const TaskHistory = defineAsyncComponent(() => import('./TaskHistory.vue'))
-const props = defineProps({ task: Object, opinion: Object, conversation: Object, eligible: Boolean, busy: Boolean, error: String, notice: String, query: Object })
+const props = defineProps({ task: Object, opinion: Object, conversation: Object, followup: Object, eligible: Boolean, busy: Boolean, error: String, notice: String, query: Object })
 const emit = defineEmits(['evaluate', 'editing', 'refresh'])
 const verdict = defineModel('verdict', { type: String, required: true })
 const comment = defineModel('comment', { type: String, required: true })
@@ -57,7 +60,12 @@ const preserved = computed(() => matched.value && ['Confirmed inputs','Document 
 const source = computed(() => props.task.metadata.annotations?.['hybridteam.local/source'])
 const originVersion = computed(() => props.task.metadata.annotations?.['hybridteam.local/source-revision'])
 const evaluated = computed(() => status.value.evaluation)
-const staleReview = computed(() => evaluated.value && (!matched.value || report.value.reviewedDigest !== report.value.digest))
+const staleReview = computed(() => evaluated.value && (!matched.value || !verifiedDecision(report.value, evaluated.value)))
+const records = computed(() => report.value.followups)
+const request = ref(null)
+const drafts = new Map()
+const inProgress = computed(() => records.value?.items.some(inFlight))
+const awaitingResponse = ref(false)
 const decision = ref(null)
 const viewer = ref(null)
 const focusPage = ref(null)
@@ -67,6 +75,19 @@ const visited = ref(false)
 const chatButton = ref()
 const guideAvailable = computed(() => !!props.conversation && matched.value && status.value.phase === 'Succeeded'
   && (!!document.value || (!!code.value && props.conversation.scope === plan.value.scopeSha256)))
+const canTest = computed(() => !!props.followup && props.eligible && guideAvailable.value)
+let returnToDecision = false
+function openTest(target) {
+  if (editing.value || props.busy) return
+  returnToDecision = decision.value?.open
+  decision.value?.close()
+  if (target.id && drafts.get(target.turn)?.pendingId === target.id) drafts.delete(target.turn)
+  request.value = target.id ? target : { ...target, ...drafts.get(target.turn) }
+}
+function closeTest() {
+  request.value = null
+  if (returnToDecision && props.eligible) nextTick(() => decision.value?.showModal())
+}
 // Keep the original IDs and sequence. Open the strongest unresolved observation first.
 const issues = computed(() => {
   if (!matched.value) return []
@@ -77,7 +98,10 @@ const issues = computed(() => {
       return [{ index, priority: 0, label: t('Conflicting evidence','Evidências divergentes') }]
     if (row?.candidatePassed === false)
       return [{ index, priority: 1, label: t('Test failed','Teste falhou') }]
-    if (row && row.candidatePassed === null)
+    const extra = byPriority(comparisons(report.value,c.id))[0]
+    if (extra && testState(extra).tone !== 'pass')
+      return [{ index, priority: 1, label: testState(extra).text }]
+    if (!extra && row && row.candidatePassed === null)
       return [{ index, priority: 2, label: t('Human check','Verificação humana') }]
     return []
   }).sort((a,b) => a.priority - b.priority)
@@ -85,6 +109,7 @@ const issues = computed(() => {
 const current = ref(issues.value[0]?.index || 0)
 const pending = computed(() => issues.value.find(i => i.index !== current.value) || issues.value[0])
 const selected = computed(() => report.value.criteria[current.value])
+const additional = computed(() => byPriority(comparisons(report.value, selected.value?.id)))
 const evidence = ref()
 const delivery = computed(() => matched.value && plan.value.deliveryProtocol === 'studio-delivery-v1' && run.value.delivery)
 const explanation = computed(() => delivery.value?.evidence?.find(e => e.criterion === selected.value?.id))
@@ -115,6 +140,9 @@ watch(page, () => { discussing.value = false })
 watch([() => report.value.digest, guideAvailable], () => {
   discussing.value = false
   visited.value = false
+  request.value = null
+  drafts.clear()
+  awaitingResponse.value = false
 })
 function focusCriterion(id) {
   const index = report.value.criteria.findIndex(c => c.id === id)
@@ -161,6 +189,11 @@ function navigate(id, stage) {
   else if (tracing.value) window.location.hash = taskLink(props.task.metadata.name)
 }
 async function inspect(view, criterion, attachment) {
+  if (view === 'followup') {
+    const row = records.value?.items.find(r => r.id === attachment)
+    if (row) openTest(row)
+    return
+  }
   navigate('review')
   const index = report.value.criteria.findIndex(c => c.id === criterion)
   if (index >= 0) changedCriterion(index)
@@ -184,7 +217,7 @@ const items = computed(() => code.value
     ['test', t('Tests','Testes'), TestTube2], ['work', t('View code','Ver código'), FileCode2]]
   : [...(passage.value ? [['passage', t('Passage','Trecho') + ' · ' + selected.value.id, FileSearch]] : []),
     ['work', t('Document','Documento'), FileText], ['materials', t('Materials','Materiais'), Layers3]])
-const blocked = computed(() => !matched.value || props.busy || editing.value || !props.eligible)
+const blocked = computed(() => !matched.value || props.busy || editing.value || !props.eligible || inProgress.value || awaitingResponse.value)
 const states = computed(() => ({
   accepted: t('Accepted', 'Aceita'), 'needs-work': t('Changes requested','Ajustes solicitados'),
 }))
@@ -292,14 +325,19 @@ function sent(skill) {
             <span><small>{{ t('Original','Versão original') }}{{ delivery ? ' · '+selected.id : '' }}</small><b>{{ beforePass ? t('Test passed','Teste passou') : t('Test failed','Teste falhou') }}</b></span>
             <span class="desk-connector" aria-hidden="true"><ArrowRight :size="19"/></span>
             <span class="desk-icon" :class="afterPass?'yes':'no'"><component :is="afterPass ? CircleCheck : XCircle" :size="22" /></span>
-            <span><small>{{ t('Proposed version','Com a alteração') }}</small><b>{{ afterPass ? t('Test passed','Teste passou') : t('Test failed','Teste falhou') }}</b></span>
+            <span><small>{{ t('Proposed version','Com a alteração') }}</small><b>{{ records?.items.length
+              ? (afterPass ? t('Initial test passed','Teste inicial passou') : t('Initial test failed','Teste inicial falhou'))
+              : (afterPass ? t('Test passed','Teste passou') : t('Test failed','Teste falhou')) }}</b></span>
           </button>
         </div>
-        <div v-else-if="explanation" class="desk-validation"><CircleAlert :size="22"/>{{ t('This criterion needs a reviewer. No automated check is linked.', 'Este critério precisa de revisão humana. Não há teste automático vinculado.') }}</div>
+        <div v-else-if="explanation" class="desk-validation"><CircleAlert :size="22"/>{{ additional.length ?
+          t('The initial run had no check for this criterion. See the additional tests below.', 'A execução inicial não cobriu este critério. Confira os testes adicionais abaixo.') :
+          t('This criterion needs a reviewer. No automated check is linked.', 'Este critério precisa de revisão humana. Não há teste automático vinculado.') }}</div>
         <div v-else-if="document && preserved" class="desk-validation">
           <ShieldCheck :size="22" /><span>{{ t('Format and inputs were checked. Compare the claims with your sources.','Formato e insumos conferidos. Compare o conteúdo com as fontes.') }}</span>
         </div>
         <div v-else class="desk-validation"><CircleAlert :size="22" />{{ t('Check the original results in technical details.','Confira os resultados originais nos detalhes técnicos.') }}</div>
+        <AdditionalChecks v-if="records" :records="records" :disabled="busy || editing" @inspect="openTest" />
         <div class="desk-switch">
           <button v-for="[id,title,icon] in items" :key="id" type="button" :aria-pressed="item===id" @click="selectItem(id)">
             <component :is="icon" :size="16"/>{{ title }}
@@ -364,6 +402,7 @@ function sent(skill) {
 
       <DeliveryConversation v-if="visited && guideAvailable" v-show="discussing"
         :key="report.digest" :task="task" :profile="conversation" :active="discussing"
+        :allow-check="canTest && !inProgress && !awaitingResponse" @check="openTest"
         :criterion="selected?.id" @focus-criterion="focusCriterion" @close="toggleConversation"
         @inspect="followCitation" @refresh="emit('refresh')" />
       <aside class="desk-side" v-show="!expanded && !discussing">
@@ -402,6 +441,9 @@ function sent(skill) {
             <template v-for="kind in expected" :key="kind">
               <button type="button" v-if="available[kind]" @click="selectItem(kind==='flow'?'diagram':kind==='test'?'test':passage?'passage':'work')">
                 <component :is="evidenceType(kind).icon" :size="19"/>{{ passage && kind==='document' ? t('Read passage','Ler trecho')+' · '+selected.id : evidenceType(kind).label }}<ArrowUpRight :size="16"/>
+              </button>
+              <button type="button" v-else-if="kind==='test' && additional.length" @click="openTest(additional[0])">
+                <TestTube2 :size="19"/>{{ t('Additional test','Teste adicional') }} · {{ testState(additional[0]).text }}<ArrowUpRight :size="16"/>
               </button>
               <button type="button" v-else-if="attachment(kind)" @click="evidence.open(attachment(kind).id)">
                 <component :is="evidenceType(kind).icon" :size="19"/>{{ evidenceType(kind).label }} · {{ t('Attachment','Anexo') }}<ArrowUpRight :size="16"/>
@@ -487,11 +529,17 @@ function sent(skill) {
         <pre>{{ JSON.stringify(run, null, 2) }}</pre>
       </details>
     </section>
+    <FollowupDesk v-if="request" :key="report.digest" :target="request" :task="task"
+      :profile="canTest ? followup : null" @refresh="emit('refresh')" @pending="awaitingResponse = $event"
+      @draft="drafts.set(request.turn,$event)" @submitted="drafts.delete(request.turn)"
+      @close="closeTest" />
     <dialog ref="decision" v-if="eligible" class="decision-window" aria-labelledby="decision-title" @cancel="busy && $event.preventDefault()">
       <form class="stack-form" @submit.prevent="emit('evaluate')">
         <div class="section-header"><h2 id="decision-title">{{ t('Review delivery','Avaliar entrega') }}</h2>
           <button type="button" class="icon" :aria-label="t('Close','Fechar')" @click="close" :disabled="busy"><X :size="20"/></button></div>
         <p>{{ t('Does this work meet the acceptance criteria?', 'A entrega atende aos critérios de aceite?') }}</p>
+        <AdditionalChecks v-if="records?.items.length" compact :records="records" :disabled="busy" @inspect="openTest" />
+        <p v-if="inProgress" role="status">{{ t('Wait for the additional test to finish.', 'Aguarde a conclusão do teste adicional.') }}</p>
         <div class="decision-choices">
           <button v-for="id in ['accepted','needs-work']" :key="id" :aria-pressed="verdict===id" type="button"
             @click="verdict=id" :disabled="busy"><component :is="id==='accepted'?Check:FileSearch" :size="18"/>

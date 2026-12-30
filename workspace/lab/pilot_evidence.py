@@ -68,6 +68,7 @@ def verified_execution(task, db, artifacts, *, history=False):
             and decision["verdict"] in ("accepted", "needs-work")
             and decision["comment"]
             and all(decision[k] == recorded[k] for k in ("verdict", "comment"))
+            and decision.get("followupDigest") == recorded.get("followupDigest")
             and annotations.get(REVIEWED) == digest
         ):
             raise HTTPException(409, "The decision does not cover the current evidence.")

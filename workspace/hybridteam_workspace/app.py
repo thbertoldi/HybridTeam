@@ -121,6 +121,7 @@ class TaskAction(Input):
     verdict: str = Field(default="", pattern="^(|accepted|needs-work)$")
     comment: str = Field(default="", max_length=3000)
     evidenceDigest: str | None = Field(default=None, pattern=HEX)
+    followupDigest: str | None = Field(default=None, pattern=HEX)
     planDigest: str | None = Field(default=None, pattern=HEX)
     referenceDigest: str | None = Field(default=None, pattern=HEX)
 
@@ -459,7 +460,10 @@ def create_app(*, pilot=None):
         if rancher.permitted(user["token"], "list", "engineeringtasks"):
             task = {**task, "provenance": provenance(store, task)}
         if phase(task) == "Planned" or (phase(task) in ("Succeeded", "Failed") and task["status"].get("run")):
-            return {**task, "deliveryReview": review(task, store)}
+            report = review(task, store)
+            if pilot is not None and report.get("digest"):
+                pilot.include_followups(user, task, report)
+            return {**task, "deliveryReview": report}
         if phase(task) in ("Clarifying", "AwaitingConfirmation", "Blocked"):
             return {**task, "reviewPreview": contract_preview(task)}
         return task
@@ -584,6 +588,8 @@ def create_app(*, pilot=None):
             raise HTTPException(409, "The task changed. Reload the current revision.")
         check_task_profile(body, TaskAction, t)
         p = phase(t)
+        if body.followupDigest is not None and (pilot is None or body.action != "evaluate"):
+            raise HTTPException(422, "Additional checks can only accompany a local delivery assessment.")
         if body.planDigest and (pilot is None or body.action != "run"):
             raise HTTPException(422, "A local plan digest is only valid for a local Codex run.")
         if body.referenceDigest and (pilot is None or not pilot.memory or body.action != "plan"):
@@ -638,6 +644,8 @@ def create_app(*, pilot=None):
             if pilot is not None and (not body.evidenceDigest or p != "Succeeded"):
                 raise HTTPException(409, "Review the successful delivery and its current evidence first.")
             fields = {"evaluation": {"verdict": body.verdict, "comment": body.comment}}
+            if body.followupDigest:
+                fields["evaluation"]["followupDigest"] = body.followupDigest
             if body.evidenceDigest or (meta.get("annotations") or {}).get(ATTACHMENTS):
                 report = checked_review(t, store, body.evidenceDigest, verify_images=True)
                 return rancher.patch(user["token"], t, fields, annotations={REVIEWED: report["digest"]})

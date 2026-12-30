@@ -1,15 +1,19 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import {
-  ArrowLeft, ArrowUp, ArrowUpRight, BookOpenText, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck,
+  ArrowLeft, ArrowUp, ArrowUpRight, BookOpenText, ChevronDown, ChevronRight, CircleAlert, ClipboardCheck, FlaskConical,
   FileCode2, FileText, Focus, Layers3, Paperclip, RefreshCw, ShieldCheck, TestTube2, Workflow, X,
 } from 'lucide-vue-next'
 import { api, catalogLink } from './shared.js'
 import { t } from './locale.js'
+import { testState } from './followupState.js'
 import mark from './mark.svg'
 
-const props = defineProps({ task: Object, profile: Object, active: Boolean, criterion: String })
-const emit = defineEmits(['close', 'inspect', 'refresh', 'focus-criterion'])
+const props = defineProps({ task: Object, profile: Object, active: Boolean, criterion: String, allowCheck: Boolean })
+const emit = defineEmits(['close', 'inspect', 'refresh', 'focus-criterion', 'check'])
+const checks = turn => props.task.deliveryReview.followups?.items?.filter(item => item.turn === turn) || []
+const completed = computed(() => props.task.deliveryReview.followups?.items
+  ?.filter(item => item.state === 'completed').map(item => item.id).join() || '')
 const panel = ref()
 const thread = ref()
 const prompt = ref()
@@ -19,6 +23,7 @@ const focus = ref(props.criterion || '')
 const loading = ref(false)
 const sending = ref(false)
 const error = ref('')
+const reviewSources = ref(false)
 const inspecting = ref(false)
 const cited = ref(null)
 const back = ref()
@@ -42,13 +47,15 @@ const prompts = computed(() => [
   t('What other approach could we consider?', 'Que alternativa valeria comparar?'),
 ])
 const icons = { summary: BookOpenText, criterion: ClipboardCheck, patch: FileCode2, diagram: Workflow,
-  document: FileText, limitation: CircleAlert, attachment: Paperclip, test: TestTube2 }
+  document: FileText, limitation: CircleAlert, attachment: Paperclip, test: TestTube2, additional: FlaskConical }
 const labels = computed(() => ({
   summary: t('Summary', 'Resumo'), criterion: t('Criterion', 'Critério'), patch: t('Code', 'Código'),
   diagram: t('Diagram', 'Diagrama'), document: t('Document', 'Documento'), test: t('Check', 'Verificação'),
   limitation: t('Limit', 'Ressalva'), attachment: t('Attachment', 'Anexo'),
 }))
 function label(source) {
+  if (source.kind === 'additional')
+    return [t('Additional test','Teste adicional'), source.criterion, source.title].join(' · ')
   if (source.kind === 'patch') {
     const basename = source.title.split('/').at(-1)
     const duplicate = info.value.sources.some(s => s.kind === 'patch' && s.id !== source.id &&
@@ -83,6 +90,12 @@ function hideDetails() {
   nextTick(() => (opener?.isConnected ? opener : prompt.value)?.focus({ preventScroll: true }))
 }
 function inspect(source, event) {
+  if (source.kind === 'additional') {
+    const item = props.task.deliveryReview.followups?.items.find(row => 'check-' + row.id === source.id)
+    if (item) emit('check', item)
+    else showDetails(source, event.currentTarget)
+    return
+  }
   if (!showInReview(source)) showDetails(source, event.currentTarget)
   else emit('inspect', source)
 }
@@ -127,7 +140,9 @@ async function load(send = false, poll = false) {
   const id = ++revision
   error.value = ''
   if (send) {
+    reviewSources.value = false
     waiting.value = { execution, receipt, preview: info.value.preview, confirm: true,
+      ...(info.value.testsDigest ? { testsDigest: info.value.testsDigest } : {}),
       requestId: crypto.randomUUID(), criterion: focus.value, question: question.value.trim() }
     sending.value = true
     question.value = ''
@@ -140,14 +155,21 @@ async function load(send = false, poll = false) {
     if (waiting.value && !response.turns.some(row => row.requestId === waiting.value.requestId)) {
       question.value = waiting.value.question
       if (send) throw new Error()
+      reviewSources.value = true
     }
+    if (question.value && info.value && info.value.testsDigest !== response.testsDigest) reviewSources.value = true
     waiting.value = null
     info.value = response
     if (running.value) timer = setTimeout(() => load(false, true), 2600)
     if (!poll || !running.value) revealLast()
   } catch (failure) {
     if (id !== revision) return
-    if (send && (failure.status === 422 || failure.status === 413)) {
+    if (send && failure.status === 409) {
+      // A competing update can invalidate consent. Only read back the transcript.
+      sending.value = false
+      emit('refresh')
+      return load()
+    } else if (send && (failure.status === 422 || failure.status === 413)) {
       question.value = waiting.value.question
       waiting.value = null
       error.value = failure.status === 413 ? 'large' : 'invalid'
@@ -177,6 +199,9 @@ function edited() {
 }
 watch(() => props.criterion, id => {
   if (focus.value && !question.value && !waiting.value) focus.value = id || ''
+})
+watch(completed, () => {
+  if (props.active && info.value && !busy.value && !error.value) load()
 })
 watch(() => props.active, active => {
   if (!active) {
@@ -255,6 +280,10 @@ watch(() => props.active, active => {
               <BookOpenText :size="16" />{{ row.answer.limitation ? t('Sources and limits','Fontes e ressalvas') : t('Sources','Fontes') }}
               <ChevronDown :size="16" />
             </button>
+            <button v-if="allowCheck" type="button" class="guide-check" aria-haspopup="dialog"
+              @click="emit('check', { turn: row.requestId, criterion: row.criterion || focus })">
+              <FlaskConical :size="16"/>{{ t('Request a test','Pedir teste') }}
+            </button>
             <p class="guide-response">{{ row.answer.text }}</p>
             <div class="guide-notes" tabindex="-1">
               <p v-if="row.answer.limitation" class="guide-caveat"><CircleAlert :size="16" />{{ row.answer.limitation }}</p>
@@ -264,6 +293,13 @@ watch(() => props.active, active => {
                   <component :is="icons[s.kind]" :size="16" /><span>{{ label(s) }}</span><ArrowUpRight :size="14" />
                 </button>
               </div>
+              <button v-for="item in checks(row.requestId)" :key="item.id" type="button" class="guide-check-link"
+                :data-tone="testState(item).tone" aria-haspopup="dialog" @click="emit('check', item)">
+                <FlaskConical :size="17"/><span>{{ item.title || t('Additional test','Teste adicional') }}
+                  <small>{{ item.criterion }} · {{ testState(item).text }}</small>
+                </span>
+                <ArrowUpRight :size="15"/>
+              </button>
             </div>
           </template>
           <p v-else-if="row.state==='failed'" class="guide-caveat"><CircleAlert :size="16" />{{ t(
@@ -282,6 +318,10 @@ watch(() => props.active, active => {
         </button>
       </div>
       <form v-if="info" class="guide-form" :aria-busy="busy" @submit.prevent="load(true)">
+        <button v-if="reviewSources" class="guide-notice" type="button" @click="showDetails(null, $event.currentTarget)">
+          <RefreshCw :size="16"/>{{ t('Draft saved. Review the current sources before sending.',
+            'Rascunho preservado. Confira as fontes atuais antes de enviar.') }}
+        </button>
         <div v-if="criteria.length" class="guide-target">
           <label class="guide-focus">
             <Focus :size="17" />
@@ -304,7 +344,9 @@ watch(() => props.active, active => {
             <ArrowUp :size="22" :stroke-width="2.4" />
           </button>
         </div>
-        <small id="guide-cost"><ShieldCheck :size="16" />{{ t('Each question sends sources and chat history to Codex. Charges may apply.',
+        <small id="guide-cost"><ShieldCheck :size="16" />{{ info.testsDigest ? t(
+          'Codex receives the sources, additional test results and chat history. Charges may apply.',
+          'O Codex recebe as fontes, os resultados dos testes adicionais e a conversa. Pode haver cobrança.') : t('Each question sends sources and chat history to Codex. Charges may apply.',
           'O Codex recebe as fontes e a conversa a cada envio. Pode haver cobrança.') }}</small>
       </form>
     </div>

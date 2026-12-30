@@ -10,6 +10,7 @@ import { evidenceLink, linkLabel } from './evidenceLinks.js'
 import { historyLink, provider, sourceFileLink, sourceLink, sourceName } from './traceLinks.js'
 import CaptureExpiry from './CaptureExpiry.vue'
 import IntakeAgent from './IntakeAgent.vue'
+import { byPriority, comparisons, testState, verifiedDecision } from './followupState.js'
 import './task-history.css'
 
 const props = defineProps({ task: Object, query: Object, disabled: Boolean, pinnedImport: Boolean })
@@ -23,7 +24,7 @@ const run = computed(() => status.value.run)
 const checked = computed(() => !!status.value.executionId && status.value.executionId === run.value?.executionId &&
   validSourceRevision(report.value.digest) && !report.value.unavailable)
 const decision = computed(() => status.value.evaluation || spec.value.evaluation)
-const stale = computed(() => decision.value && (!checked.value || report.value.reviewedDigest !== report.value.digest))
+const stale = computed(() => decision.value && (!checked.value || !verifiedDecision(report.value, decision.value)))
 const assessment = computed(() => stale.value ? t('Unverified review','Parecer sem vínculo') :
   decision.value?.verdict === 'accepted' ? t('Accepted','Aceita') :
   decision.value?.verdict === 'needs-work' ? t('Changes requested','Ajustes solicitados') :
@@ -46,6 +47,7 @@ const agentTitle = computed(() => plan.value?.agent === 'codex-patch-author' ? t
   plan.value?.agent === 'codex-document-author' ? t('Document author','Autor de documentos') : plan.value?.agent)
 const criteria = computed(() => report.value.criteria || [])
 const selected = computed(() => criteria.value.find(c => c.id === props.query?.get('criterion')) || criteria.value[0])
+const followups = computed(() => report.value.followups?.items?.filter(i => i.criterion === selected.value?.id) || [])
 const items = computed(() => checked.value ? (report.value.items || []).filter(i => i.criterion === selected.value?.id) : [])
 const expired = computed(() => report.value.items?.find(i => i.expired))
 const delivery = computed(() => checked.value && plan.value?.deliveryProtocol === 'studio-delivery-v1' && run.value?.delivery)
@@ -63,6 +65,11 @@ const overview = computed(() => {
     if (differences.includes(signal?.kind) && linked.some(i => i.id === signal.item))
       return [c, CircleAlert, t('Discrepancy', 'Divergência'), 'difference']
     const test = perCriterion(c.id)
+    const extra = byPriority(comparisons(report.value,c.id))[0]
+    if (extra && test?.candidatePassed !== false) {
+      const state = testState(extra)
+      return state.tone === 'pass' ? [c, TestTube2, state.text] : [c, CircleAlert, state.text, 'difference']
+    }
     if (test && typeof test.candidatePassed === 'boolean')
       return test.candidatePassed ? [c, TestTube2, t('Test passed','Teste passou')] : [c, CircleAlert, t('Test failed','Teste falhou'), 'difference']
     if (c.passage && !linked.length) return [c, FileText, t('Linked passage','Trecho vinculado')]
@@ -338,7 +345,13 @@ function roleOf(part) {
               </span>
               <ArrowRight :size="16"/>
             </button>
-            <p v-if="!items.length && selected && !linkedChecks && !selected.passage">{{ t('No separate evidence linked to this criterion.', 'Nenhum anexo ou trecho específico para este critério.') }}</p>
+            <h4 v-if="followups.length">{{ t('Tests from the conversation', 'Testes da conversa') }}</h4>
+            <button v-for="test in followups" :key="test.id" type="button" class="icon trace-row" :disabled="disabled"
+              aria-haspopup="dialog" @click="$emit('inspect','followup',selected.id,test.id)">
+              <TestTube2 :size="18"/><span>{{ test.title || t('Test request', 'Pedido de teste') }}<small>{{ testState(test).text }} · {{ when(test.created) }}</small></span>
+              <ArrowRight :size="16"/>
+            </button>
+            <p v-if="!items.length && !followups.length && selected && !linkedChecks && !selected.passage">{{ t('No separate evidence linked to this criterion.', 'Nenhum anexo ou trecho específico para este critério.') }}</p>
           </template>
         </template>
         <template v-else>
@@ -349,7 +362,7 @@ function roleOf(part) {
           </div>
           <p v-if="decision">{{ decision.comment }}</p>
           <p v-else>{{ t('The task owner reviews the whole delivery.','O responsável avalia a entrega como um todo.') }}</p>
-          <p v-if="decision && checked && report.reviewedDigest===report.digest" class="trace-ok"><CheckCheck :size="18"/>
+          <p v-if="decision && !stale" class="trace-ok"><CheckCheck :size="18"/>
             {{ t('This review covers the current evidence.', 'O parecer abrange as evidências atuais.') }}</p>
           <a v-if="checked" class="trace-row" :href="href('evidence')"><FileSearch :size="18"/>{{ t('Review the evidence','Conferir evidências') }}<ArrowRight :size="16"/></a>
         </template>

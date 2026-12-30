@@ -122,3 +122,14 @@
   .guide-welcome {padding-top:0}
   .guide-form {gap:5px}
 }
+.delivery-chat button.guide-check,.delivery-chat button.guide-check-link {
+  color:var(--success);background:var(--success-soft);min-height:38px;gap:6px;
+  font-size:.86rem;margin:0 0 10px 5px;padding:7px 10px;
+}
+.delivery-chat button.guide-check-link {margin:10px 0 0;width:100%;gap:10px;color:var(--ink);padding-block:10px}
+.guide-check-link span {flex:1;min-width:0;overflow-wrap:anywhere}
+.guide-check-link small {display:block;margin-top:4px;font-size:.8rem;color:var(--muted)}
+.delivery-chat button.guide-check-link:not([data-tone="pass"]) {background:var(--subtle)}
+.guide-check-link[data-tone="failure"] small {color:var(--danger)}
+.guide-check-link[data-tone="warning"] small {color:var(--warning)}
+.delivery-chat button.guide-notice {font-size:.87rem;background:var(--accent-soft)}

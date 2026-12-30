@@ -235,8 +235,9 @@ function assign(nextTask, force = false, mutation = false) {
   if (!nextTask.deliveryReview) addingEvidence.value = false
   if (previous && (previous.metadata.uid !== nextTask.metadata.uid || previous.status?.executionId !== nextTask.status?.executionId)) {
     verdict.value = comment.value = reviewNotice.value = ''
-  } else if (previous?.deliveryReview?.digest && !nextTask.spec.evaluation &&
-      previous.deliveryReview.digest !== nextTask.deliveryReview?.digest && (verdict.value || comment.value)) {
+  } else if (previous?.deliveryReview?.digest && !nextTask.spec.evaluation && (verdict.value || comment.value) &&
+      (previous.deliveryReview.digest !== nextTask.deliveryReview?.digest ||
+       previous.deliveryReview.followups?.digest !== nextTask.deliveryReview?.followups?.digest)) {
     verdict.value = ''
     reviewNotice.value = t('The evidence changed. Check the updated delivery before choosing a verdict.','A entrega mudou. Confira as evidências atualizadas antes de decidir.')
   }
@@ -261,10 +262,12 @@ function assign(nextTask, force = false, mutation = false) {
     if (editable.value || (suggest.value && canEdit.value && phase.value === 'Clarifying')) refreshReferences()
   }
 }
+let latestRead = 0
 async function refresh() {
+  const read = ++latestRead
   const before = task.value
   const t = await api('tasks/' + encodeURIComponent(props.id))
-  if (alive && (!pilot.value || before === task.value)) assign(t)
+  if (alive && read === latestRead && (!pilot.value || before === task.value)) assign(t)
 }
 async function poll() {
   try {
@@ -289,8 +292,15 @@ onUnmounted(() => {
   alive = false
   clearTimeout(timer)
 })
+let refreshQueued = false
 function reloadReview() {
-  act(refresh)
+  refreshQueued = true
+  act(async () => {
+    while (alive && refreshQueued) {
+      refreshQueued = false
+      await refresh()
+    }
+  })
 }
 function focusSection(id) {
   const section = document.getElementById(id)
@@ -299,7 +309,9 @@ function focusSection(id) {
 }
 function evaluate() {
   if (!canEvaluate.value || addingEvidence.value || !verdict.value || !comment.value.trim() || task.value.deliveryReview?.unavailable) return
-  change('evaluate', { verdict: verdict.value, comment: comment.value, evidenceDigest: task.value.deliveryReview?.digest })
+  const report = task.value.deliveryReview
+  change('evaluate', { verdict: verdict.value, comment: comment.value, evidenceDigest: report?.digest,
+    followupDigest: report?.followups?.digest || undefined })
 }
 async function change(action, fields = {}) {
   await act(async () => {
@@ -342,6 +354,7 @@ async function change(action, fields = {}) {
   <p v-if="!task">{{ t('Opening task…','Abrindo tarefa…') }}</p>
   <ReviewDesk v-else-if="desk" :opinion="session.codexOpinion" :key="status.executionId" :task="task" :eligible="Boolean(canEvaluate)"
     :conversation="mine ? session.codexConversation : null"
+    :followup="mine ? session.codexFollowup : null"
     :query="query" @refresh="reloadReview" @editing="addingEvidence=$event"
     :busy="busy" :error="error" :notice="reviewNotice" v-model:verdict="verdict" v-model:comment="comment" @evaluate="evaluate" />
   <template v-else

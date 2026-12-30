@@ -43,6 +43,7 @@ Choose the most direct evidence. If criterion is set, include a source with that
 
 class Confirm(Receipt):
     preview: str = Field(pattern=HEX)
+    testsDigest: str | None = Field(default=None, pattern=HEX)
     requestId: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
     criterion: str = Field(default="", pattern=r"^(C[1-9][0-9]*)?$")
     question: str
@@ -176,17 +177,30 @@ def describe(db, info):
             result = json.loads(row["result"]) if row["result"] is not None else None
             check(row["preview"] == info["preview"] and row["digest"] == fingerprint([row["preview"], turn, result]),
                   "The saved conversation changed.")
-            if result is None:
+            if result is None or result.keys() == {"testsDigest", "testSources"}:
                 check(row["state"] in ("running", "failed"), "The saved response is missing.")
-                result = {"answer": None, "usage": {}}
+                result = {**(result or {}), "answer": None, "usage": {}}
             else:
                 check(row["state"] == ("completed" if result["answer"] else "failed"),
                       "The saved conversation state changed.")
             turn.update(state=row["state"], **result)
-        except (KeyError, ValueError, TypeError, RecursionError):
+        except (KeyError, ValueError, TypeError, AttributeError, RecursionError):
             raise HTTPException(409, "The saved conversation cannot be verified.") from None
         info["turns"].append(turn)
         info["preview"] = fingerprint([info["preview"], turn])
+    return info
+
+
+def _conversation(db, info):
+    from lab import pilot_followup
+
+    # Keep the delivery snapshot and transcript independent of later test runs.
+    describe(db, info)
+    checks = pilot_followup.review(db, info["execution"], info["receipt"])
+    extra = pilot_followup.additional_sources(info, checks)
+    if extra:
+        info["sources"].extend(extra)
+        info["testsDigest"] = fingerprint(extra)
     return info
 
 
@@ -206,11 +220,15 @@ def replay(db, info, body):
           "The delivery changed. Reload its evidence.")
     row = db.execute("SELECT * FROM pilot_conversation WHERE request_id=?", (body.requestId,)).fetchone()
     if row:
+        previous = next((turn for turn in info["turns"] if turn["requestId"] == body.requestId), None)
+        check(previous and body.testsDigest == previous.get("testsDigest"),
+              "That request ID used different test observations.")
         check(row["snapshot"] == info["snapshot"] and all(
             getattr(body, key) == row[key] for key in ("execution", "receipt", "preview", "criterion", "question")),
               "That request ID belongs to another question.")
         return True
     check(body.preview == info["preview"], "The conversation changed. Review the latest exchange.")
+    check(body.testsDigest == info.get("testsDigest"), "The test observations changed. Review the sources again.")
     check(not db.execute("SELECT 1 FROM pilot_conversation WHERE execution=? AND state='running'",
                          (body.execution,)).fetchone(), "A question is already in progress.")
     check(not body.criterion or any(s["criterion"] == body.criterion for s in info["sources"]),
@@ -228,7 +246,7 @@ def register(app, project, reader):
     def inspect(name: str, user=operator):
         with project.store.db() as db:
             db.execute("BEGIN")
-            return describe(db, verified(project, db, user, name))
+            return _conversation(db, verified(project, db, user, name))
 
     @app.post(ROUTE)
     def ask(name: str, body: Confirm = confirm_input, user=operator):
@@ -236,7 +254,7 @@ def register(app, project, reader):
         check(safe_text(body.question), "Enter a question without private data or control characters.", 422)
         with project.store.db() as db:
             db.execute("BEGIN")
-            info = describe(db, verified(project, db, user, name))
+            info = _conversation(db, verified(project, db, user, name))
             if replay(db, info, body):
                 return info
         try:
@@ -248,21 +266,25 @@ def register(app, project, reader):
 
         # Version discovery may block. Recheck consent and commit a unique claim before the billable turn.
         with project.store.db(write=True) as db:
-            info = describe(db, verified(project, db, user, name))
+            info = _conversation(db, verified(project, db, user, name))
             if replay(db, info, body):
                 return info
             text = prompt(info, body)
             turn = {"requestId": body.requestId, "question": body.question, "criterion": body.criterion,
                     "created": timestamp()}
-            digest = fingerprint([body.preview, turn, None])
+            shared = {}
+            if body.testsDigest:
+                shared = {"testsDigest": body.testsDigest,
+                          "testSources": [s["id"] for s in info["sources"] if s["kind"] == "additional"]}
+            digest = fingerprint([body.preview, turn, shared or None])
             db.execute("""INSERT INTO pilot_conversation
-                       (request_id,execution,receipt,snapshot,preview,question,criterion,created,state,digest)
-                       VALUES(?,?,?,?,?,?,?,?,'running',?)""",
+                       (request_id,execution,receipt,snapshot,preview,question,criterion,created,state,result,digest)
+                       VALUES(?,?,?,?,?,?,?,?,'running',?,?)""",
                        (body.requestId, body.execution, body.receipt, info["snapshot"], body.preview, body.question,
-                        body.criterion, turn["created"], digest))
+                        body.criterion, turn["created"], json.dumps(shared) if shared else None, digest))
 
         def finish(db, answer):
-            result = {"answer": answer, "usage": usage}
+            result = {**shared, "answer": answer, "usage": usage}
             state = "completed" if answer else "failed"
             updated = db.execute("""UPDATE pilot_conversation SET state=?,result=?,digest=?
                                  WHERE request_id=? AND snapshot=? AND state='running' AND digest=?""",
@@ -281,7 +303,9 @@ def register(app, project, reader):
                 check(fresh["snapshot"] == info["snapshot"],
                       "The delivery changed during the call.")
                 finish(db, answer)
-                return describe(db, fresh)
+                response = _conversation(db, fresh)
+                check(response.get("testsDigest") == body.testsDigest, "The test observations changed during the call.")
+                return response
         except (HTTPException, ValueError, TypeError, KeyError, AttributeError, IndexError, OSError,
                 RecursionError, RuntimeError, sqlite3.Error, subprocess.SubprocessError):
             with project.store.db(write=True) as db:

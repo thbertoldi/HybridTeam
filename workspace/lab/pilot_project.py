@@ -37,8 +37,10 @@ from lab.pilot_evidence import EvidenceTransaction, same_execution, verified_exe
 from lab.pilot_sources import REPO, SCOPE, PilotSources
 
 from lab import (
+    followup_review,
     pilot_conversation,
     pilot_elicitation,
+    pilot_followup,
     pilot_learning,
     pilot_memory,
     pilot_opinion,
@@ -156,6 +158,7 @@ class PilotProject(CodexProject):
         self.store = store
         self.opinion = pilot_opinion.install(self)
         self.conversation = pilot_conversation.install(self)
+        self.followup = pilot_followup.install(self)
         self.elicitor = pilot_elicitation.install(self)
         self.sources = PilotSources(self, self.transport)
         if self.has_code:
@@ -257,6 +260,7 @@ class PilotProject(CodexProject):
             "localMemory": self.memory,
             "codexOpinion": {**self.opinion, "scope": self.grant} if self.opinion else None,
             "codexConversation": {**self.conversation, "scope": self.grant} if self.conversation else None,
+            "codexFollowup": self.followup,
             "codexLearning": self.memory and self.learning,
             "caseExport": self.memory and self.has_code,
             "memorySuggestions": self.memory,
@@ -428,6 +432,8 @@ class PilotProject(CodexProject):
                 raise ValueError
             execution, receipt = verified_execution(task, db, self.store.artifacts, history=history)
             status = execution["status"]
+            if decision := task["status"].get("evaluation"):
+                followup_review.check_decision(db, status["executionId"], receipt, decision)
             require(
                 db.execute(
                     "SELECT 1 FROM pilot_runs WHERE grant=? AND execution=?",
@@ -500,12 +506,18 @@ class PilotProject(CodexProject):
             pilot_opinion.register(app, self, reader)
         if self.conversation:
             pilot_conversation.register(app, self, reader)
+        if self.followup:
+            pilot_followup.register(app, self, reader)
+        followup_review.register(app, self, reader)
         if self.elicitor:
             pilot_elicitation.register(app, self, reader)
 
     def requirements_for(self, task):
         return ({"source": "brief", "materials": "", "preferredAgent": "codex-document-author",
                  "requiredSkills": []} if is_document(task) else self.requirements)
+
+    def include_followups(self, user, task, report):
+        followup_review.include(self, user, task, report)
 
     def update(self, name, data):
         fields = data["spec"]
