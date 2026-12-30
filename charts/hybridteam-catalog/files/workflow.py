@@ -45,7 +45,13 @@ def kube(path, method="GET", body=None):
                "Content-Type": "application/json"}
     request = urllib.request.Request(BASE + path, method=method, headers=headers,
                                      data=json.dumps(body).encode() if body is not None else None)
-    with urllib.request.urlopen(request, context=TLS, timeout=18) as response:
+    try:
+        response = urllib.request.urlopen(request, context=TLS, timeout=18)
+    except urllib.error.HTTPError as exc:
+        # Callers use the status code only. Release the response before a retry.
+        exc.close()
+        raise
+    with response:
         return json.load(response)
 
 

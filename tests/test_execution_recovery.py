@@ -8,6 +8,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -22,7 +23,9 @@ PLAN = {"ready": True, "fingerprint": "pinned-revision", "source": "brief"}
 
 
 def error(code):
-    return HTTPError("https://offline", code, SECRET, {}, None)
+    # StatusStore replaces kube(), which has already closed the HTTP response.
+    with HTTPError("https://offline", code, SECRET, {}, None) as failure:
+        return failure
 
 
 def task():
@@ -76,6 +79,21 @@ class StatusStore:
         response = deepcopy(self.current)
         self.fault(self.after, number, response)
         return response
+
+
+class KubeTransportTest(unittest.TestCase):
+    def test_failed_response_is_closed_before_retry(self):
+        for code in (404, 409, 429, 503):
+            with self.subTest(code=code), BytesIO(SECRET.encode()) as body:
+                failure = HTTPError("https://offline", code, "test", {}, body)
+                with (
+                    patch.object(Path, "read_text", return_value="offline"),
+                    patch.object(workflow.urllib.request, "urlopen", side_effect=failure),
+                    self.assertRaises(HTTPError) as caught,
+                ):
+                    workflow.kube("/status")
+                self.assertEqual(caught.exception.code, code)
+                self.assertTrue(body.closed)
 
 
 class RecoveryTest(unittest.TestCase):

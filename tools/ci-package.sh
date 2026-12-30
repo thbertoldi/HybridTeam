@@ -31,6 +31,13 @@ while read -r role reference; do
     trivy image "${common[@]}" --platform linux/amd64 --image-src remote --output "$stage/$role.cdx.json" "$reference"
 done < "$stage/CHART_IMAGES"
 python3 -I -S tools/check_inventory.py "$stage"
+# Run recovery checks on the actual controller interpreter as well as the build host.
+controller=$(awk '$1 == "python" {print $2}' "$stage/CHART_IMAGES")
+docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
+    --user 65532:65532 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=24m \
+    --mount "type=bind,src=$tmp/source,dst=/source,readonly" --workdir /source/tests \
+    "$controller" -B -X dev -W error::ResourceWarning -m unittest \
+    test_execution_recovery
 gzip -n -c "$tmp/image.tar" > "$stage/clear-to-humans-retrieval-linux-amd64.tar.gz"
 (
     cd "$stage"
