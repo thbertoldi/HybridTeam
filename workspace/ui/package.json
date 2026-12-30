@@ -11,7 +11,7 @@
     "@fontsource-variable/dm-sans": "5.3.1",
     "@fontsource/instrument-serif": "5.3.1",
     "lucide-vue-next": "0.468.0",
-    "vue": "3.5.47"
+    "vue": "3.5.48"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.1.1",
