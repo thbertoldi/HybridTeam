@@ -4,7 +4,7 @@ version = "0.1.0"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
-    "cryptography>=44,<51",
+    "cryptography>=51.0.1,<52",
     "fastapi>=0.121,<1",
     "httpx>=0.28,<0.29",
     "uvicorn>=0.32,<1",
