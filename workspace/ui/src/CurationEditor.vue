@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { ArrowUpRight, BookOpen, Download, Eye, FileCode2, History, Save, SquarePen, Trash2 } from 'lucide-vue-next'
 import { api, taskLink, useAction } from './shared.js'
+import { historyLink } from './traceLinks.js'
 import { maxSkillBytes, utf8Bytes } from './skillText.js'
 import { t } from './locale.js'
 import {
@@ -163,7 +164,10 @@ function store(action, restore) {
         </div>
         <p v-if="saved.restoredFrom">{{ t('Restored from R', 'Restaurada de R') + findRevision(saved, saved.restoredFrom)?.revision }}</p>
         <template v-if="source">
-          <a :href="taskLink(source.task)">{{ t('Open source delivery', 'Abrir entrega de origem') }} <ArrowUpRight :size="14" /></a>
+          <div class="line">
+            <a :href="taskLink(source.task)">{{ t('Open source delivery', 'Abrir entrega de origem') }} <ArrowUpRight :size="14" /></a>
+            <a :href="historyLink(source.task,'evidence')">{{ t('Trace evidence', 'Rastrear evidências') }} <ArrowUpRight :size="14" /></a>
+          </div>
           <p>{{ source.kind === 'document' ? t('Check the document against the task.', 'Confira o documento com a tarefa solicitada.') :
             t('Original assertion failed · Candidate passed', 'O teste falhou no original e passou na proposta') }}</p>
           <details v-if="saved.state === 'draft' && !published">

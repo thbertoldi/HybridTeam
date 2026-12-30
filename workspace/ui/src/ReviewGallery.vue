@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
+import { t } from './locale.js'
 import { ArrowLeft, ArrowRight, Maximize2, Minimize2, X } from 'lucide-vue-next'
 
 const props = defineProps({ items: Array, taskName: String })
@@ -7,9 +8,10 @@ const viewer = ref(), position = ref(-1), actual = ref(false), failed = ref(fals
 const frames = computed(() => props.items.filter(i => ['screenshots', 'lab'].includes(i.content.kind))
   .flatMap(i => ['before','after'].map(side => ({
     side, title: i.title, criterion: i.criterion, id: i.id,
-    src: '/api/tasks/' + encodeURIComponent(props.taskName) + '/evidence/' + i.id + '/' + side,
+    src: '/api/tasks/' + encodeURIComponent(props.taskName) + '/evidence/' + encodeURIComponent(i.id) + '/' + side,
   }))))
 const current = computed(() => frames.value[position.value])
+const sideLabel = side => side === 'before' ? t('Before', 'Antes') : t('After', 'Depois')
 async function open(id, side) {
   const index = frames.value.findIndex(f => f.id === id && f.side === side)
   if (index < 0) return
@@ -43,34 +45,34 @@ defineExpose({ open })
 </script>
 
 <template>
-  <dialog ref="viewer" @close="position = -1" aria-label="Delivery captures" class="ev-viewer" @keydown="keyboard">
+  <dialog ref="viewer" @close="position = -1" :aria-label="t('Delivery captures', 'Capturas da entrega')" class="ev-viewer" @keydown="keyboard">
     <template v-if="current">
       <div class="gallery-bar">
         <div class="gallery-info" aria-live="polite" aria-atomic="true">
-          <span>{{ current.criterion }} · {{ position + 1 }} of {{ frames.length }} · {{ current.side === 'before' ? 'Before' : 'After' }}</span>
+          <span>{{ current.criterion }} · {{ position + 1 }} {{ t('of', 'de') }} {{ frames.length }} · {{ sideLabel(current.side) }}</span>
           <strong>{{ current.title }}</strong>
         </div>
         <button type="button" @click="actual = !actual">
-          <component :is="actual ? Minimize2 : Maximize2" :size="16" aria-hidden="true" />{{ actual ? 'Fit image' : 'Actual size' }}
+          <component :is="actual ? Minimize2 : Maximize2" :size="16" aria-hidden="true" />{{ actual ? t('Fit image', 'Ajustar imagem') : t('Actual size', 'Tamanho real') }}
         </button>
-        <button type="button" aria-label="Close" @click="viewer.close()"><X :size="20" aria-hidden="true" /></button>
+        <button type="button" :aria-label="t('Close', 'Fechar')" @click="viewer.close()"><X :size="20" aria-hidden="true" /></button>
       </div>
-      <div class="ev-canvas" tabindex="0" role="region" aria-label="Enlarged capture"
+      <div class="ev-canvas" tabindex="0" role="region" :aria-label="t('Enlarged capture', 'Captura ampliada')"
         @touchstart.passive="start" @touchend.passive="swipe" @touchcancel="touch = null">
-        <p v-if="failed" role="alert">Capture unavailable. Choose another image or reload the task.</p>
-        <img v-else :key="current.src" :src="current.src" :alt="current.title + ' · ' + current.side"
+        <p v-if="failed" role="alert">{{ t('Capture unavailable. Choose another image or reload the task.', 'Captura indisponível. Escolha outra imagem ou recarregue a tarefa.') }}</p>
+        <img v-else :key="current.src" :src="current.src" :alt="current.title + ' · ' + t(current.side, sideLabel(current.side))"
           :class="{ actual }" @error="failed = true" />
       </div>
       <div class="gallery-bar controls" v-if="frames.length > 1">
-        <button type="button" aria-label="Previous image" aria-keyshortcuts="ArrowLeft" @click="move(position - 1)">
-          <ArrowLeft :size="19" aria-hidden="true"/><span>Previous</span>
+        <button type="button" :aria-label="t('Previous image', 'Imagem anterior')" aria-keyshortcuts="ArrowLeft" @click="move(position - 1)">
+          <ArrowLeft :size="19" aria-hidden="true"/><span>{{ t('Previous', 'Anterior') }}</span>
         </button>
-        <div class="toggle" role="group" aria-label="Compare this pair">
-          <button v-for="(side,i) in ['Before','After']" :key="side" type="button"
-            :aria-pressed="current.side === side.toLowerCase()" @click="move(position - position % 2 + i)">{{ side }}</button>
+        <div class="toggle" role="group" :aria-label="t('Compare this pair', 'Comparar este par')">
+          <button v-for="(side,i) in ['before','after']" :key="side" type="button"
+            :aria-pressed="current.side === side" @click="move(position - position % 2 + i)">{{ sideLabel(side) }}</button>
         </div>
-        <button type="button" aria-label="Next image" aria-keyshortcuts="ArrowRight" @click="move(position + 1)">
-          <span>Next</span><ArrowRight :size="19" aria-hidden="true"/>
+        <button type="button" :aria-label="t('Next image', 'Próxima imagem')" aria-keyshortcuts="ArrowRight" @click="move(position + 1)">
+          <span>{{ t('Next', 'Próxima') }}</span><ArrowRight :size="19" aria-hidden="true"/>
         </button>
       </div>
     </template>

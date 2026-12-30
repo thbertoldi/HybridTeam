@@ -1,19 +1,23 @@
 <script setup>
-import { ref, computed, nextTick, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, nextTick, watch } from 'vue'
 import {
   ArrowLeft, ArrowUpRight, ArrowRight, Check, ChevronLeft, ChevronRight, CircleAlert, CircleCheck,
   FileText, ClipboardCheck, Clock3, CodeXml, Command, Boxes, Cpu, FileCode2, FileSearch, Fingerprint, GitBranch,
-  Layers3, Maximize2, Minimize2, PackageCheck, ScrollText, ShieldCheck, TestTube2, X, XCircle, Wrench, BookOpen
+  Layers3, Maximize2, Minimize2, PackageCheck, ScrollText, ShieldCheck, TestTube2, X, XCircle, Wrench, BookOpen,
+  History, ExternalLink
 } from 'lucide-vue-next'
 import { t } from './locale.js'
-import { when, catalogLink, taskTitle, validSourceRevision } from './shared.js'
+import { when, catalogLink, componentLabel, taskLink, taskTitle, validSourceRevision } from './shared.js'
+import { historyLink, provider, sourceFileLink, sourceLink } from './traceLinks.js'
 import { workType, evidenceType } from './taskTypes.js'
 import IntakeAgent from './IntakeAgent.vue'
 import ReviewText from './ReviewText.vue'
+import CriterionEvidence from './CriterionEvidence.vue'
 import './review-desk.css'
 
-const props = defineProps({ task: Object, eligible: Boolean, busy: Boolean, error: String, notice: String })
-const emit = defineEmits(['evaluate'])
+const TaskHistory = defineAsyncComponent(() => import('./TaskHistory.vue'))
+const props = defineProps({ task: Object, eligible: Boolean, busy: Boolean, error: String, notice: String, query: Object })
+const emit = defineEmits(['evaluate', 'editing', 'refresh'])
 const verdict = defineModel('verdict', { type: String, required: true })
 const comment = defineModel('comment', { type: String, required: true })
 const report = computed(() => props.task.deliveryReview)
@@ -46,20 +50,55 @@ const preserved = computed(() => matched.value && ['Confirmed inputs','Document 
 const source = computed(() => props.task.metadata.annotations?.['hybridteam.local/source'])
 const originVersion = computed(() => props.task.metadata.annotations?.['hybridteam.local/source-revision'])
 const evaluated = computed(() => status.value.evaluation)
+const staleReview = computed(() => evaluated.value && (!matched.value || report.value.reviewedDigest !== report.value.digest))
 const decision = ref(null)
 const viewer = ref(null)
 const focusPage = ref(null)
 const expanded = ref(false)
 const current = ref(0)
 const selected = computed(() => report.value.criteria[current.value])
+const evidence = ref()
+const attachment = kind => matched.value && report.value.items?.find(i => i.criterion === selected.value?.id && i.content.kind === kind)
+const editing = ref(false)
+const sourceUrl = computed(() => sourceLink(props.task.provenance))
+const fileUrl = computed(() => {
+  const input = report.value.inputs?.find(row => row.sourceFile?.path === code.value?.changedFiles?.[0])
+  return input ? sourceFileLink(props.task, input) : ''
+})
 const expected = computed(() => selected.value?.expected || report.value.expected || [code.value ? 'patch' : 'document'])
 const sections = computed(() => [
   ['review', t('Result','Resultado'), PackageCheck],
+  ['history', t('History','Histórico'), History],
   ['agent', t('Agent','Agente'), Boxes],
   ['request', t('Request','Pedido'), ScrollText],
   ['audit', t('Technical details','Detalhes técnicos'), Fingerprint],
 ])
 const page = ref('review')
+const tracing = computed(() => props.query?.get('view') === 'history')
+watch(tracing, active => {
+  if (active) page.value = 'history'
+  else if (page.value === 'history') page.value = 'review'
+}, { immediate: true })
+function navigate(id, stage) {
+  if (editing.value) return
+  expanded.value = false
+  page.value = id
+  if (id === 'history') window.location.hash = historyLink(props.task, stage, selected.value?.id)
+  else if (tracing.value) window.location.hash = taskLink(props.task.metadata.name)
+}
+async function inspect(view, criterion, attachment) {
+  navigate('review')
+  const index = report.value.criteria.findIndex(c => c.id === criterion)
+  if (index >= 0) changedCriterion(index)
+  await nextTick()
+  if (attachment) return evidence.value?.open(attachment)
+  selectItem(view === 'checks' && code.value ? 'test' : view === 'passage' && passage.value ? 'passage' : 'work')
+  viewer.value?.scrollIntoView({ block: 'nearest' })
+}
+function editAttachment(active) {
+  editing.value = active
+  emit('editing', active)
+}
 const passage = computed(() => matched.value && selected.value?.passage)
 function initialView() {
   return passage.value ? 'passage' : code.value && compared.value ? 'test' : 'work'
@@ -70,7 +109,7 @@ const items = computed(() => code.value
   ? [['test', t('Tests','Testes'), TestTube2], ['work', t('View code','Ver código'), FileCode2]]
   : [...(passage.value ? [['passage', t('Passage','Trecho') + ' · ' + selected.value.id, FileSearch]] : []),
     ['work', t('Document','Documento'), FileText], ['materials', t('Materials','Materiais'), Layers3]])
-const blocked = computed(() => !matched.value || props.busy || !props.eligible)
+const blocked = computed(() => !matched.value || props.busy || editing.value || !props.eligible)
 const states = computed(() => ({
   accepted: t('Accepted', 'Aceita'), 'needs-work': t('Changes requested','Ajustes solicitados'),
 }))
@@ -112,8 +151,13 @@ function close() {
   if (!props.busy) decision.value?.close()
 }
 watch(evaluated, evaluation => { if (evaluation) decision.value?.close() })
+watch(() => props.query?.get('criterion'), id => {
+  if (!tracing.value || !id) return
+  const index = report.value.criteria.findIndex(c => c.id === id)
+  if (index >= 0 && index !== current.value) changedCriterion(index)
+}, { immediate: true })
 watch(() => report.value.digest, () => {
-  current.value = 0
+  if (!selected.value) current.value = 0
   item.value = initialView()
 })
 function sent(skill) {
@@ -127,8 +171,12 @@ function sent(skill) {
       <a class="desk-back" href="#/studio"><ArrowLeft :size="18" />{{ t('Task studio','Tarefas') }}</a>
       <span class="desk-divider">/</span>
       <span class="desk-type"><component :is="type.icon" :size="17"/>{{ type.label }}</span>
+      <a v-if="sourceUrl" class="origin-badge" :href="sourceUrl" target="_blank" rel="noopener noreferrer"
+        :title="task.provenance.source.title">{{ t('Source','Origem') }} · {{ provider(task.provenance.source) }}
+        <ExternalLink :size="15" aria-hidden="true"/></a>
       <div class="desk-actions">
-        <span v-if="evaluated" class="desk-state done"><CircleCheck :size="16" />{{ states[evaluated.verdict] }}</span>
+        <span v-if="staleReview" class="desk-state"><CircleAlert :size="16" />{{ t('Unverified review','Parecer sem vínculo') }}</span>
+        <span v-else-if="evaluated" class="desk-state done"><CircleCheck :size="16" />{{ states[evaluated.verdict] }}</span>
         <span v-else-if="matched && status.phase === 'Succeeded'" class="desk-state"><Clock3 :size="16" />{{ t('Awaiting owner review','Aguardando avaliação') }}</span>
         <span v-else class="desk-state"><CircleAlert :size="16" />{{ status.phase==='Failed' ? t('Execution failed','Execução falhou') : t('Review unavailable','Avaliação indisponível') }}</span>
         <button v-if="eligible" type="button" class="btn primary" :disabled="blocked" @click="openDecision">
@@ -139,12 +187,15 @@ function sent(skill) {
     <h1>{{ taskTitle(spec.request) }}</h1>
     <nav class="desk-tabs" :aria-label="t('Task views','Seções da tarefa')">
       <button v-for="[id,title,icon] in sections" :key="id" type="button" :aria-pressed="page === id"
-        @click="page=id;expanded=false"><component :is="icon" :size="17" />{{ title }}</button>
+        @click="navigate(id)"><component :is="icon" :size="17" />{{ title }}</button>
     </nav>
     <p v-if="!matched" class="error" role="alert">{{ t('The delivery cannot be verified. Refresh before deciding.','Não foi possível verificar a entrega. Atualize a tarefa antes de decidir.') }}</p>
-    <p v-if="evaluated" id="owner-evaluation" tabindex="-1" class="desk-evaluation"><b>{{ states[evaluated.verdict] }}</b> · <span>{{ evaluated.comment }}</span> · {{ when(evaluated.at) }}</p>
+    <p v-else-if="staleReview" class="error" role="alert">{{ t('The saved assessment cannot be linked to the current evidence.', 'O parecer salvo não foi vinculado às evidências atuais.') }}</p>
+    <p v-if="evaluated && !staleReview" id="owner-evaluation" tabindex="-1" class="desk-evaluation"><b>{{ states[evaluated.verdict] }}</b> · <span>{{ evaluated.comment }}</span> · {{ when(evaluated.at) }}</p>
 
-    <div v-if="page==='review'" class="desk-body" role="region" :aria-label="t('Review by criterion','Avaliação por critério')" :class="{ expanded }">
+    <TaskHistory v-if="page==='history'" :task="task" :query="query" @inspect="inspect"
+      :pinned-import="Boolean(code && source && validSourceRevision(originVersion))" />
+    <div v-else-if="page==='review'" class="desk-body" role="region" :aria-label="t('Review by criterion','Avaliação por critério')" :class="{ expanded }">
       <section class="desk-result">
         <div class="desk-hero">
           <div class="desk-stamp"><component :is="code ? CodeXml : FileText" :size="27" /></div>
@@ -177,6 +228,7 @@ function sent(skill) {
           <template v-if="item==='work' && code">
             <div class="desk-file"><FileCode2 :size="17"/><b>{{ code.changedFiles?.[0]?.split('/').at(-1) }}</b>
               <span class="insert">+{{ counts.added }}</span><span class="remove">−{{ counts.removed }}</span>
+              <a v-if="fileUrl" :href="fileUrl" target="_blank" rel="noopener noreferrer">{{ t('Original file', 'Arquivo original') }} <ExternalLink :size="15" /></a>
             </div>
             <pre v-if="changes" class="code-view"><span v-for="(line,i) in changes.split('\n').slice(2)" :key="i"
               :class="line.startsWith('+')?'insert':line.startsWith('-')?'remove':line.startsWith('@@')?'place':''">{{ line || ' ' }}</span></pre>
@@ -244,10 +296,19 @@ function sent(skill) {
               <button type="button" v-if="available[kind]" @click="selectItem(kind==='test'?'test':passage?'passage':'work')">
                 <component :is="evidenceType(kind).icon" :size="19"/>{{ passage && kind==='document' ? t('Read passage','Ler trecho')+' · '+selected.id : evidenceType(kind).label }}<ArrowUpRight :size="16"/>
               </button>
-              <p v-else class="desk-gap"><CircleAlert :size="17"/>{{ evidenceType(kind).label }} · {{ t('Not verified','Sem comprovação') }}</p>
+              <button type="button" v-else-if="attachment(kind)" @click="evidence.open(attachment(kind).id)">
+                <component :is="evidenceType(kind).icon" :size="19"/>{{ evidenceType(kind).label }} · {{ t('Attachment','Anexo') }}<ArrowUpRight :size="16"/>
+              </button>
+              <p v-else class="desk-gap">
+                <CircleAlert :size="17"/>{{ evidenceType(kind).label }} · {{ t('Not verified','Sem comprovação') }}</p>
             </template>
 
           </div>
+          <CriterionEvidence v-if="selected && Array.isArray(report.items)" ref="evidence" :task="task"
+            :criterion="selected" :editable="eligible && !busy && matched" @editing="editAttachment" @refresh="emit('refresh')" />
+          <button v-if="selected" type="button" class="criterion-trace" @click="navigate('history','evidence')">
+            <History :size="17" aria-hidden="true"/>{{ t('Trace this criterion','Rastrear este critério') }} <ArrowRight :size="16" aria-hidden="true"/>
+          </button>
         </section>
         <div v-if="document?.limits?.length || document?.reviewCriteria?.length" class="desk-limit"><CircleAlert :size="18" />
           <div><b>{{ t('Before accepting','Antes de aceitar') }}</b><p>{{ document.limits?.[0] }}</p>
@@ -274,7 +335,7 @@ function sent(skill) {
       <div class="agent-parts">
         <a v-for="part in components" :key="part.name" :href="catalogLink(part.name)">
           <span class="desk-icon"><component :is="partIcon[part.category] || Boxes" :size="20"/></span>
-          <span class="part-name"><small>{{ typeNames[part.category] || part.category }}</small><b>{{ part.displayName || part.name }}</b></span>
+          <span class="part-name"><small>{{ typeNames[part.category] || part.category }}</small><b>{{ componentLabel(part) }}</b></span>
           <span class="agent-state" v-if="part.category==='Model'">{{ run.modelSource==='requested' ? t('Requested · routing unverified','Solicitado · rota não confirmada') : run.model }}</span>
           <span class="agent-state" v-else-if="part.category==='Skill'">{{ sent(part) ? t('Sent to agent','Enviada ao agente') : t('Planned','Planejada') }}</span>
           <span class="agent-state" v-else-if="part.category==='Harness'">{{ run.harness }}</span>

@@ -135,6 +135,7 @@ async function inspect(view, id, item) {
   const start = card && item !== attachments.value[0]?.id ? card : context
   start?.scrollIntoView({ block: 'start' })
 }
+defineExpose({ inspect })
 function chooseCriterion() {
   const current = document.getElementById('review-criterion-' + criterionId.value)
   current?.focus({ preventScroll: true })

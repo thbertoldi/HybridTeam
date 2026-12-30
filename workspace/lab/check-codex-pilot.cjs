@@ -114,8 +114,9 @@ async function studio(t, initial, { review = false } = {}) {
         state.task.status.plan.fingerprint = '7'.repeat(64)
         return route.fulfill({ status: 409, json: { detail: 'The plan changed. Review the latest revision.' } })
       } else if (body.action === 'run') state.task = detail('Running', 4)
-      else if (body.action === 'evaluate') state.task.status.evaluation = {
-        by: 'operator', verdict: body.verdict, comment: body.comment,
+      else if (body.action === 'evaluate') {
+        state.task.status.evaluation = { by: 'operator', verdict: body.verdict, comment: body.comment }
+        state.task.deliveryReview.reviewedDigest = body.evidenceDigest
       }
       else issues.push(key)
       return route.fulfill({ json: state.task })
@@ -222,7 +223,7 @@ test('the operator reviews an import and a fingerprint before the single synthet
   state.task = detail('Succeeded', 5)
   await button('Review delivery').waitFor({ timeout: 10000 })
   await page.getByText('Proposed change', { exact: true }).waitFor()
-  assert.equal(await button('Add evidence').count(), 0)
+  assert.equal(await button('Add evidence').count(), 1)
   assert.equal(await page.getByText(/Learning proposal/).count(), 0)
   await layout(page, 320, 'delivery')
   await button('Review delivery').click()
@@ -235,6 +236,7 @@ test('the operator reviews an import and a fingerprint before the single synthet
   await page.getByLabel('Assessment').fill('Review the zero case.')
   await button('Save evaluation').click()
   await page.getByText('Review the zero case.', { exact: true }).waitFor()
+  assert.equal(await button('Add evidence').count(), 0)
   assert.deepEqual(posts[5].body, { action: 'evaluate', uid: 'fixture', revision: '5', verdict: 'needs-work',
     comment: 'Review the zero case.', evidenceDigest: digest })
   await page.goto(origin + '/#/studio')
@@ -261,6 +263,7 @@ test('a stale plan is refreshed without a second dispatch and incomplete receipt
     await page.getByRole('heading', { name: 'Proposed change' }).waitFor()
     await page.getByText(phase === 'Failed' ? 'Execution failed' : 'Review unavailable').waitFor()
     assert.equal(await button('Review delivery').count(), 0)
+    assert.equal(await button('Add evidence').count(), 0)
     assert.equal(await button('Save evaluation').count(), 0)
   }
   await page.goto(origin + '/#/catalog/codex-model')
@@ -314,7 +317,9 @@ test('only the configured import offers a draft and plan-only mode keeps the sou
   const draft = page.getByRole('link', { name: 'Draft task' })
   await draft.waitFor()
   assert.equal(await draft.count(), 1)
-  assert.equal(await page.getByRole('link', { name: 'Local task · Planned' }).getAttribute('href'), '#/task/usage')
+  assert.equal(await page.getByRole('link', { name: 'Local task · Planned', exact: true }).getAttribute('href'), '#/task/usage')
+  const history = page.getByRole('link', { name: 'Task history · ' + item.title, exact: true })
+  assert.equal(await history.getAttribute('href'), '#/task/usage?view=history&step=origin')
   await page.getByText('Earlier import revision').waitFor()
   assert.equal(await page.locator('.activity-row').count(), 5)
   const publicRow = page.getByRole('article').filter({ hasText: 'Same commit on a public branch' })
@@ -876,6 +881,7 @@ test('a document task can find related work and be reviewed without opening a re
   await page.reload()
   await page.getByText('Awaiting owner review').waitFor()
   const overview = page.getByRole('region', { name: 'Review by criterion' })
+  assert.equal(await button('Add evidence').count(), 1)
   assert.match(await overview.innerText(), /Both methods abstained/)
   assert.match(await overview.innerText(), /Format and inputs were checked/)
   await button('Agent').click()

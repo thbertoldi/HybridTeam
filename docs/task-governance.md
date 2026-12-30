@@ -2,6 +2,8 @@
 
 A person or an authorized source describes a problem. The platform uses the task, project knowledge and current permissions to recommend the smallest sufficient agent configuration. The owner can examine the plan, the delivery and what supported each claim. A curator decides which experience can guide later work.
 
+Open [Task history](task-history.md) to inspect how these decisions relate to a criterion, the underlying work and the original request.
+
 ## Decision rights
 
 **A project may authorize a new combination of approved components for a specific task under its existing policy.** Each operation must be allowed at the destination. An approval to run one task never publishes the composition. Publishing a reusable configuration or lesson requires curation of the exact revision. The owner’s decision about the delivery is separate. The same person can hold more than one role.

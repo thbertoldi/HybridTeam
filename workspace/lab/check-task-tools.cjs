@@ -211,3 +211,22 @@ test('only a complete, correlated project read and both scope probes confirm use
   }
   await capture('sem-confirmacao-pt')
 })
+
+test('history shows the planned MCP access and the observed receipt on the relevant steps', async t => {
+  const { page, panel, open, capture } = await studio(t)
+  await open(completed())
+  await page.goto(origin + '/#/task/ci?view=history&step=run')
+  const access = page.locator('.trace-detail .task-tools')
+  await access.waitFor()
+  assert.equal(await panel.count(), 1)
+  assert.match(await access.innerText(), /Read confirmed · HTTP 200/)
+  await page.locator('a.trace-agent').press('Enter')
+  await page.locator('.trace-agent[aria-current]').waitFor()
+  assert.match(await access.innerText(), /Generation 3 · Same at dispatch/)
+  await page.setViewportSize({ width: 360, height: 820 })
+  await capture('task-history-tools')
+  await page.locator('a.trace-evidence').click()
+  await page.locator('.trace-evidence[aria-current]').waitFor()
+  assert.equal(await access.count(), 0)
+  assert.equal(await panel.count(), 1)
+})

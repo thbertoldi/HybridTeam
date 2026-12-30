@@ -18,6 +18,7 @@ const kinds = {
 const proof = {
   patch: [FileCode2, 'File changes', 'Alterações no código'],
   screenshots: [Images, 'Before and after images', 'Capturas antes e depois'],
+  lab: [Images, 'Lab comparison', 'Comparação em laboratório'],
   test: [TestTube2, 'Test results', 'Resultado dos testes'],
   measurement: [ChartNoAxesCombined, 'Comparable measurements', 'Medições comparáveis'],
   flow: [Workflow, 'Flow diagram', 'Diagrama do fluxo'],

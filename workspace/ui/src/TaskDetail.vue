@@ -1,18 +1,20 @@
 <script setup>
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, defineAsyncComponent, nextTick, onMounted, onUnmounted } from 'vue'
 import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
   CircleAlert,
+  History,
   Layers3,
   MessageSquare,
   Play,
   Send,
   ShieldCheck,
 } from 'lucide-vue-next'
-import { api, useAction, fieldNames, taskPhase, taskTitle, catalogLink, when, validSourceRevision } from './shared.js'
+import { api, useAction, fieldNames, taskPhase, taskTitle, catalogLink, taskLink, when, validSourceRevision } from './shared.js'
+import { historyLink, provider, sourceLink } from './traceLinks.js'
 import Status from './Status.vue'
 import CaseDraft from './CaseDraft.vue'
 import CodexScope from './CodexScope.vue'
@@ -25,7 +27,8 @@ import ReviewDesk from './ReviewDesk.vue'
 import { t } from './locale.js'
 import ReviewedReference from './ReviewedReference.vue'
 import MemorySuggestions from './MemorySuggestions.vue'
-const props = defineProps({ id: String, session: Object })
+const TaskHistory = defineAsyncComponent(() => import('./TaskHistory.vue'))
+const props = defineProps({ id: String, session: Object, query: Object })
 const emit = defineEmits(['codex-dispatched'])
 const task = ref(null),
   names = ref({}),
@@ -54,7 +57,7 @@ async function consult() {
           answer: answer.value, referenceDigest: intakeReference.value || undefined,
         })
         if (!alive || task.value.metadata.uid !== meta.uid) return
-        assign(next, true)
+        assign(next, true, true)
         answer.value = intakeReference.value = ''
       } catch (e) {
         if (e.status === 409 && alive) await refresh()
@@ -92,6 +95,13 @@ const desk = computed(() => pilot.value && task.value?.deliveryReview &&
   (run.value?.codeChange || run.value?.document))
 const reviewNotice = ref('')
 const addingEvidence = ref(false)
+const historyOpen = computed(() => props.query?.get('view') === 'history')
+const toolsInHistory = computed(() => historyOpen.value && ['agent','run'].includes(props.query.get('step')))
+const managedReview = ref()
+function inspectEvidence(view, criterion, attachment) {
+  window.location.hash = taskLink(task.value.metadata.name)
+  managedReview.value?.inspect(view, criterion, attachment)
+}
 const editable = computed(
   () => canEdit.value && ['AwaitingConfirmation', 'Blocked', 'Planned'].includes(phase.value)
 )
@@ -207,8 +217,14 @@ let timer,
 function display(name) {
   return names.value[name] || name
 }
-function assign(nextTask, force = false) {
+function assign(nextTask, force = false, mutation = false) {
   const previous = task.value
+  // Write responses carry the resource alone. Keep the verified import until the next detail read.
+  if (mutation && !nextTask.provenance && previous?.provenance && previous.metadata.uid === nextTask.metadata.uid &&
+      previous.metadata.annotations?.['hybridteam.local/source-revision'] === nextTask.metadata.annotations?.['hybridteam.local/source-revision'] &&
+      previous.metadata.annotations?.['hybridteam.local/source'] === nextTask.metadata.annotations?.['hybridteam.local/source'] &&
+      previous.metadata.annotations?.['hybridteam.local/connection'] === nextTask.metadata.annotations?.['hybridteam.local/connection'])
+    nextTask = { ...nextTask, provenance: previous.provenance }
   if (!nextTask.deliveryReview) addingEvidence.value = false
   if (previous && (previous.metadata.uid !== nextTask.metadata.uid || previous.status?.executionId !== nextTask.status?.executionId)) {
     verdict.value = comment.value = reviewNotice.value = ''
@@ -290,7 +306,7 @@ async function change(action, fields = {}) {
           revision: t.metadata.resourceVersion,
           ...fields,
         }),
-        pilot.value && (action === 'reply' || action === 'plan')
+        pilot.value && (action === 'reply' || action === 'plan'), true
       )
       if (action === 'reply') answer.value = ''
       if (fileTask.value && action === 'run' && props.session.codexRunEnabled === true)
@@ -318,6 +334,7 @@ async function change(action, fields = {}) {
   <p v-if="error" id="task-error" tabindex="-1" class="error" role="alert">{{ error }}</p>
   <p v-if="!task">{{ t('Opening task…','Abrindo tarefa…') }}</p>
   <ReviewDesk v-else-if="desk" :key="status.executionId" :task="task" :eligible="Boolean(canEvaluate)"
+    :query="query" @refresh="reloadReview" @editing="addingEvidence=$event"
     :busy="busy" :error="error" :notice="reviewNotice" v-model:verdict="verdict" v-model:comment="comment" @evaluate="evaluate" />
   <template v-else
     ><header class="page-title detail-title">
@@ -332,6 +349,14 @@ async function change(action, fields = {}) {
           >Open in Rancher <ArrowUpRight :size="12" /></a
         >
       </p>
+      <div class="trace-links">
+        <a :href="historyOpen ? taskLink(id) : historyLink(task)">
+          <History :size="17" aria-hidden="true" />{{ historyOpen ? t('Close history','Fechar histórico') : t('Task history','Histórico da tarefa') }}
+        </a>
+        <a v-if="sourceLink(task.provenance)" :href="sourceLink(task.provenance)" target="_blank" rel="noopener noreferrer">
+          {{ t('Source','Origem') }} · {{ provider(task.provenance.source) }} <ArrowUpRight :size="16"/>
+        </a>
+      </div>
       <details v-if="source" class="import-context">
         <summary>{{ t('Task origin and revision','Origem da tarefa') }}</summary>
         <div class="source-revision">
@@ -349,6 +374,10 @@ async function change(action, fields = {}) {
         Owner evaluation
       </button>
       </header>
+    <TaskHistory v-if="historyOpen" :query="query" :task="task" :disabled="addingEvidence"
+      :pinned-import="pinnedImport" @inspect="inspectEvidence">
+      <template #tools><TaskTools v-if="!pilot" :task="task" /></template>
+    </TaskHistory>
     <ReviewedReference v-if="pilot && plan?.memoryReference" :entry="plan.memoryReference"
       :sent="task.deliveryReview?.inputs?.some(item => item.field === 'memoryReference' && item.role === 'sent')"
       :planned="true" />
@@ -358,7 +387,7 @@ async function change(action, fields = {}) {
     <p v-if="pilot && phase === 'Running'" id="codex-running" role="status" tabindex="-1" class="notice">
       {{ t('The local operator is running the Codex plan.','O Codex está executando o plano confirmado.') }}
     </p>
-    <DeliveryReview v-if="task.deliveryReview && (!pilot || run)" :key="task.metadata.uid + ':' + status.executionId"
+    <DeliveryReview v-if="task.deliveryReview && (!pilot || run)" ref="managedReview" :key="task.metadata.uid + ':' + status.executionId"
       :task="task" :editable="Boolean(canEvaluate && !pilot)" @refresh="reloadReview" @editing="addingEvidence = $event" />
     <div class="detail-grid">
       <div class="detail-main">
@@ -645,7 +674,7 @@ async function change(action, fields = {}) {
       </div>
       <aside class="detail-side">
         <TaskBreakdown v-if="!pilot" :task="task" />
-        <TaskTools v-if="!pilot" :task="task" />
+        <TaskTools v-if="!pilot && !toolsInHistory" :task="task" />
         <ReviewExpectations v-if="!run && (session.reviewPreview || task.reviewPreview || task.deliveryReview?.type)"
           :task="task" :brief="proposedBrief" :live="!!session.reviewPreview && editable"
           :report="['project','supplied'].includes(requirements.source)" />
@@ -738,6 +767,8 @@ async function change(action, fields = {}) {
 </template>
 <style scoped>
 .review-pending { color: var(--accent); background: var(--accent-soft) }
+.trace-links, .trace-links a { display:flex; align-items:center; gap:9px; flex-wrap:wrap }
+.trace-links a { font-size:.92rem; font-weight:630; min-height:40px; padding-right:12px }
 .import-context { font-size: .87rem; margin: 8px 0; color: var(--muted) }
 .import-context summary { cursor: pointer; width: fit-content; padding: 4px 0 }
 .detail-title .btn { margin: 4px 8px 0 0 }

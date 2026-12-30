@@ -1,0 +1,99 @@
+/* Shared by the local desk and project task detail. */
+.trace {
+  --trace-pad:clamp(18px, 2.15vw, 30px);
+  background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
+  min-width:0; margin:0 0 22px; box-shadow:var(--shadow); container-type:inline-size;
+  overflow-wrap:anywhere; scroll-margin-top:14px;
+}
+.trace :is(h2,h3,h4,p) { margin:0 }
+.trace :is(.trace-head,.trace-head label,.trace-head h2,.trace-heading,.trace-times,.trace-banner,
+  .trace-nav a,.trace-actions,.trace-actions a,.trace-ok,.trace-warn,.trace-row,.trace-head button) {
+  display:flex; gap:10px; align-items:center
+}
+.trace :is(svg,.trace-source-icon,.trace-mark) { flex:none }
+.trace :is(.trace-head,.trace-heading,.trace-actions) { flex-wrap:wrap }
+.trace .trace-head { padding:13px var(--trace-pad); border-bottom:1px solid var(--line); gap:10px 20px }
+.trace .trace-head h2 { font-size:1.09rem; font-weight:680; letter-spacing:-.02em; margin-right:auto }
+.trace .trace-head svg,.trace-detail .trace-row svg { color:var(--accent) }
+.trace .trace-head label,.trace .trace-head button { font-weight:610; font-size:.91rem; color:var(--muted) }
+.trace .trace-head button { width:auto; padding:8px 12px; min-height:42px; background:var(--subtle); border-radius:11px }
+.trace .trace-head select { min-height:40px; width:auto; min-width:76px; font-size:.93rem }
+.trace-link { padding:10px var(--trace-pad) 18px; border-bottom:1px solid var(--line) }
+.trace-link input { margin-top:6px; width:100% }
+.trace-layout { display:grid; grid-template-columns:minmax(238px, 29%) minmax(0, 1fr) }
+.trace-nav { padding:16px; display:grid; align-content:start; align-self:stretch; gap:6px; border-right:1px solid var(--line);
+  background:linear-gradient(160deg,color-mix(in srgb,var(--accent-soft) 38%,var(--surface)),var(--surface) 70%); border-radius:0 0 0 var(--radius) }
+.trace .trace-nav a { padding:11px 12px; min-height:71px; border-radius:15px; position:relative; color:var(--ink); gap:13px }
+.trace .trace-nav a:not(:last-child)::after { content:''; position:absolute; left:31px; height:28px; bottom:-17px; z-index:1; border-left:1.5px dashed var(--border) }
+.trace .trace-nav a:hover { text-decoration:none; background:var(--subtle) }
+.trace .trace-nav a[aria-current] { background:var(--accent-soft); color:var(--accent) }
+.trace-nav .trace-mark,.trace-source-icon { display:grid; place-items:center; width:39px; height:39px;
+  background:var(--surface); color:var(--muted); border:1px solid var(--line); border-radius:13px }
+.trace-nav [aria-current] .trace-mark,.trace-source-icon { color:white; background:linear-gradient(145deg,#367fc3,#404cc6);
+  box-shadow:inset 0 1px #ffffff36,0 5px 12px -6px #3a46cb9e; border-color:transparent }
+.trace .trace-nav b,.trace .trace-row b { font-size:.93rem; font-weight:660 }
+.trace-nav .trace-arrow { margin-left:auto }
+.trace :is(small,time) { display:block; color:var(--muted); line-height:1.48; font-size:.86rem; font-weight:510 }
+.trace-nav small { margin-top:2px }
+.trace-detail { min-width:0; padding:var(--trace-pad); display:grid; align-content:start; grid-template-columns:minmax(0,1fr); gap:18px }
+.trace .trace-heading { justify-content:space-between }
+.trace .trace-detail h3 { font-size:1.36rem; letter-spacing:-.028em; line-height:1.25 }
+.trace .trace-detail h4 { font-size:1rem; line-height:1.45; font-weight:660; letter-spacing:-.012em }
+.trace-detail p,.trace-detail details { font-size:.96rem; white-space:pre-wrap; line-height:1.58 }
+.trace .trace-banner { background:linear-gradient(108deg,var(--accent-soft),color-mix(in srgb,var(--aqua) 57%,var(--surface)));
+  border-radius:16px; padding:20px; align-items:start; gap:16px }
+.trace .trace-banner h4 { font-size:1.14rem; margin-top:5px; max-height:13rem; overflow:auto }
+.trace-source-icon { width:46px; height:46px; border-radius:15px }
+.trace .trace-ok { color:var(--success) }
+.trace .trace-warn { color:var(--warning) }
+.trace .trace-actions a { padding:9px 13px; text-decoration:none; border-radius:11px; min-height:44px;
+  background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); font-size:.94rem; font-weight:630 }
+.trace .trace-actions a[target="_blank"] { background:var(--primary); color:white }
+.trace .trace-actions a:hover { box-shadow:inset 0 0 0 2px var(--accent) }
+.trace .trace-actions a[target="_blank"]:hover { background:var(--primary-hover) }
+.trace-copy { border-top:1px solid var(--line); padding-top:17px }
+.trace-heading + .trace-copy { padding:0; border:0 }
+.trace .trace-copy p,.trace .trace-callout p { margin-top:6px; max-height:13rem; overflow:auto }
+.trace .trace-callout { background:var(--subtle); border-radius:14px; padding:17px 19px }
+.trace-callout b { font-weight:650; color:var(--muted); font-size:.88rem }
+.trace-detail .trace-times { color:var(--ink); gap:20px; flex-wrap:wrap }
+.trace-times b { font-weight:600; line-height:1.55 }
+.trace-times svg { color:var(--muted) }
+.trace .trace-row { min-height:52px; width:100%; height:auto; text-align:left; justify-content:flex-start; border:1px solid var(--line);
+  color:var(--ink); background:var(--surface); padding:13px 16px; border-radius:13px; gap:14px;
+  line-height:1.45; font-size:.97rem; font-weight:605; text-decoration:none }
+.trace .trace-row:enabled:hover,.trace a.trace-row:hover { border-color:var(--accent); background:var(--subtle) }
+.trace .trace-row span { min-width:0; flex:1 }
+.trace .trace-row .trace-pair { display:flex; flex:none; gap:5px }
+.trace-pair img { width:68px; height:48px; object-fit:contain; border:1px solid var(--line); border-radius:6px; background:var(--subtle) }
+.trace .trace-row svg:last-child { margin-left:auto }
+.trace .trace-row + .trace-row { margin-top:-8px }
+.trace-detail details { white-space:normal; background:var(--subtle); border-radius:12px; padding:10px 15px; min-width:0 }
+.trace-detail summary { color:var(--accent); font-weight:620; min-height:26px }
+.trace-detail details :is(small,p) { margin-top:8px }
+.trace-detail details p { white-space:pre-wrap; max-height:16rem; overflow:auto }
+@container(max-width:780px) {
+  .trace .trace-head h2 { flex-basis:100% }
+  .trace-layout { grid-template-columns:minmax(0,1fr) }
+  .trace-nav { grid-template-columns:repeat(3,minmax(0,1fr)); padding:12px; border:0; border-bottom:1px solid var(--line); border-radius:0 }
+  .trace .trace-nav a { padding:9px 6px; min-height:44px; justify-content:center; gap:6px }
+  .trace .trace-nav a b { font-weight:610; font-size:.85rem }
+  .trace .trace-nav a small,.trace .trace-nav a::after,.trace-arrow { display:none }
+  .trace .trace-nav .trace-mark { width:24px; height:24px; background:transparent; border:0; box-shadow:none; color:inherit }
+  .trace .trace-head { gap:8px }
+  .trace .trace-row { flex-wrap:wrap; padding:12px; gap:10px }
+  .trace .trace-row b { flex-basis:100%; order:2; margin-left:28px }
+  .trace .trace-row span { min-width:50% }
+  .trace .trace-row .trace-pair { flex-basis:100%; order:2; min-width:0; padding-left:28px }
+  .trace-pair img { width:min(45%,115px); height:auto; aspect-ratio:1.45 }
+  .trace .trace-banner { padding:16px; gap:11px }
+  .trace .trace-banner h4 { font-size:1rem }
+  .trace .trace-source-icon { height:33px; width:33px; border-radius:10px }
+  .trace .trace-source-icon svg { width:20px }
+}
+@container(max-width:500px) {
+  .trace .trace-nav a { flex-direction:column; text-align:center; justify-content:start; gap:4px }
+  .trace .trace-nav a b { font-size:.8rem }
+  .trace .trace-times { gap:10px }
+}
+@media(prefers-reduced-motion:no-preference) { .trace-detail { animation:ht-reveal .18s ease-out } }

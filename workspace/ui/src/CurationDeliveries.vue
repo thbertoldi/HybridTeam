@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowLeft, ArrowUpRight, ChevronRight, Code2, FileText, FilePenLine } from 'lucide-vue-next'
 import { api, taskLink, taskPhase, taskTitle, validSourceRevision } from './shared.js'
+import { historyLink } from './traceLinks.js'
 import { dateLabel, kindName } from './CurationDocuments.js'
 import CaseDraft from './CaseDraft.vue'
 import LearningProposal from './LearningProposal.vue'
@@ -103,6 +104,7 @@ onBeforeUnmount(() => { revision++ })
           <h3>{{ title(selected) }}</h3>
         </div>
         <a :href="taskLink(task)">{{ t('View delivery', 'Ver entrega') }} <ArrowUpRight :size="15" aria-hidden="true" /></a>
+        <a :href="historyLink(task,'evidence')">{{ t('Trace evidence', 'Rastrear evidências') }} <ArrowUpRight :size="15" aria-hidden="true" /></a>
       </div>
       <p v-else-if="!error" role="status" class="cur-warning">{{ t('No eligible receipt for this delivery.', 'Não há comprovante elegível para esta entrega.') }}</p>
       <div v-if="linked.length" class="cur-sheet">

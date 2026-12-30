@@ -120,7 +120,11 @@ onUnmounted(() => window.removeEventListener('workspace-session-ended', expired)
 watch([section, session], () => {
   document.title = (session.value ? section.value : t('Sign in','Entrar')) + ' · Clear to Humans'
 }, { immediate: true })
-watch(route, focusContent, { flush: 'post' })
+watch(route, (next, previous) => {
+  if (next.page === 'task' && previous.page === 'task' && next.id === previous.id &&
+      (previous.query.get('view') === 'history' || next.query.get('view') === 'history')) return
+  focusContent()
+}, { flush: 'post' })
 </script>
 <template>
   <main v-if="!session" class="login">
@@ -217,7 +221,7 @@ watch(route, focusContent, { flush: 'post' })
         :source="localCodexReview ? null : route.query.get('source')"
       />
       <Usage v-else-if="route.page === 'usage' && session.readTasks !== false" />
-      <TaskDetail v-else-if="route.page === 'task'" :key="route.id" :id="route.id" :session="session"
+      <TaskDetail v-else-if="route.page === 'task'" :key="route.id" :id="route.id" :query="route.query" :session="session"
         @codex-dispatched="session.codexRunEnabled = false" />
       <Catalog v-else-if="route.page === 'catalog'" :id="route.id" :local-review="localCodexReview" :codex-pilot="codexPilot" />
       <div v-else-if="localCodexReview" class="panel">

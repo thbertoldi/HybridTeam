@@ -1,12 +1,14 @@
 # Review a delivery in Task Studio
 
+Choose **History** to [trace a criterion back to its source](task-history.md) or follow the task from intake through the owner’s decision.
+
 For the [local Codex pilot](studio-codex.md), open **Result**. A code task compares the original and proposed file on the same test. A document task offers its sources, the full text and, where available, a passage for the selected criterion. The task owner can request changes or accept the delivery. Project memory has a separate review in **Curation**.
 
 For a managed run, open a project task. **Evidence to look for** explains how to check the planned work. After a run, **Execution result** shows the delivery alongside the confirmed acceptance criteria. Put one criterion on each line when confirming a task. Studio numbers the nonempty lines in order.
 
 For example, a change to an issue importer can have three criteria. Compare the screens before and after a source change. Check that a stale draft receives HTTP 409. Measure p95 latency under the same load. Each benefits from a different kind of evidence, even within one task.
 
-In the local document reader, a complete `flow` block with a single line of two to ten labels separated by `->` appears as a diagram. The original text is available. The diagram illustrates the proposed flow. A link to a passage, a diagram or a predicted evidence type never counts as an independent execution check. The local pilot has no manual attachment upload. Image pairs and the comparison gallery are available in the managed Studio.
+In the local document reader, a complete `flow` block with a single line of two to ten labels separated by `->` appears as a diagram. The original text is available. The diagram illustrates the proposed flow. A link to a passage, a diagram or a predicted evidence type never counts as an independent execution check. In either Studio, open a criterion and select **Add evidence**. The local pilot accepts manual attachments for successful code and document tasks before owner review. The managed Studio also supports lab imports and automated observations.
 
 ## Start with exceptions
 
@@ -54,10 +56,13 @@ Choose the criterion, open **Criterion attachments → Add evidence** and select
 | GitHub pull request | `pull-request` | `https://github.com/owner/repo/pull/42` |
 | GitHub Actions run | `github-actions-run` | `https://github.com/owner/repo/actions/runs/42` |
 | GitHub issue | `github-issue` | `https://github.com/owner/repo/issues/42` |
+| GitHub commit | `github-commit` | `https://github.com/owner/repo/commit/0123456789abcdef0123456789abcdef01234567` |
+| GitLab issue | `gitlab-issue` | `https://gitlab.com/group/project/-/issues/42` |
+| GitLab commit | `gitlab-commit` | `https://gitlab.com/group/project/-/commit/0123456789abcdef0123456789abcdef01234567` |
 | GitLab merge request | `gitlab-merge-request` | `https://gitlab.com/group/subgroup/project/-/merge_requests/42` |
 | GitLab pipeline | `gitlab-pipeline` | `https://gitlab.com/group/project/-/pipelines/42` |
 
-Studio accepts these HTTPS page formats on github.com and gitlab.com, including GitLab subgroups. Use at most 300 characters and end with the positive numeric ID (up to 13 digits). Omit credentials, ports, query parameters, fragments and trailing slashes. For an Actions job, use the parent run page.
+Studio accepts these HTTPS page formats on github.com and gitlab.com, including GitLab subgroups. Use at most 300 characters. A commit needs its full lowercase hexadecimal ID (40 or 64 digits). Other pages need a positive numeric ID (up to 13 digits). Omit credentials, ports, query parameters, fragments and trailing slashes. For an Actions job, use the parent run page.
 
 Every project reader sees the URL and **Owner link · unverified**. Studio checks the format only. It never fetches the destination or turns model text into links. Opening the link in a new tab requires the reader’s own access at the provider. The evidence digest covers the recorded URL and note. The destination may change, and the link establishes no check outcome or proof that the agent made a change.
 
@@ -119,7 +124,7 @@ Append a route to the printed address to go directly to an example.
 For the automated walkthrough, use the same build and the Playwright dependencies in `tests/rancher-ui`. Set `CHROMIUM_EXECUTABLE_PATH` if needed. The test starts its own disposable server, generates synthetic screenshots and submits a synthetic request for rework. Set `HT_REVIEW_INPUT` to a directory with `before.png` and `after.png` to substitute sanitized captures, or `HT_REVIEW_SHOTS` to save screenshots of the review. Use `STUDIO_PYTHON` for a Python environment outside `workspace/.venv`.
 
 ```sh
-node --test workspace/lab/check-evidence.cjs
+node --test workspace/lab/check-evidence.cjs workspace/lab/check-criterion-evidence.cjs workspace/lab/check-activity-history.cjs
 (cd workspace && .venv/bin/python -B -m unittest discover -s tests -p 'test_evidence.py')
 PYTHONPATH=tests python3 -B -m unittest test_engineering
 ```
@@ -129,7 +134,7 @@ PYTHONPATH=tests python3 -B -m unittest test_engineering
 The [Studio API](../workspace/hybridteam_workspace/evidence.py) derives `deliveryReview` on a fresh planned task or terminal task with a receipt. The same project identity must be able to read the task on every request, including each image. Adding material requires the owner, downstream patch permission, the current UID and resource version, a matching execution and an open assessment. A receipt without a matching execution ID cannot receive attachments.
 
 - `POST /api/tasks/{name}/evidence` accepts a criterion, title, source note and typed content with the current UID, revision and evidence digest. The limits are 12 attachments per delivery, 3 MiB per request and 1 MiB per PNG, up to 4096 pixels per side and 8 megapixels. Studio checks PNG framing and checksums. It does not decode or redact the image.
-- The project SQLite database holds the content. A conditional Kubernetes patch records the ordered IDs in `hybridteam.local/review-items`. Each ID includes the task and source identity, confirmed inputs, plan, execution, receipt, submitter and content hashes. A hash detects changes but cannot attest to the origin of an owner's observation.
+- The project SQLite database holds the content. The pilot atomically records new items and their references in a single SQLite transaction. For managed projects a conditional Kubernetes patch records the ordered IDs in `hybridteam.local/review-items`. Each ID includes the task and source identity, confirmed inputs, plan, execution, receipt, submitter and content hashes. A hash detects changes but cannot attest to the origin of an owner's observation.
 - `GET /api/tasks/{name}/evidence/{id}/{before|after}` serves a referenced image after checking the current execution, stored record and image digest. The task JSON contains descriptors only.
 - When evidence is attached, Studio requires `evidenceDigest` on evaluation. It validates the references and image bytes and saves `hybridteam.local/reviewed-evidence` with the verdict in one conditional patch. A conflict requires reinspection. Older clients can still evaluate a delivery without attachments. The Rancher extension and direct Kubernetes clients do not enforce this Studio-specific review contract.
 

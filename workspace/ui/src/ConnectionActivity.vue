@@ -1,7 +1,8 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { ArrowUpRight, ArrowRight, Cable, GitCommitHorizontal, GitPullRequest, ListTodo, RefreshCw, Search } from 'lucide-vue-next'
+import { ArrowUpRight, ArrowRight, Cable, GitCommitHorizontal, GitPullRequest, History, ListTodo, RefreshCw, Search } from 'lucide-vue-next'
 import { api, useAction, when, taskLink, catalogLink } from './shared.js'
+import { historyLink } from './traceLinks.js'
 import { pt, t } from './locale.js'
 
 const props = defineProps({ session: Object, selected: String })
@@ -20,18 +21,38 @@ const sourceKey = e => e.kind === 'commit' ? e.source_key.slice(0, 12) : e.sourc
 const inScope = e => scope.value && e.project === scope.value.project &&
   e.kind === scope.value.kind && e.source_key === scope.value.key &&
   e.site === 'github' && origin(e)?.catalogRevision?.name === 'github-hybridteam'
+const tasksFor = event => event.tasks ?? event.localTasks ?? []
 const kind = key => ({
-  all: t('All activity', 'Todas as atividades'), linked: t('Linked to a run', 'Com execução'),
+  all: t('All activity', 'Todas as atividades'), tasks: t('With tasks', 'Com tarefas'),
+  linked: t('Linked to a run', 'Com execução'),
   issue: t('Issue', 'Issue'), commit: 'Commit', 'pull request': 'Pull request', 'merge request': 'Merge request',
 })[key] || key
 const phase = value => pt.value ? ({
   Clarifying: 'A esclarecer', AwaitingConfirmation: 'Em confirmação', Planned: 'Planejada',
   Blocked: 'Bloqueada', Running: 'Em execução', Succeeded: 'Concluída', Failed: 'Falhou', Processing: 'Atualizando',
-})[value] || value : value
+})[value] || value : value === 'AwaitingConfirmation' ? 'Awaiting confirmation' : value
+function taskLabel(event, task, index) {
+  const label = props.session.codexPilot ? t('Local task', 'Tarefa local') : t('Task', 'Tarefa')
+  const number = tasksFor(event).length > 1 ? ' ' + (index + 1) : ''
+  return label + number + ' · ' + phase(task.phase)
+}
+function revisionLabel(task) {
+  if (task.current !== true && task.current !== false) return t('Revision not recorded', 'Revisão não registrada')
+  if (task.binding === 'annotations')
+    return task.current ? t('Task declares the current revision', 'A tarefa indica a revisão atual')
+      : t('Task declares a different revision', 'A tarefa indica outra revisão')
+  return task.current ? t('Current import revision', 'Revisão atual da importação')
+    : t('Earlier import revision', 'Revisão anterior da importação')
+}
+function matchesFilter(event) {
+  if (filter.value === 'tasks') return tasksFor(event).length > 0
+  if (filter.value === 'linked') return event.refs.some(r => r.task)
+  return filter.value === 'all' || event.kind === filter.value
+}
 const filtered = computed(() => {
   const rows = activity.value.filter(e =>
     (!props.selected || props.selected === e.id) &&
-    (filter.value === 'all' || (filter.value === 'linked' ? e.refs.some(r => r.task) : e.kind === filter.value)) &&
+    matchesFilter(e) &&
     [e.title, e.connection_name, e.source_key, sourceProject(e)].join(' ').toLowerCase().includes(query.value.trim().toLowerCase()))
   if (scope.value) rows.sort((a, b) => Number(inScope(b)) - Number(inScope(a)))
   return rows
@@ -82,7 +103,7 @@ function draftFromReference() {
     <p v-if="error" class="cx-problem" role="alert">{{ message }}</p>
     <section v-if="scope && !selected" class="cx-sheet cx-scope">
       <h2>{{ t('Pilot selection', 'Seleção do piloto') }}</h2>
-      <p>{{ scope.project }} · {{ kind(scope.kind) }} {{ scope.key }}</p>
+      <p>{{ scope.project }} · {{ kind(scope.kind) }} {{ scope.kind === 'commit' ? scope.key.slice(0, 12) : scope.key }}</p>
       <p v-if="loaded && !activity.some(inScope)" class="cx-tip">{{ t('Sync the selected repository in ', 'Sincronize o repositório selecionado em ') }}
         <a href="#/connections">{{ t('Connections', 'Conexões') }}</a>.</p>
     </section>
@@ -108,7 +129,7 @@ function draftFromReference() {
       <label><Search :size="18" /><input v-model="query" type="search" :aria-label="t('Search activity', 'Buscar atividades')"
         :placeholder="t('Search activity', 'Buscar atividades')" /></label>
       <select v-model="filter" :aria-label="t('Activity filter', 'Filtrar atividades')">
-        <option v-for="f in ['all', 'linked', ...new Set(activity.map(e => e.kind))]" :key="f" :value="f">{{ kind(f) }}</option>
+        <option v-for="f in ['all', 'tasks', 'linked', ...new Set(activity.map(e => e.kind))]" :key="f" :value="f">{{ kind(f) }}</option>
       </select>
       <button class="btn" :aria-label="t('Refresh activity', 'Atualizar atividades')" :disabled="busy" @click="act(load)">
         <RefreshCw :size="17" :class="{ 'cx-spin': busy }" />
@@ -132,9 +153,17 @@ function draftFromReference() {
           </small>
           <h2>{{ e.title }}</h2>
           <small v-if="e.sourceEnabled === false">{{ t('Source paused', 'Origem pausada') }}</small>
-          <div v-for="(task, index) in e.localTasks" :key="task.name" class="run-link">
-            <a :href="taskLink(task.name)">{{ t('Local task', 'Tarefa local') }}{{ e.localTasks.length > 1 ? ' ' + (index + 1) : '' }} · {{ phase(task.phase) }} <ArrowRight :size="14" /></a>
-            <small v-if="!task.current">{{ t('Earlier import revision', 'Revisão anterior da importação') }}</small>
+          <div v-for="(task, index) in tasksFor(e)" :key="task.name" class="cx-activity-task">
+            <div>
+              <a :href="taskLink(task.name)" :aria-describedby="'revision-' + e.id + '-' + index">
+                {{ taskLabel(e, task, index) }} <ArrowRight :size="14" aria-hidden="true" />
+              </a>
+              <small :id="'revision-' + e.id + '-' + index">{{ revisionLabel(task) }}</small>
+            </div>
+            <a :href="historyLink(task.name)" :aria-describedby="'revision-' + e.id + '-' + index"
+              :aria-label="t('Task history', 'Histórico da tarefa') + (tasksFor(e).length > 1 ? ' ' + (index + 1) : '') + ' · ' + e.title">
+              <History :size="15" aria-hidden="true" /> {{ t('History', 'Histórico') }}
+            </a>
           </div>
           <div v-for="r in e.refs" :key="r.id" class="run-link">
             <template v-if="r.task">
