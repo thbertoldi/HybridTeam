@@ -10,9 +10,9 @@ npm --offline --prefix workspace/ui run build -- --outDir "$out/dist"
 HT_STUDIO_DIST="$out/dist" node --test workspace/lab/check-keyboard.cjs
 ```
 
-The test runs headless at 1280 and 390 pixels wide. It serves the compiled UI and synthetic GET responses inside an offline browser context. Unexpected requests, including writes, fail the test. No login or server is needed.
+The [keyboard test](check-keyboard.cjs) runs headless at 1280 and 390 pixels wide. It serves the compiled UI and synthetic GET responses inside an offline browser context. Unexpected requests, including writes, fail the test. No login or server is needed.
 
-## Later human session
+## Check the workflow with a reviewer
 
 Invite a developer unfamiliar with the cluster. Prepare a disposable training project with the same example tasks as the test. Give the participant edit access to their own tasks and read-only catalog access. Keep the session separate from live work.
 

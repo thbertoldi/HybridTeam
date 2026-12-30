@@ -68,7 +68,7 @@ Open the printed loopback URL and use the temporary account from the private fil
 
 1. **Task studio** lists the parallel work. Open either task and compare the original lines with the proposed changes.
 2. **Run checks** shows the original failure and candidate result. **Inputs** shows the file, commit and supplied skills. **Sources** shows the execution, plan and patch identifiers.
-3. **Agent catalog** shows component snapshots. **Usage metrics** shows reported tokens and elapsed times. Owner evaluation remains unset.
+3. **Catalog** shows component snapshots. **Usage metrics** shows reported tokens and elapsed times. Owner evaluation remains unset.
 
 For the two sample deliveries, [the browser walkthrough](../workspace/lab/rehearse-codex.cjs) takes the printed origin and login filename, optionally followed by a private screenshot directory. It needs the existing Rancher UI test dependencies and `CHROMIUM_EXECUTABLE_PATH`.
 

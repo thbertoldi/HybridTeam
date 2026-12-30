@@ -1,39 +1,41 @@
-# Clarify a HybridTeam task with Liz
+# Start a project task with Liz in Rancher
 
 In Rancher Prime, open **Ask Liz**, select **HybridTeam** in the agent picker and describe a software engineering task. Try “I need a migration guide for users of our search API.” Liz opens a draft and can read the project elicitor's question. Answer in the chat. Review the wording Liz proposes to record. Cancel to restate a reply or confirm to save it. Follow the **Task Studio** link and sign in with the same Rancher identity to review the brief, inspect or adapt the proposed executor and start the run.
 
 ```mermaid
 sequenceDiagram
+    accTitle: Open a project task through Liz
+    accDescr: Liz opens a task for the caller and relays the project question. The owner reviews the proposed reply, confirms the wording and opens the same task in Studio.
     actor Owner as Task owner
-    participant Liz as Liz in Rancher
-    participant Bridge as HybridTeam MCP bridge
-    participant Project as Project API and elicitor
-    participant Studio as Task Studio
+    participant Liz
+    participant Bridge as MCP bridge
+    participant Project as Project API
+    participant Studio
     Owner->>Liz: Describe the task
     Liz->>Bridge: Open a draft as the owner
     Bridge->>Project: Create an EngineeringTask
     Project-->>Bridge: Task UID
     Bridge-->>Liz: Draft and Studio link
-    Liz->>Bridge: Check the draft after elicitation
-    Bridge->>Project: Read the observed revision
+    Liz->>Bridge: Read the current draft
+    Bridge->>Project: Check the observed revision
     Project-->>Bridge: Pending question
     Bridge-->>Liz: Question and ID
-    Liz-->>Owner: Ask the project's question
+    Liz-->>Owner: Ask the project question
     Owner->>Liz: Supply the missing detail
-    Liz->>Bridge: Preview reply against the latest revision
+    Liz->>Bridge: Preview the reply
     Liz-->>Owner: Show the proposed wording
     Owner->>Liz: Confirm this wording
     Liz->>Bridge: Submit the reviewed reply
-    Bridge->>Project: Record the answer against the question
+    Bridge->>Project: Answer this question
     Owner->>Studio: Open the same task and review the brief
-    Studio->>Project: Read the task as the signed-in owner
+    Studio->>Project: Read as the owner
 ```
 
 ## Install for a project
 
-Install Rancher AI and its official UI extension on the management cluster. The published chat panel requires Rancher Prime. The lab uses Rancher AI 1.1.1. Choose a model that emits native tool calls and can carry their results across turns. Assign Rancher's **Liz (Rancher AI Assistant) User** role to the intended users. Each also needs their usual HybridTeam task access in the target project. [SUSE installation guide](https://documentation.suse.com/cloudnative/rancher-ai/latest/en/quick-start.html) · [Liz access and MCP configuration](https://documentation.suse.com/cloudnative/rancher-ai/latest/en/how-tos/how-to-admin.html) · [Official UI extension](https://github.com/rancher/rancher-ai-ui/blob/rancher-ai-ui-1.1.1/pkg/rancher-ai-ui/index.ts)
+Install Rancher AI and its official UI extension on the management cluster. The published chat panel requires Rancher Prime. The protocol and configuration references below target Rancher AI 1.1.1. Choose a model that emits native tool calls and can carry their results across turns. Assign Rancher's **Liz (Rancher AI Assistant) User** role to the intended users. Each also needs their usual HybridTeam task access in the target project. [SUSE installation guide](https://documentation.suse.com/cloudnative/rancher-ai/latest/en/quick-start.html) · [Liz access and MCP configuration](https://documentation.suse.com/cloudnative/rancher-ai/latest/en/how-tos/how-to-admin.html) · [Official UI extension](https://github.com/rancher/rancher-ai-ui/blob/rancher-ai-ui-1.1.1/pkg/rancher-ai-ui/index.ts)
 
-In `cattle-ai-agent-system`, provide a Kubernetes TLS Secret named `hybridteam-liz-serving-tls` for the bridge service DNS name `hybridteam-liz.cattle-ai-agent-system.svc`. Put its issuing CA certificate in key `ca.crt` of a separate Secret named `hybridteam-liz-serving-ca` for Liz. If Rancher uses a private CA, supply that CA in `hybridteam-liz-rancher-ca`. Choose a Rancher HTTPS hostname covered by its certificate, the downstream cluster ID and namespace, and a Studio origin reachable in a developer's browser. The workstation demo serves Studio on loopback. A shared Studio uses HTTPS.
+In `cattle-ai-agent-system`, provide a Kubernetes TLS Secret named `hybridteam-liz-serving-tls` for the bridge service DNS name `hybridteam-liz.cattle-ai-agent-system.svc`. Put its issuing CA certificate in key `ca.crt` of a separate Secret named `hybridteam-liz-serving-ca` for Liz. If Rancher uses a private CA, supply that CA in `hybridteam-liz-rancher-ca`. Choose a Rancher HTTPS hostname covered by its certificate, the downstream cluster ID and namespace, and a Studio origin reachable in a developer's browser. Use loopback for a local workstation and HTTPS for a shared Studio.
 
 ```sh
 helm upgrade --install hybridteam-liz charts/hybridteam-liz \
@@ -53,7 +55,7 @@ For a Rancher certificate issued by a public CA, omit `rancher.caSecret`. Keep t
 
 ### Workstation inference
 
-The Rancher AI release in this lab uses a dedicated Ollama endpoint on its Docker bridge, `http://172.20.0.1:11436`, with `qwen3:4b-instruct-2507-q4_K_M`. The service runs one request at a time. The model cache uses about 2.5 GB in the user's temporary runtime directory. On a cold start the service downloads the model again. Once installed in `~/.config/systemd/user/`, the optional unit starts and stops with `./lab/sandbox`. The separate project elicitor and executor use their existing model settings. [Workstation service](../../lab/hw26-liz-inference.service) · [Ollama model](https://ollama.com/library/qwen3:4b-instruct-2507-q4_K_M)
+The optional [workstation unit](../../lab/hw26-liz-inference.service) binds Ollama to the lab Docker bridge at `http://172.20.0.1:11436`. Verify the address and network access before using it. The unit serves one request at a time and downloads [Qwen3](https://ollama.com/library/qwen3:4b-instruct-2507-q4_K_M) into the user's runtime directory if missing. When installed in `~/.config/systemd/user/`, it starts and stops with `./lab/sandbox`. The project elicitor and executor have their [own model settings](../../docs/elicitation.md#choose-an-intake-model).
 
 ## What a successful handoff proves
 

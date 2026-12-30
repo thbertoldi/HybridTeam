@@ -13,7 +13,7 @@ python3 -B tools/evaluate_intake.py
 python3 -B -m unittest discover -s tests -p 'test_evaluate_intake*.py'
 ```
 
-Omit `--summary` on either suite for the full JSON report on stdout. Each task includes its request, target Case or abstention, rationale, input and draft digests, available revisions, offer, synthetic choices, confirmation receipts and changes relative to memory off. Use the task IDs below to inspect a failure. The report records hashes of the runner, fixtures, [Case proposals](examples/intake-cases.yaml), rendered controller and project inputs. The tests compare output across different Python hash seeds and check that the proposals stay unsigned.
+Omit `--summary` on either suite for the full JSON report on stdout. Each task includes its request, target Case or abstention, rationale, input and draft digests, available revisions, offer, synthetic choices, confirmation receipts and changes relative to memory off. Use the task IDs in the report to inspect a failure. The report records hashes of the runner, fixtures, [Case proposals](examples/intake-cases.yaml), rendered controller and project inputs. The tests compare output across different Python hash seeds and check that the proposals stay unsigned.
 
 ## Interpret the report
 

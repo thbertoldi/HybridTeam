@@ -2,7 +2,7 @@
 
 A developer can start with a request in their own words. If the task lacks a goal, source material or operating constraint, the elicitor asks for it. When the available information supports a draft, the developer can review the outcome, context and constraints alongside an editable acceptance check in Task Studio or **HybridTeam → Tasks** in Rancher.
 
-In the Orbit CLI demonstration, the owner supplied a flag rename, its JSON argument and permission to use the task text. The elicitor suggested checking that the note names both flags and the argument. The owner could ask for an example of each invocation before confirming. The initial suggestion stays in the task record. Confirming saves the owner’s wording and builds the plan. **Run in Substrate** starts execution as a separate action.
+For a [migration guide](product.md#clarify-the-request), supply the old and new syntax and the intended reader. If the elicitor suggests checking only the command names, ask for an example of each invocation with the same argument. The initial suggestion stays in the task record. Confirming saves the owner’s wording and builds the plan. Execution requires a separate decision.
 
 ## Inspect who clarified the task
 
@@ -53,12 +53,12 @@ workflow:
     digest: "<64 lowercase hexadecimal characters from /api/tags>"
 ```
 
-The chart adds a pinned Model entry and links it to the project’s elicitation profile. At intake the controller checks the enabled project catalog, the profile’s component versions and the model digest served by the endpoint before sending task text. The default uses the existing project Ollama binding. The lab’s separate intake endpoint uses a model served on the local machine. A corporate deployment must provision appropriate endpoint access, transport and data handling.
+The chart adds a pinned Model entry and links it to the project’s elicitation profile. At intake the controller checks the enabled project catalog, the profile’s component versions and the model digest served by the endpoint before sending task text. The default uses the existing project Ollama binding. Check that the endpoint is authorized to receive project material.
 
 An intake turn cites passages from the owner’s conversation. Explicitly labeled owner criteria take precedence. When only acceptance is missing and the initial response omits a suggestion, the elicitor requests one focused follow-up from the same model. The owner can also enter a criterion directly. Inspect `status.acceptanceProposal`, `status.elicitor` and the confirmed `spec.brief.acceptance` to distinguish the suggestion, the serving revision and the wording used to build the plan.
 
 ## Check the suggestions
 
-The [synthetic examples](examples/elicitation-trial.json) preserve four prompts, model digests and replies. Compare the suggested CLI flag check with the supplied names and argument. Check whether a request to review a guide becomes a request to write one, whether explicit owner criteria survive and whether an incomplete request leads to a question. These examples cannot establish the behavior of a different model, skill revision or deployment.
+Check whether the draft preserved the requested action. A request to review a guide should remain a review. Compare any suggested check with the supplied facts, confirm that explicit owner criteria survived and verify that an incomplete request led to a question.
 
 Run `python3 -B tests/test_elicitation.py` from the repository root for [controller checks](../tests/test_elicitation.py). Use the [offline Case comparison](intake-evaluation.md) to isolate the contribution of reviewed checks.

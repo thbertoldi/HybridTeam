@@ -18,4 +18,4 @@ The [fixture](../tests/test_draft_case.py) captures an unsigned draft from a syn
 | Fractional timeout | No offer or decision | Project catalog |
 | Migration guide | No offer or decision | Project catalog |
 
-The timeout shares a capability with the earlier delivery. The [planner](../charts/hybridteam-catalog/files/adaptation.py) now checks the same scope before using the pins, so the fractional exception keeps its catalog plan. The retry task selects the same executor and components with memory off. Count the changed check separately from the recorded pin match. These fixtures establish neither a configuration improvement nor a human quality judgment.
+The timeout shares a capability with the earlier delivery. The [planner](../charts/hybridteam-catalog/files/adaptation.py) checks the same scope before using the pins, so the fractional exception keeps its catalog plan. The retry task selects the same executor and components with memory off. Count the changed check separately from the recorded pin match. These fixtures establish neither a configuration improvement nor a human quality judgment.

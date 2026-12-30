@@ -38,7 +38,7 @@ export HT_STUDIO_DIST="$(mktemp -d)/dist"
 npm --offline --prefix workspace/ui run build -- --outDir "$HT_STUDIO_DIST"
 ```
 
-Open the completed task in **Task Studio → Supporting evidence → Add evidence → Import local lab result**. Choose a Studio scenario and expand **Collect this evidence locally**. Run the displayed command from the repository root. The target is a digest of the task and delivery binding. It contains no task text or credential and grants no access.
+Open the completed task in **Criterion attachments → Add evidence → Import local lab result**. Choose a Studio scenario and expand **Collect this evidence locally**. Run the displayed command from the repository root. The target is a digest of the task and delivery binding. It contains no task text or credential and grants no access.
 
 | Scope | What stays alive | When it ends |
 | --- | --- | --- |

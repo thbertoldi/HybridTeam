@@ -1,6 +1,6 @@
 # Review a delivery in Task Studio
 
-Choose **History** to [trace a criterion back to its source](task-history.md) or follow the task from intake through the owner’s decision.
+Choose **Task history** in managed Studio or **History** in the local pilot to [trace a criterion back to its source](task-history.md) or follow the task from intake through the owner’s decision.
 
 For the [local Codex pilot](studio-codex.md), open **Result**. A code task compares the original and proposed file on the same test. A document task offers its sources, the full text and, where available, a passage for the selected criterion. The task owner can request changes or accept the delivery. Project memory has a separate review in **Curation**.
 

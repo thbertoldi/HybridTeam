@@ -1,4 +1,4 @@
-"""Check the product guide's inline links, navigation and recorded metrics offline."""
+"""Check the product guides, linked illustrations and recorded metrics offline."""
 
 import re
 import sys
@@ -31,7 +31,15 @@ def check_links(root):
     if not start.is_file():
         yield "Missing README.md"
         return
-    guides = set((root / "docs").glob("*.md"))
+    docs = root / "docs"
+    guides = set(docs.rglob("*.md"))
+    illustrations = {
+        path
+        for folder in ("images", "diagrams")
+        for path in (docs / folder).rglob("*")
+        if path.suffix.lower() in {".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif"}
+        and path.is_file()
+    }
     pending = [start]
     seen = set()
     while pending:
@@ -56,11 +64,14 @@ def check_links(root):
                     and fragment not in anchors(target)
                 ):
                     yield f"{location} missing heading {link}"
-                if target in guides:
+                illustrations.discard(target)
+                if target.suffix == ".md" and target.is_file():
                     pending.append(target)
 
     for guide in sorted(guides - seen):
         yield f"{guide.relative_to(root)} is unreachable from README.md"
+    for path in sorted(illustrations):
+        yield f"{path.relative_to(root)} has no link from a reachable guide"
 
 
 def check_metrics(root):

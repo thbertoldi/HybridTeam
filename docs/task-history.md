@@ -2,7 +2,7 @@
 
 Start with the question you need to answer.
 
-- **What supports this criterion?** On a completed local pilot task, choose **Trace this criterion** beside the result. In a managed project, open the task, choose **History** and select **Evidence**. Pick another criterion to compare the supporting material without leaving the step.
+- **What supports this criterion?** On a completed local pilot task, choose **Trace this criterion** beside the result. In a managed project, open the task, choose **Task history** and select **Evidence**. Pick another criterion to compare the supporting material without leaving the step.
 - **What happened to an imported issue?** Open **Activity → With tasks** and follow **History** on the task. A reference to a run in an issue body has a different meaning. **Linked to a run** searches those references.
 - **Why should I trust a proposed lesson?** In local **Curation**, choose **Trace evidence** on a delivery or a saved revision with a source. Review the task before deciding whether the lesson applies elsewhere.
 

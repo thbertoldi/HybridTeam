@@ -34,6 +34,27 @@ class ProductDocsTest(unittest.TestCase):
     def test_linked_guide_with_examples_and_cycle(self):
         self.assertEqual(check_docs.check(self.fixture()), [])
 
+    def test_workspace_links_and_illustrations(self):
+        root = self.fixture()
+        workspace = root / "workspace/README.md"
+        (root / "README.md").write_text(
+            "[Guide](docs/guide.md) [Studio](workspace/README.md)\n"
+        )
+        workspace.write_text(
+            "[Install](../docs/guide.md#missing) ![Screen](../docs/images/ui.png)\n"
+        )
+        (root / "docs/images").mkdir()
+        (root / "docs/images/ui.png").touch()
+        (root / "docs/diagrams").mkdir()
+        (root / "docs/diagrams/old.svg").touch()
+        self.assertCountEqual(
+            check_docs.check(root),
+            [
+                "workspace/README.md:1 missing heading ../docs/guide.md#missing",
+                "docs/diagrams/old.svg has no link from a reachable guide",
+            ],
+        )
+
     def test_missing_link_anchor_and_orphan(self):
         root = self.fixture()
         (root / "docs/guide.md").write_text("[Image](old.png) [Usage](usage.md#old)\n")

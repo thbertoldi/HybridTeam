@@ -1,37 +1,39 @@
 # Evidence Runner for Studio
 
-A developer asks for a guide to handling a stale issue. The engineering agent writes the guide. A reviewer still needs to see what someone editing a real draft would experience. The Evidence Runner exercises the named Studio build with a synthetic issue and attaches observations to the corresponding criteria. Compare the wording in **Delivery** against the screenshots and HTTP observations in **Supporting evidence**.
+A developer asks for a guide to handling a stale issue. The engineering agent writes the guide. A reviewer still needs to see what someone editing a real draft would experience. The Evidence Runner exercises the named Studio build with a synthetic issue and attaches observations to the corresponding criteria. Compare the wording in **Result** against the screenshots and HTTP observations in **Criterion attachments**.
 
 ## Who does what
 
 ```mermaid
 sequenceDiagram
-  participant O as Task owner and lab operator
-  participant T as EngineeringTask
-  participant A as kagent on Substrate
+  accTitle: Collect evidence for a managed task
+  accDescr: A lab operator authorizes fixed checks. The runner checks the completed task, verifies each Job and its cleanup, then records the observations for the owner's review.
+  actor O as Owner and operator
+  participant T as Project task
   participant R as Evidence Runner
-  participant J as Temporary Kubernetes Job
+  participant J as Lab Job
   participant S as Studio
-  O->>R: Authorize task UID, plan, checks, Studio commit, build and image
-  R->>R: Rebuild the committed Studio snapshot offline
+  O->>R: Authorize inputs and checks
+  R->>R: Rebuild Studio offline
   O->>T: Run the confirmed plan
-  T->>A: Dispatch through the workflow controller
-  A-->>T: Delivery and execution receipt
-  R->>T: Read current task and check receipt against plan
+  R->>T: Read the completed task
+  T-->>R: Delivery and execution receipt
+  R->>R: Verify receipt against plan
   loop Each authorized criterion
-    R->>J: Start a fixed exercise with a fresh namespace
-    J-->>R: Packaged revision, build, entrypoint hash and capture
-    R->>R: Compare with the rebuild and verify the Pod image
-    R->>J: Verify ownership, remove namespace and confirm absence
+    R->>J: Run in a fresh namespace
+    J-->>R: Build identity and captures
+    R->>R: Verify build and Pod image
+    R->>J: Check ownership and clean up
+    R->>R: Confirm namespace is gone
   end
-  R->>S: Stage validated results in the local evidence store
-  R->>T: Publish references in one conditional metadata update
-  S-->>O: Compare the delivery and observations
+  R->>S: Stage validated observations
+  R->>T: Conditionally publish references
+  S-->>O: Show delivery and observations
 ```
 
 A skill can suggest a check. The operator chooses which checks are allowed. The agent cannot start a Job, select a URL, replace the image, submit a command or authorize its own work. The runner treats the reply as data. A task using the existing test design or documentation skills can use the runner without the [optional planning skill](evidence-lab.md).
 
-This implementation is a single-use operator process in the dedicated workstation lab. It watches a specific planned, running or completed task. A failed agent turn or an input request stops collection. Only an unevaluated, successfully completed, tool-free engineering run whose plan and runtime agree can be collected. The human decides whether to accept the work. Studio keeps the assessment bound to its evidence revision.
+The runner is a single-use operator process in the dedicated workstation lab. It watches a specific planned, running or completed task. A failed agent turn or an input request stops collection. Only an unevaluated, successfully completed, tool-free engineering run whose plan and runtime agree can be collected. The human decides whether to accept the work. Studio keeps the assessment bound to its evidence revision.
 
 ## Exercise and limits
 
@@ -48,7 +50,7 @@ The Job receives an opaque target digest, build, criterion, scenario and trial I
 
 ## Reproduce locally
 
-Use the dedicated Linux x86_64 lab. The operator needs the existing project workspace, its private environment, the dedicated kind kubeconfig and permission to read the task, patch its metadata and run [temporary Jobs](temporary-environments.md). The current Kubernetes identity must match the task owner. The browser never receives Kubernetes credentials. The prototype uses the lab operator's existing privileges.
+Use the dedicated Linux x86_64 lab. The operator needs the existing project workspace, its private environment, the dedicated kind kubeconfig and permission to read the task, patch its metadata and run [temporary Jobs](temporary-environments.md). The current Kubernetes identity must match the task owner. The browser never receives Kubernetes credentials. The runner uses the lab operator's existing privileges.
 
 ### Prepare the local image
 

@@ -4,7 +4,7 @@
 
 For a new skill, start with an [engineering template](engineering-skills.md) for SUSE Observability, OpenTelemetry, OBS or IBS. Read its limits, edit the draft and choose when to submit it for review.
 
-In **Task Studio → Agent catalog**, select **Skill** and open an entry. **Skill instructions** shows the text the executor receives when that revision is selected. The project stores the active record as a namespaced Kubernetes `CatalogEntry` with category `Skill`. Its `spec.settings.instructions` contains the instructions, `spec.capabilities` describes what they support, and `spec.version` identifies the catalog version. The Blueprint installs initial entries from Helm. Registrations made in the Studio are persisted through the project API. [Catalog schema](../charts/hybridteam-catalog/crds/catalogentries.yaml) · [Shipped entries](../charts/hybridteam-catalog/templates/project-components.yaml)
+In **Catalog**, select **Skill** and open an entry. **Skill instructions** shows the text the executor receives when that revision is selected. The project stores the active record as a namespaced Kubernetes `CatalogEntry` with category `Skill`. Its `spec.settings.instructions` contains the instructions, `spec.capabilities` describes what they support, and `spec.version` identifies the catalog version. The Blueprint installs initial entries from Helm. Registrations made in the Studio are persisted through the project API. [Catalog schema](../charts/hybridteam-catalog/crds/catalogentries.yaml) · [Shipped entries](../charts/hybridteam-catalog/templates/project-components.yaml)
 
 For a `Skill`, `spec.settings.instructions` and `spec.settings.guidance` each accept up to 262,144 UTF-8 bytes inline. The API rejects longer values. Other settings retain the 4,096-character limit. The [execution adapter](../charts/hybridteam-catalog/files/run_substrate.py) preserves the exact instructions, including indentation and final newlines, in the prompt and its record of the skill. The combined prompt must still fit the [runtime and model limits](architecture.md#delivery-checks-for-general-engineering-work).
 
@@ -14,7 +14,7 @@ For a profile that always prepares verification steps, pin a reviewed skill with
 
 ## Inspect one build result
 
-In a project with the [public OBS pilot](obs-studio.md) enabled, open the reviewed Tool under **Agent catalog**. **Preview OBS read** shows the package, source revision, repository, architecture and destination. **Read build history** checks the project identity and [operation grant](operation-grants.md) again. The read returns a matching historical job or explains why it could not verify one. It does not start a build or confer any permission on an agent.
+In a project with the [public OBS pilot](obs-studio.md) enabled, open the reviewed Tool under **Catalog**. **Preview OBS read** shows the package, source revision, repository, architecture and destination. **Read build history** checks the project identity and [operation grant](operation-grants.md) again. The read returns a matching historical job or explains why it could not verify one. It does not start a build or confer any permission on an agent.
 
 ## Trace a selected tool
 
@@ -34,11 +34,11 @@ When organizational memory is enabled, an approved Case can offer a baseline by 
 
 ## File-based sharing
 
-Before sharing a configuration, check [what transfers between projects](../knowledge/agent-configurations.md#what-transfers-between-projects) and the [interfaces the receiving project needs to bind](../knowledge/integration-contracts.md).
+Share the versioned agent definition and skill instructions. The receiving project must check the task fit, provide its own model and harness and review any catalog registration. Credentials, tool grants and Case approvals stay with the originating project.
 
 Store each package at `catalog/<name>/<version>/package.yaml`. The [manifest schema](../schemas/agent-package-v1alpha1.json) defines the owner, stage, task types, agent definition and skills. Each asset has a SHA-256 digest.
 
-The file-package CLI uses PyYAML and jsonschema. Point it at a directory containing your own packages. A clean checkout ships the project components as Helm manifests. With the default empty package directory, `verify` reports `0 packages`. To inspect the installed catalog, use **Agent catalog** in the Studio or query `catalogentries.hybridteam.local` in the project namespace. [Preview the shipped components locally](../README.md#try-it)
+The file-package CLI uses PyYAML and jsonschema. Point it at a directory containing your own packages. A clean checkout ships the project components as Helm manifests. With the default empty package directory, `verify` reports `0 packages`. To inspect the installed catalog, use **Catalog** in the Studio or query `catalogentries.hybridteam.local` in the project namespace. [Preview the shipped components locally](../README.md#try-it)
 
 ```sh
 uv run tools/catalog.py --catalog "$PACKAGE_DIRECTORY" list
@@ -46,7 +46,7 @@ uv run tools/catalog.py --catalog "$PACKAGE_DIRECTORY" verify
 uv run tools/catalog.py --catalog "$PACKAGE_DIRECTORY" render-kagent NAME@VERSION --namespace PROJECT --model-config MODEL --harness HARNESS
 ```
 
-The renderer outputs an AgentTemplate and an Agent. Model credentials stay in the target cluster. A package's stage is metadata. Kubernetes roles govern the catalog entry and its approval.
+The [renderer](../tools/catalog.py) supports Agent Spec `25.4.1` with the `team-model` component reference and an empty tool list. It appends the skill bodies to the system prompt and emits a kagent `AgentTemplate` and `Agent` using the supplied model configuration and harness names. It neither deploys the resources nor registers a catalog entry. A package stage confers no project approval.
 
 ## Install the catalog and upgrade its schema
 

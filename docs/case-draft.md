@@ -10,8 +10,6 @@ Open **When may this Case influence agent selection?** to supply required phrase
 
 The preview requires task list and read access and permission to create catalog entries. The Studio reads the task again through Rancher with the current account. It checks the project, UID and resource version before building the proposal. A stale selection must be reviewed again. The API never writes the proposal to Kubernetes. The account and run must meet the conditions below.
 
-![A synthetic task and the unsigned Case preview](images/studio-case-draft.png)
-
 ## From a trusted local export
 
 The [command-line tool](../tools/draft_case.py) uses the same checks on one exported EngineeringTask JSON file. It runs offline with the Python 3 standard library.

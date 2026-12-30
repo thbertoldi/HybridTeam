@@ -46,7 +46,7 @@ Inspect `groups` by language, family and request kind, `latency` by reader count
 
 The [task file](../workspace/lab/retrieval/delivery.json) fixes the source revision, three briefs, profile, vector cutoff and order. The [runner](../workspace/lab/retrieval/delivery.py) compares no reference, local lookup and vector lookup for each task. It selects the first match for this experiment. In Studio the operator controls selection. The reference adds context and grants no additional authority.
 
-Check [elapsed seconds](../workspace/lab/retrieval/checks/duration.py), [cached inputs](../workspace/lab/retrieval/checks/cache.py) and [read attribution](../workspace/lab/retrieval/checks/read.py) against the original and candidate. [Sample results](examples/delivery-trial.tsv) include the prompt and patch digests. Passing the checks in isolation leaves the integration of overlapping patches and human acceptance unresolved.
+Check [elapsed seconds](../workspace/lab/retrieval/checks/duration.py), [cached inputs](../workspace/lab/retrieval/checks/cache.py) and [read attribution](../workspace/lab/retrieval/checks/read.py) against the original and candidate. Use the prompt and patch digests in your own receipts to compare trials. Passing the checks in isolation leaves the integration of overlapping patches and human acceptance unresolved.
 
 Use the setup above through the two public model downloads. The default command prepares a plan without invoking Codex.
 

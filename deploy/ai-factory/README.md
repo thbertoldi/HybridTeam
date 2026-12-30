@@ -1,6 +1,6 @@
-# Install HybridTeam with SUSE AI Factory
+# Install Clear to Humans with SUSE AI Factory
 
-HybridTeam 0.3.9 installs the task workflow and catalog on a cluster with a running Substrate 1.0.0, kagent 1.0.1 and a configured model. A Rancher management cluster hosts the Factory and the extension. The selected target cluster hosts the application.
+The HybridTeam 0.3.9 Blueprint installs the task workflow and catalog on a cluster with a running Substrate 1.0.0, kagent 1.0.1 and a configured model. A Rancher management cluster hosts the Factory and the extension. The selected target cluster hosts the application.
 
 The current catalog (0.3.9), Rancher extension (0.2.4) and optional [Liz bridge](../../charts/hybridteam-liz/README.md) (0.1.1) charts update their default container images. The Blueprint installs only the catalog. Upgrade the extension and any Liz installation separately. Review existing `workflow.image` overrides for the catalog and `image` overrides for Rancher and Liz. An override can keep a previous image in use.
 
@@ -33,11 +33,11 @@ The current catalog (0.3.9), Rancher extension (0.2.4) and optional [Liz bridge]
 
 4. In Rancher, open **SUSE AI Factory → Blueprints**, choose the **HybridTeam** catalog, select **HybridTeam v0.3.9** and click **Install**. In the wizard, enter the instance name, choose **Fleet Bundle** and the downstream cluster. In **Configuration**, review `hybridteam-catalog` and its workflow values. Review the target and submit. The catalog release installs in `hybridteam-system`.
 
-5. Open **SUSE AI Factory → Workloads** and inspect the workload's component and target status. On the target, enter **Cluster Explorer → HybridTeam** and choose the project namespace. [Task demonstration](../../lab/README.md#final-hack-week-demonstration)
+5. Open **SUSE AI Factory → Workloads** and inspect the workload's component and target status. On the target, enter **Cluster Explorer → HybridTeam** and choose the project namespace. [Review a managed task](../../docs/product.md) · [Check the CI fixture](../../lab/README.md#compare-two-ci-report-sources)
 
-To select a different Ollama model for task elicitation, set the project model name, manifest digest and endpoint in the workflow values. [Intake configuration and lab results](../../docs/elicitation.md)
+To select a different Ollama model for task elicitation, set the project model name, manifest digest and endpoint in the workflow values. [Intake configuration](../../docs/elicitation.md#choose-an-intake-model)
 
-The equivalent [AIWorkload example](aiworkloads/hybridteam-project.yaml) uses the default `local` target. Set `spec.targetClusters` to the Rancher cluster ID to install on a downstream cluster. In the lab, Fleet upgrades the `hybridteam-catalog` Helm release in place while the existing model and execution services continue serving their own releases.
+The equivalent [AIWorkload example](aiworkloads/hybridteam-project.yaml) uses the default `local` target. Set `spec.targetClusters` to the Rancher cluster ID to install on a downstream cluster. The `hybridteam-catalog` Helm release is separate from the model and execution services.
 
 ## Migrate an existing project
 

@@ -1,4 +1,4 @@
-# Where HybridTeam remembers project work
+# Curate and reuse project experience
 
 A completed run can teach the next developer how to reproduce a defect. An owner can inspect a proposal before assessing the delivery. Reuse of a derived reference requires both acceptance of the delivery and approval of that revision. The developer starting the next task can see the reason for a suggestion before deciding whether to include it.
 
@@ -18,28 +18,22 @@ The two stores have separate approval boundaries. A local review cannot publish 
 
 ```mermaid
 flowchart TD
-    A["Code or document delivery"] --> B["Verify receipt and evidence"]
-    B --> C["Optional skill or knowledge proposal"]
-    C --> D[("SQLite · pilot_notes")]
-    M["Manual draft with citation"] --> D
-    E["Owner accepts exact delivery evidence"] -->|required for derived items| F["Review one revision"]
-    D --> F
-    F --> G[("SQLite · pilot_reviews")]
-    D --> H["Check published digest, approval and source"]
-    G -->|Approve or withdraw| V[("SQLite · pilot_publications")]
-    V --> H
-    G --> H
-    H --> I["Eligible references"]
-    J["Request or desired outcome"] --> K["Find matches"]
-    I --> K
-    K --> L["Show reason and limits"]
-    L --> P{"Developer chooses"}
-    P -->|One revision| R["Pin excerpt and verify again"]
-    P -->|None| S["Plan without a reference"]
-    R --> T["Confirmed plan"]
-    S --> T
-    T -->|separate run allowance| U["Codex and applicable checks"]
-    U --> A
+  accTitle: Local review and reuse
+  accDescr: A verified delivery may produce a draft before the owner decides. Reuse of a derived draft requires the owner's acceptance of that evidence and approval of the revision. The operator chooses whether to include an eligible reference.
+  Delivery["Verified delivery"] --> Draft["Propose a skill or finding"]
+  Delivery --> Accepted["Owner accepts the evidence"]
+  Draft --> Review["Decide on local reuse"]
+  Accepted -->|required for derived items| Review
+  Manual["Manual draft with a citation"] --> Review
+  Review -->|approve| Published["Publish one local revision"]
+  Published --> Eligible["Check revision, approval and source"]
+  Published -->|withdraw| Unavailable["Remove from eligible references"]
+  Request["New request"] --> Search["Find applicable references"]
+  Eligible --> Search
+  Search --> Choose{"Operator's choice"}
+  Choose -->|one| Pin["Pin the excerpt and recheck it"]
+  Choose -->|none| Plan["Review the task plan"]
+  Pin --> Plan
 ```
 
 ### Storage and trust

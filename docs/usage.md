@@ -10,7 +10,7 @@ Open **Project → Usage metrics** in Task Studio. Select a model or a tool to s
 
 **Owner evaluation** separates a run's technical state from the person's verdict. Select **Accepted**, **Needs work** or **No verdict** to inspect those runs. A missing or stale assessment counts as **No verdict**. Use **Clear filters** to return to all runs.
 
-**Token coverage** counts a run as complete when the executor reports both input and output, including zero. Select **Review incomplete runs** when available to investigate missing counts. API labels identify bindings. They do not establish which company hosted a model or how much it charged. **Raw Prometheus** opens the aggregate export.
+**Token coverage** counts a run as complete when the executor reports both input and output, including zero. Select **Incomplete** in the coverage filter to investigate missing counts. API labels identify bindings. They do not establish which company hosted a model or how much it charged. **Raw Prometheus** opens the aggregate export.
 
 The [Studio browser checks](../workspace/lab/check-usage.cjs) exercise the filters and links to tasks with synthetic receipts.
 
@@ -63,7 +63,7 @@ The export applies the same provider and model checks as `/api/usage`. An endpoi
 
 | Metric | What it measures |
 | --- | --- |
-| `hybridteam_recorded_model_tokens{provider,model,direction}` | Reported executor input and output tokens, including valid zero counts. `provider` is the kagent provider binding. In the lab, both Ollama and the OpenAI-compatible binding reach the same local model. |
+| `hybridteam_recorded_model_tokens{provider,model,direction}` | Reported executor input and output tokens, including valid zero counts. `provider` is the kagent provider binding. Native Ollama and OpenAI-compatible bindings can reach the same model. |
 | `hybridteam_recorded_cached_input_tokens{provider,model}` | Cached tokens already counted as inputs. Only pairs with a valid observation produce a sample. |
 | `hybridteam_observed_tool_calls{tool}` | Tool-call events in recorded executor sessions. A tool that was available but never called produces no sample. An event records an invocation. Inspect the receipt for its outcome. |
 | `hybridteam_run_receipts{usage}` | How many retained receipts report both token directions (`complete`), one (`partial`) or neither (`unreported`). Runs that consumed tokens and then failed still contribute if a receipt exists. |
@@ -83,7 +83,7 @@ kubectl -n "$PROJECT_NAMESPACE" get engineeringtasks.hybridteam.local -o json \
   | python3 workspace/hybridteam_workspace/metrics.py
 ```
 
-For a scheduled textfile collection, check the exit status of both commands and write the successful snapshot to a temporary file in the collector directory before renaming it to a `.prom` file. An empty series and a failed collection have different meanings. No scrape job is installed by the Blueprint today. [Prometheus text exposition](https://prometheus.io/docs/instrumenting/exposition_formats/) · [Node exporter textfile collection](https://github.com/prometheus/node_exporter#textfile-collector)
+For a scheduled textfile collection, check the exit status of both commands and write the successful snapshot to a temporary file in the collector directory before renaming it to a `.prom` file. An empty series and a failed collection have different meanings. The Blueprint installs no scrape job. [Prometheus text exposition](https://prometheus.io/docs/instrumenting/exposition_formats/) · [Node exporter textfile collection](https://github.com/prometheus/node_exporter#textfile-collector)
 
 ## Check a delivery against its brief
 

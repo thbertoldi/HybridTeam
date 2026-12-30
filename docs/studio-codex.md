@@ -75,7 +75,7 @@ PYTHONPATH="$work/extra" workspace/.venv/bin/python -B workspace/lab/codex_pilot
 Open the printed `127.0.0.6` URL on the same machine. The temporary credentials are in `$work/state/operator.json`. The directory must be private, external to the repository and separate from the web build. Keep the state private. It includes GitHub text, task history, code changes and local assessments. Stopping the service removes the login file. A restart with the same state invalidates prior sessions and generates a new login.
 
 1. In **Connections**, choose **GitHub** and the configured project, name the connection, save it and start synchronization. This uses public GitHub reads.
-2. Select **Open activity → Draft task** on the configured item. For the example, enter “Extend HybridTeam usage metrics to show token consumption by delivery outcome.” Select **Start a task**.
+2. Select **Open activity → Draft task** on the configured item. For the example, enter “Show token consumption by delivery outcome in project usage metrics.” Select **Start a task**.
 3. Answer the question with “Add a Prometheus gauge for model input and output associated with the current owner verdict, including unassessed work.” Review the proposed context, constraints and acceptance check. For this example, keep the single criterion from the scope. Select **Confirm brief & plan**.
 4. Inspect **Code change plan** and **Agent configuration**. The operator selects the source revision, file, check, profile, model and two skill revisions. The browser can change the request and brief. Editing the brief requires rebuilding the configuration.
 5. Follow **Imported activity** back to the source and **Local task** to return. A local task link records Studio provenance separately from run identifiers in GitHub text.
@@ -86,7 +86,7 @@ With `--lessons`, open **Curation**. The **Library** shows approved local revisi
 
 | What you want to preserve | Where to start | Review and reuse |
 | --- | --- | --- |
-| A repeatable method | **Skill** or **Adapt a copy** on a profile skill | Describe the trigger, instructions, limits and source. Preview and download `SKILL.md` or an unsigned, disabled `CatalogEntry` for [project review](catalog.md#read-a-skill-and-trace-its-use). |
+| A repeatable method | **Skill** or **Profile skills → Make a copy** | Describe the trigger, instructions, limits and source. Preview and download `SKILL.md` or an unsigned, disabled `CatalogEntry` for [project review](catalog.md#read-a-skill-and-trace-its-use). |
 | A project fact and its limits | **Knowledge** | Record the audience, verified fact, counterexample and source revision. Download the Markdown note. The project must still select an authorized source, publish the reviewed content and configure its access. |
 | A code change and its outcome | **Curation → Deliveries** | Assess the exact evidence on the task. With acceptance and opt-in, [prepare a Case draft](codex-lesson.md). Reuse requires approval of the stored revision. |
 
