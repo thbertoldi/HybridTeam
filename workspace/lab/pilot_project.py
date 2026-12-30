@@ -36,7 +36,7 @@ from lab.codex_review import (
 from lab.pilot_evidence import EvidenceTransaction, same_execution, verified_execution
 from lab.pilot_sources import REPO, SCOPE, PilotSources
 
-from lab import pilot_elicitation, pilot_learning, pilot_memory, pilot_sources
+from lab import pilot_elicitation, pilot_learning, pilot_memory, pilot_opinion, pilot_sources
 
 SITE = pilot_sources.SITE
 QUESTION = "What should change in the project as a result of this activity?"
@@ -76,7 +76,7 @@ def scope_from(path, *, documents=False):
         "acceptance",
     }
     if (
-        set(scope) != expected
+        set(scope) not in (expected, expected | {'delivery'})
         or scope["project"] != REPO
         or scope["kind"] not in ("issue", "commit")
         or not re.fullmatch(r"[0-9a-f]{40}", scope["baseCommit"])
@@ -121,13 +121,13 @@ class PilotProject(CodexProject):
         self.entries = catalog({"profile": template.task})
         self.entries[worker.AGENT]["spec"].update(
             displayName="Codex patch author",
-            description="Propose edits to one supplied Python file. The operator checks the patch in isolation.",
+            description="Propose a change within the supplied Python modules. The operator checks it in isolation.",
             capabilities=template.task["status"]["plan"]["requiredCapabilities"],
         )
         self.requirements = {
             **template.task["spec"]["requirements"],
             "preferredAgent": worker.AGENT,
-            "requiredSkills": list(worker.SKILLS),
+            "requiredSkills": list(self.scope["skills"]),
         }
 
     def login(self, username, password):
@@ -147,6 +147,7 @@ class PilotProject(CodexProject):
             )
             self.entries.update(entries)
         self.store = store
+        self.opinion = pilot_opinion.install(self)
         self.elicitor = pilot_elicitation.install(self)
         self.sources = PilotSources(self, self.transport)
         if self.has_code:
@@ -246,10 +247,12 @@ class PilotProject(CodexProject):
             "publicForges": self.sources.is_public_forge("public-github"),
             "documentTasks": self.documents,
             "localMemory": self.memory,
+            "codexOpinion": {**self.opinion, "scope": self.grant} if self.opinion else None,
             "codexLearning": self.memory and self.learning,
             "caseExport": self.memory and self.has_code,
             "memorySuggestions": self.memory,
             "codexRunEnabled": available,
+            "codexDelivery": self.scope.get("delivery") is not None,
             "codexScope": {key: self.scope[key] for key in ("project", "kind", "key")} if self.has_code else None,
         }
 
@@ -277,7 +280,9 @@ class PilotProject(CodexProject):
         row = {k: self.scope[k] for k in ("name", "file", "test")}
         config = {k: self.scope[k] for k in ("agent", "model", "effort", "skills")}
         config["tasks"] = [{**row, "request": request, "brief": brief}]
-        return worker.prepare(config, self.scope["baseCommit"], worker.CLI_VERSION)[row["name"]]
+        options = ({"delivery": self.scope["delivery"], "check_criteria": self.scope["acceptance"]}
+                   if "delivery" in self.scope else {})
+        return worker.prepare(config, self.scope["baseCommit"], worker.CLI_VERSION, **options)[row["name"]]
 
     def source(self, db, task, *, historical=False):
         require(self.has_code, "Imported code tasks are disabled.", 403)
@@ -348,7 +353,7 @@ class PilotProject(CodexProject):
         if portuguese(spec["request"]):
             question = ("Quem vai usar o resultado e o que deve conseguir fazer com ele?" if direct
                         else "O que precisa mudar no projeto a partir dessa atividade?")
-        require(direct or len(spec["request"]) <= 1500, "Shorten the request to 1,500 characters.", 422)
+        require(direct or self.scope.get("delivery") or len(spec["request"]) <= 1500, "Shorten the request to 1,500 characters.", 422)
         with self.store.db(write=True) as db:
             require(
                 not db.execute("SELECT 1 FROM pilot_tasks WHERE name=?", (meta["name"],)).fetchone(),
@@ -400,19 +405,19 @@ class PilotProject(CodexProject):
                     task = self.read(db, name)
                     annotations = task["metadata"].get("annotations") or {}
                     if phase(task) == "Succeeded" or ATTACHMENTS in annotations or REVIEWED in annotations:
-                        self.verify_delivery(db, task)
+                        self.verify_delivery(db, task, history=True)
                 return task
             if method == "PATCH" and patch:
                 return self.update(name, data)
         raise HTTPException(403, "Operation outside the local pilot.")
 
-    def verify_delivery(self, db, task):
+    def verify_delivery(self, db, task, *, history=False):
         name = task["metadata"]["name"]
         folder = self.batch / name
         try:
             if not re.fullmatch(r"studio-[a-f0-9-]{36}", name) or folder.is_symlink():
                 raise ValueError
-            execution, receipt = verified_execution(task, db)
+            execution, receipt = verified_execution(task, db, self.store.artifacts, history=history)
             status = execution["status"]
             require(
                 db.execute(
@@ -457,7 +462,7 @@ class PilotProject(CodexProject):
             job = self.prepare(spec["request"], spec["brief"])
         except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
             raise HTTPException(
-                409, "Check the scoped file, test and the single-line acceptance criterion."
+                409, "Check the scoped modules, test and acceptance criteria."
             ) from exc
         plan = job.task["status"]["plan"]
         ref = pilot_memory.reference(self, db, spec.get("referenceDigest"))
@@ -482,6 +487,8 @@ class PilotProject(CodexProject):
         return job
 
     def register_elicitation(self, app, reader):
+        if self.opinion:
+            pilot_opinion.register(app, self, reader)
         if self.elicitor:
             pilot_elicitation.register(app, self, reader)
 
@@ -499,7 +506,8 @@ class PilotProject(CodexProject):
         if fields.get("action") == "elicit" and p == "Clarifying":
             answer = fields["answers"][-1]["answer"]
             direct = is_document(task)
-            require(len(answer) <= (3000 if direct else 1500), "Shorten the requested outcome.", 422)
+            require((not direct and self.scope.get("delivery")) or len(answer) <= (3000 if direct else 1500),
+                    "Shorten the requested outcome.", 422)
             status["dialogue"].append({"role": "user", "text": answer})
             status.update(
                 phase="AwaitingConfirmation",
@@ -556,7 +564,7 @@ class PilotProject(CodexProject):
                 "An active local operator session is required.",
                 403,
             )
-            uid = stage_evidence(task, EvidenceTransaction(db), user["owner"], body)
+            uid = stage_evidence(task, EvidenceTransaction(db, self.store.artifacts), user["owner"], body)
             task["metadata"]["annotations"][ATTACHMENTS] = ",".join([*references(task), uid])
             self.verify_delivery(db, task)
             self.write(db, task)
@@ -597,6 +605,7 @@ class PilotProject(CodexProject):
         old = deepcopy(status["plan"])
         with self.store.db() as db:
             job = self.compose(task, self.origin(db, task), db)
+        require(status["plan"].get("ready"), "This regression profile requires a linked check. Review the plan.")
         require(status["plan"] == old and old.get("scopeSha256") == grant,
                 "The plan inputs changed. Rebuild the plan before dispatch.")
         try:
@@ -605,8 +614,8 @@ class PilotProject(CodexProject):
             ).strip()
             require(version == worker.CLI_VERSION, "The installed Codex CLI changed.")
             require(
-                direct or not worker.regression(self.scope["file"], job.source, job.test),
-                "The original file already passes this check.",
+                direct or worker.reproduces(job),
+                "The original already passes all checks.",
             )
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             raise HTTPException(409, "Cannot validate the local executor or original regression.") from exc

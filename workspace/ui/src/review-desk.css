@@ -187,3 +187,8 @@
 .review-desk button.criterion-trace{font-size:.92rem;min-height:42px;color:var(--accent);margin-top:4px;padding-inline:4px;text-align:left}
 .review-desk .desk-file{flex-wrap:wrap}
 @container (max-width:560px){.review-desk .desk-tabs button:last-child{grid-column:span 2}}
+
+.review-desk .desk-file {flex-wrap:wrap}
+.review-desk .desk-file select {padding:6px 10px;max-width:100%;width:auto;font-size:.89rem;border-radius:9px}
+.desk-view:has(.decision-flow) {min-height:min(430px,72svh)}
+.review-desk button.criterion-priority:not(.icon,.btn) {margin-top:10px;background:var(--warning-soft);color:var(--warning);font-size:.9rem}

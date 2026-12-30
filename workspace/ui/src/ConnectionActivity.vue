@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { ArrowUpRight, ArrowRight, Cable, GitCommitHorizontal, GitPullRequest, History, ListTodo, RefreshCw, Search } from 'lucide-vue-next'
+import { ArrowUpRight, ArrowRight, GitCommitHorizontal, GitPullRequest, History, ListTodo, RefreshCw, Search } from 'lucide-vue-next'
 import { api, useAction, when, taskLink, catalogLink } from './shared.js'
 import { historyLink } from './traceLinks.js'
 import { pt, t } from './locale.js'
@@ -98,14 +98,12 @@ function draftFromReference() {
         <p v-else-if="session.codexPilot">{{ t('Read-only imports. They cannot authorize code changes.', 'Importações somente para leitura. Elas não autorizam alterações de código.') }}</p>
         <p v-else>{{ t('Review commits and work items imported into this project.', 'Confira commits e itens importados para o projeto.') }}</p>
       </div>
-      <a class="btn" href="#/connections"><Cable :size="18" />{{ t('Connections', 'Conexões') }}</a>
     </header>
     <p v-if="error" class="cx-problem" role="alert">{{ message }}</p>
     <section v-if="scope && !selected" class="cx-sheet cx-scope">
       <h2>{{ t('Pilot selection', 'Seleção do piloto') }}</h2>
       <p>{{ scope.project }} · {{ kind(scope.kind) }} {{ scope.kind === 'commit' ? scope.key.slice(0, 12) : scope.key }}</p>
-      <p v-if="loaded && !activity.some(inScope)" class="cx-tip">{{ t('Sync the selected repository in ', 'Sincronize o repositório selecionado em ') }}
-        <a href="#/connections">{{ t('Connections', 'Conexões') }}</a>.</p>
+      <p v-if="loaded && !activity.some(inScope)" class="cx-tip">{{ t('Sync the selected repository in Connections.', 'Sincronize o repositório selecionado em Conexões.') }}</p>
     </section>
     <form v-else-if="!session.codexPilot && session.author && !selected" class="cx-sheet cx-lookup" @submit.prevent="draftFromReference">
       <label for="activity-reference">{{ t('Draft from a synced item', 'Criar rascunho a partir de um item sincronizado') }}</label>
@@ -140,7 +138,6 @@ function draftFromReference() {
       <ListTodo :size="32" />
       <h2>{{ activity.length || selected ? t('No matching activity', 'Nenhuma atividade encontrada') : t('No imports yet', 'Nenhuma atividade importada') }}</h2>
       <button v-if="query || filter !== 'all'" class="text-btn" @click="query = ''; filter = 'all'">{{ t('Clear filters', 'Limpar filtros') }}</button>
-      <a v-else class="text-link" href="#/connections">{{ t('Manage connections', 'Gerenciar conexões') }}<ArrowRight :size="16" /></a>
     </div>
     <div v-else-if="filtered.length" class="cx-sheet cx-feed">
       <article v-for="e in filtered" :key="e.id" class="activity-row">

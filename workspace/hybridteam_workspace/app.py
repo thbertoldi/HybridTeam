@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .automation import INTERVALS, Scheduler, approved_request, contract
 from .catalog import catalog_router
@@ -123,6 +123,68 @@ class TaskAction(Input):
     evidenceDigest: str | None = Field(default=None, pattern=HEX)
     planDigest: str | None = Field(default=None, pattern=HEX)
     referenceDigest: str | None = Field(default=None, pattern=HEX)
+
+
+class DeliveryStart(Start):
+    request: str = Field(min_length=1, pattern=r"\S")
+
+
+class DeliveryPreview(ReviewPreview):
+    outcome: str
+    acceptance: str
+
+
+class DeliveryBrief(Brief):
+    outcome: str = Field(min_length=1)
+    context: str = Field(min_length=1)
+    constraints: str = Field(min_length=1)
+    acceptance: str = Field(min_length=1)
+
+
+class DeliveryAction(TaskAction):
+    answer: str = ""
+    brief: DeliveryBrief | None = None
+
+
+# Match the evidence API's memory bound on the complete, encoded HTTP request.
+TASK_REQUEST_BYTES = 3 * 1024 * 1024
+
+
+def delivery_input(model, scoped_model, pilot):
+    """Use the normal FastAPI body schema unless this operator configured scoped code."""
+    if pilot is None or pilot.scope.get("delivery") is None:
+        async def standard(body: model):
+            return body
+
+        return Depends(standard)
+
+    async def scoped(request: Request):
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > TASK_REQUEST_BYTES:
+                raise HTTPException(413, "The complete task request exceeds 3 MiB. Reduce the submitted text.")
+            data.extend(chunk)
+        try:
+            return scoped_model.model_validate_json(data)
+        except ValidationError:
+            raise HTTPException(422, "Check the task request and required fields.") from None
+
+    return Depends(scoped)
+
+
+def check_task_profile(body, model, task=None):
+    """A scoped pilot can also host documents. Only an imported code task gets the wider schema."""
+    if type(body) is model:
+        return
+    if (
+        task and task.get("status", {}).get("classification") == "engineering"
+        and task["metadata"].get("annotations", {}).get("hybridteam.local/source")
+    ):
+        return
+    try:
+        model.model_validate(body.model_dump())
+    except ValidationError:
+        raise HTTPException(422, "Check the input limits for this task profile.") from None
 
 
 class ActivityRevision(Input):
@@ -268,6 +330,10 @@ def create_app(*, pilot=None):
         if pilot.memory:
             pilot.register_memory(app, reader)
 
+    start_input = delivery_input(Start, DeliveryStart, pilot)
+    preview_input = delivery_input(ReviewPreview, DeliveryPreview, pilot)
+    action_input = delivery_input(TaskAction, DeliveryAction, pilot)
+
     def curator(user=Depends(reader)):
         rancher.require_source_manager(user["token"])
         return user
@@ -399,12 +465,13 @@ def create_app(*, pilot=None):
         return task
 
     @app.post("/api/tasks/{name}/review-preview")
-    def preview_criteria(name: str, body: ReviewPreview, user=Depends(session)):
+    def preview_criteria(name: str, body: ReviewPreview = preview_input, user=Depends(session)):
         task = rancher.task(user["token"], name)
         if task["spec"]["requestedBy"] != user["owner"]:
             raise HTTPException(403, "Only the task owner can preview changes to the brief.")
         if phase(task) not in ("AwaitingConfirmation", "Planned", "Blocked"):
             raise HTTPException(409, "The brief can no longer be edited.")
+        check_task_profile(body, ReviewPreview, task)
         return contract_preview(task, {"outcome": body.outcome, "acceptance": body.acceptance}, report=body.report)
 
     register_evidence(app, rancher, store, session, pilot=pilot)
@@ -454,9 +521,10 @@ def create_app(*, pilot=None):
         raise HTTPException(409, detail)
 
     @app.post("/api/tasks", status_code=201)
-    def start(body: Start, user=Depends(session)):
+    def start(body: Start = start_input, user=Depends(session)):
         name = "studio-" + str(body.key)
         if not body.source:
+            check_task_profile(body, Start)
             if pilot is not None and not pilot.documents:
                 raise HTTPException(422, "Start this task from the configured GitHub activity.")
             if body.sourceRevision:
@@ -507,13 +575,14 @@ def create_app(*, pilot=None):
                               on_created=remember_origin)
 
     @app.post("/api/tasks/{name}/actions")
-    def act(name: str, body: TaskAction, user=Depends(session)):
+    def act(name: str, body: TaskAction = action_input, user=Depends(session)):
         t = rancher.task(user["token"], name)
         meta, spec, status = t["metadata"], t["spec"], t.get("status", {})
         if user["owner"] != spec["requestedBy"]:
             raise HTTPException(403, "Only the task owner can make this change.")
         if body.uid != meta["uid"] or body.revision != meta["resourceVersion"]:
             raise HTTPException(409, "The task changed. Reload the current revision.")
+        check_task_profile(body, TaskAction, t)
         p = phase(t)
         if body.planDigest and (pilot is None or body.action != "run"):
             raise HTTPException(422, "A local plan digest is only valid for a local Codex run.")

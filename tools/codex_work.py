@@ -13,14 +13,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import codex_delivery
 from codex_check import regression
 from codex_exec import (
     cli_environment,
     execute,
     extract_patch,
-    request,
     sha,
     unified_patch,
+)
+from codex_exec import (
+    request as legacy_request,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,13 +63,15 @@ def git(*args):
     ).decode("utf-8")
 
 
-def blob(base, path):
+def blob(base, path, *, module=False):
     meta = git("ls-tree", base, "--", path).split()
     require(
         len(meta) == 4 and meta[0:2] == ["100644", "blob"] and meta[3] == path,
         "Expected one tracked regular file",
     )
     size = int(git("cat-file", "-s", meta[2]))
+    if module:
+        return git("cat-file", "blob", meta[2])
     if path.startswith(CHART):
         require(size <= MAX_SKILL_BYTES, "Packaged skill or template exceeds 256 KiB")
     else:
@@ -129,12 +134,28 @@ def skill_snapshots(base):
 @dataclass
 class Job:
     task: dict
-    source: str
+    source: str | dict
     test: str
     prompt: str
+    dependencies: dict | None = None
 
 
-def prepare(config, base, version):
+def request(task, source):
+    if task["status"]["plan"].get("deliveryProtocol") == codex_delivery.PROTOCOL:
+        return codex_delivery.request(task, source)
+    return legacy_request(task, source)
+
+
+def reproduces(job):
+    if job.dependencies is not None:
+        return False in codex_delivery.observe(job, job.source).values()
+    file = job.task["status"]["plan"]["sourceFiles"][0]["path"]
+    return not regression(file, job.source, job.test)
+
+
+
+def prepare(config, base, version, *, delivery=None, check_criteria=None):
+    scoped = delivery is not None
     require(
         re.fullmatch("[0-9a-f]{40}", base) and git("rev-parse", base + "^{commit}").strip() == base,
         "Use the full Git commit ID",
@@ -142,7 +163,7 @@ def prepare(config, base, version):
     require(
         set(config) == {"agent", "model", "effort", "skills", "tasks"}
         and config["agent"] == AGENT
-        and config["skills"] == SKILLS
+        and config["skills"] == (SKILLS + [codex_delivery.SKILL] if scoped else SKILLS)
         and config["effort"] in ("high", "xhigh", "max")
         and re.fullmatch(r"[a-z][a-z0-9.-]{1,63}", config["model"]),
         "Invalid local executor profile",
@@ -174,6 +195,9 @@ def prepare(config, base, version):
         },
         *skill_snapshots(base),
     ]
+    if scoped:
+        require(len(tasks) == 1, "Use one scoped delivery per plan")
+        parts.append(codex_delivery.skill())
     jobs, seen = {}, set()
     for row in tasks:
         name, path, test = row["name"], row["file"], row["test"]
@@ -184,7 +208,7 @@ def prepare(config, base, version):
             "Invalid task name",
         )
         require(
-            re.fullmatch(r"workspace/hybridteam_workspace/[a-z][a-z0-9_]*\.py", path) and path not in seen,
+            (scoped or re.fullmatch(r"workspace/hybridteam_workspace/[a-z][a-z0-9_]*\.py", path)) and path not in seen,
             "Unexpected or overlapping file scope",
         )
         seen.add(path)
@@ -192,16 +216,20 @@ def prepare(config, base, version):
         require(
             set(brief) == {"outcome", "context", "constraints", "acceptance"}
             and all(
-                isinstance(s, str) and 0 < len(s.strip()) <= 1500 for s in [row["request"], *brief.values()]
+                isinstance(s, str) and s.strip() and (scoped or len(s.strip()) <= 1500) for s in [row["request"], *brief.values()]
             )
-            and len(brief["acceptance"].splitlines()) == 1,
-            "Expected a brief with one criterion",
+            and (scoped or len(brief["acceptance"].splitlines()) == 1),
+            "Expected a valid brief for the selected profile",
         )
         require(re.fullmatch("test_[a-z0-9_]{1,60}", test), "Use a local workspace test module")
         check = ROOT / "workspace/tests" / (test + ".py")
         require(check.is_file() and not check.is_symlink(), "Missing trusted regression test")
         test_source = check.read_text(encoding="utf-8")
-        source = blob(base, path)
+        dependencies = None
+        if scoped:
+            editable, local = codex_delivery.paths(delivery, path)
+            dependencies = {p: blob(base, p, module=True) for p in local}
+        source = blob(base, path, module=True) if scoped else blob(base, path)
         require(source.endswith("\n") and "\r" not in source, "Expected LF source")
         files = [{"path": path, "sha256": sha(source)}]
         materials = f"{path}\nGit commit {base}\nSHA-256 {sha(source)}"
@@ -217,6 +245,15 @@ def prepare(config, base, version):
             "requiredCapabilities": ["code.revise", "evidence.prepare"],
             "check": {"module": test, "sha256": sha(test_source)},
         }
+        if scoped:
+            source = {p: source if p == path else blob(base, p, module=True) for p in editable}
+            require(all(s.endswith("\n") and "\r" not in s for s in source.values()), "Expected LF sources")
+            files = codex_delivery.pins(source)
+            materials = "\n".join(f"{f['path']}\nGit commit {base}\nSHA-256 {f['sha256']}" for f in files)
+            plan.update(agentVersion="2.0.0", deliveryProtocol=codex_delivery.PROTOCOL, sourceFiles=files,
+                        summary="Scoped code change, isolated checks per criterion and a delivery diagram.")
+            plan["requiredCapabilities"].append("evidence.explain")
+            plan["check"]["dependencies"] = codex_delivery.pins(dependencies)
         task = {
             "kind": "EngineeringTask",
             "apiVersion": "hybridteam.local/v1alpha1",
@@ -235,9 +272,16 @@ def prepare(config, base, version):
                 "plan": plan,
             },
         }
+        if scoped:
+            mapping = codex_delivery.coverage(task, check_criteria or brief["acceptance"], test_source)
+            plan["check"]["coverage"] = mapping
+            deadline = int(os.environ.get("HT_CODEX_DELIVERY_TIMEOUT", "1800"))
+            require(deadline > 0, "Configure a positive delivery timeout in seconds")
+            plan["check"]["timeoutSeconds"] = deadline
+            plan["ready"] = any(mapping.values())
         prompt = request(task, source)
         plan["promptSha256"] = sha(prompt)
-        jobs[name] = Job(task, source, test_source, prompt)
+        jobs[name] = Job(task, source, test_source, prompt, dependencies)
     return jobs
 
 
@@ -289,8 +333,16 @@ def work(job, path, *, execution_id=None):
         require(run["promptSha256"] == plan["promptSha256"] and job.prompt == request(task, job.source),
                 "Prompt or selected inputs changed after planning")
         skills = skill_receipt(plan)
+        scoped = job.dependencies is not None
+        original = None
+        options = {}
+        if scoped:
+            original = codex_delivery.observe(job, job.source)
+            require(False in original.values(), "The baseline must reproduce the issue")
+            options["output_schema"] = codex_delivery.SCHEMA
+            options["timeout"] = plan["check"]["timeoutSeconds"]
         step = "Codex invocation"
-        proposal, usage = execute(job.prompt, run["model"], profile["settings"]["effort"])
+        proposal, usage = execute(job.prompt, run["model"], profile["settings"]["effort"], **options)
         if plan.get("memoryReference"):
             run["referenceDigest"] = plan["memoryReference"]["digest"]
             run["referenceSha256"] = digest(plan["memoryReference"])
@@ -301,37 +353,38 @@ def work(job, path, *, execution_id=None):
                 "request": digest(spec["request"]),
                 "brief": digest(spec["brief"]),
                 "materials": digest(spec["requirements"]["materials"]),
-                "files": {target["path"]: sha(job.source)},
+                "files": {item["path"]: item["sha256"] for item in plan["sourceFiles"]},
             },
         )
         step = "Exact replacement validation"
-        candidate, patch = extract_patch(target["path"], job.source, proposal)
+        test = plan["check"]["module"]
+        if scoped:
+            step = "Delivery validation and isolated checks"
+            delivery, candidates, patch, result, passed = codex_delivery.build(job, proposal, original)
+            run.update(delivery=delivery, deliverySha256=digest(delivery), result=result)
+            changed, checksum = list(candidates), digest(candidates)
+            checks.append(record("Patch scope", True, "Files from the selected commit", ", ".join(changed)))
+        else:
+            candidate, patch = extract_patch(target["path"], job.source, proposal)
+            changed, checksum = [target["path"]], sha(candidate)
+            checks.append(record("Patch scope", True, "One file from the selected commit", target["path"]))
         (path / "change.patch").write_text(patch, encoding="utf-8")
         run["codeChange"] = {
-            "baseCommit": plan["baseCommit"],
-            "patchSha256": sha(patch),
-            "changedFiles": [target["path"]],
-            "candidateSha256": sha(candidate),
+            "baseCommit": plan["baseCommit"], "patchSha256": sha(patch),
+            "changedFiles": changed, "candidateSha256": checksum,
         }
-        checks.append(record("Patch scope", True, "One file from the selected commit", target["path"]))
+        if scoped:
+            run["codeChange"]["candidates"] = candidates
         step = "Candidate check"
-        test = plan["check"]["module"]
-        checks.append(
-            record("Original · " + test, True, "Reproduce the missing behavior", "Assertion failed")
-        )
-        passed = regression(target["path"], candidate, job.test)
-        checks.append(
-            record(
-                "Candidate · " + test, passed, "All checks pass", "Passed" if passed else "Assertion failed"
+        checks.append(record("Original · " + test, True, "Reproduce the missing behavior", "Assertion failed"))
+        if not scoped:
+            passed = regression(target["path"], candidate, job.test)
+            run["result"] = (
+                proposal["summary"] + "\n\n```evidence-plan\nC1 | test | " + proposal["check"]
+                + "\n```\n\n```diff\n" + patch + "```"
             )
-        )
-        run["result"] = (
-            proposal["summary"]
-            + "\n\n```evidence-plan\nC1 | test | "
-            + proposal["check"]
-            + "\n```\n\n```diff\n"
-            + patch
-            + "```"
+        checks.append(
+            record("Candidate · " + test, passed, "All checks pass", "Passed" if passed else "Assertion failed")
         )
         status["phase"] = "Succeeded" if passed else "Failed"
     except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as exc:

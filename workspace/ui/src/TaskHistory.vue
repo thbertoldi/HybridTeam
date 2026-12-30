@@ -8,6 +8,7 @@ import { t } from './locale.js'
 import { evidenceType, workType } from './taskTypes.js'
 import { evidenceLink, linkLabel } from './evidenceLinks.js'
 import { historyLink, provider, sourceFileLink, sourceLink, sourceName } from './traceLinks.js'
+import CaptureExpiry from './CaptureExpiry.vue'
 import IntakeAgent from './IntakeAgent.vue'
 import './task-history.css'
 
@@ -46,6 +47,9 @@ const agentTitle = computed(() => plan.value?.agent === 'codex-patch-author' ? t
 const criteria = computed(() => report.value.criteria || [])
 const selected = computed(() => criteria.value.find(c => c.id === props.query?.get('criterion')) || criteria.value[0])
 const items = computed(() => checked.value ? (report.value.items || []).filter(i => i.criterion === selected.value?.id) : [])
+const expired = computed(() => report.value.items?.find(i => i.expired))
+const delivery = computed(() => checked.value && plan.value?.deliveryProtocol === 'studio-delivery-v1' && run.value?.delivery)
+const perCriterion = id => delivery.value?.evidence?.find(e => e.criterion === id)
 const differences = ['text-differs', 'unexpected-lab']
 const difference = computed(() => {
   const signal = selected.value?.signal
@@ -58,6 +62,9 @@ const overview = computed(() => {
     const signal = c.signal
     if (differences.includes(signal?.kind) && linked.some(i => i.id === signal.item))
       return [c, CircleAlert, t('Discrepancy', 'Divergência'), 'difference']
+    const test = perCriterion(c.id)
+    if (test && typeof test.candidatePassed === 'boolean')
+      return test.candidatePassed ? [c, TestTube2, t('Test passed','Teste passou')] : [c, CircleAlert, t('Test failed','Teste falhou'), 'difference']
     if (c.passage && !linked.length) return [c, FileText, t('Linked passage','Trecho vinculado')]
     if (!linked.length) return [c, FileSearch, t('No attachment or passage','Sem anexo ou trecho'), 'gap']
     if (linked.every(i => evidenceLink(i.content.kind)))
@@ -70,7 +77,14 @@ const preview = computed(() => items.value.find(i => ['screenshots','lab'].inclu
 const unavailable = ref('')
 const captureUrl = side => '/api/tasks/' + encodeURIComponent(meta.value.name) + '/evidence/' + encodeURIComponent(preview.value) + '/' + side
 const linkedChecks = computed(() => {
-  if (!checked.value || !run.value.codeChange || !plan.value?.check?.module || criteria.value.length !== 1) return
+  if (!checked.value || !run.value.codeChange || !plan.value?.check?.module) return
+  const observation = perCriterion(selected.value?.id)
+  if (delivery.value) {
+    if (typeof observation?.originalPassed === 'boolean' && typeof observation?.candidatePassed === 'boolean')
+      return { original: observation.originalPassed, passed: observation.candidatePassed, module: plan.value.check.module }
+    return
+  }
+  if (criteria.value.length !== 1) return
   const find = kind => run.value.checks?.find(c => c.label === kind + ' · ' + plan.value.check.module)
   const original = find('Original'), candidate = find('Candidate')
   if (original?.passed === true && original.observed === 'Assertion failed' && typeof candidate?.passed === 'boolean')
@@ -237,6 +251,7 @@ function roleOf(part) {
         </template>
         <template v-else-if="step==='run'">
           <p v-if="!run">{{ status.phase === 'Running' ? t('The task is running.','A tarefa está em execução.') : t('No execution recorded.','Nenhuma execução registrada.') }}</p>
+          <CaptureExpiry v-else-if="expired" :item="expired" />
           <p class="trace-warn" v-else-if="!checked"><CircleAlert :size="18"/>{{ t('This receipt cannot be matched to the delivery.','Não foi possível vincular o recibo à entrega.') }}</p>
           <template v-else>
             <div class="trace-copy">
@@ -282,12 +297,20 @@ function roleOf(part) {
           </div>
           <p v-if="!run">{{ t('No delivery yet.', 'Ainda não há entrega.') }}
             {{ selected?.expected?.map(kind => evidenceType(kind).label).join(' · ') }}</p>
+          <CaptureExpiry v-else-if="expired" :item="expired" />
           <p v-else-if="!checked" class="trace-warn"><CircleAlert :size="17"/>{{ t('The evidence cannot be verified for this run.', 'Não foi possível conferir as evidências desta execução.') }}</p>
           <template v-else>
+            <button v-if="delivery?.diagram && delivery.diagram.criterion === selected?.id" type="button" class="icon trace-row"
+              :disabled="disabled" @click="$emit('inspect','diagram',selected.id)">
+              <Waypoints :size="18" />
+              <span>{{ delivery.diagram.title }}<small>{{ t('Diagram · agent explanation','Diagrama · explicação do agente') }}</small></span>
+              <ArrowRight :size="16"/>
+            </button>
             <button v-if="linkedChecks" type="button" class="icon trace-row" :disabled="disabled" @click="$emit('inspect','checks',selected?.id)">
               <TestTube2 :size="18"/>
               <span>{{ t('Regression test','Teste de regressão') }}<small>{{ linkedChecks.module }} · {{ t('Isolated run','Execução isolada') }}</small></span>
-              <b :class="linkedChecks.passed ? 'trace-ok':'trace-warn'">{{ linkedChecks.passed ? t('Failed → Passed','Falhou → Passou') : t('Failed twice','Falhou nas duas') }}</b><ArrowRight :size="16"/>
+              <b :class="linkedChecks.passed ? 'trace-ok':'trace-warn'">{{ linkedChecks.original ? (linkedChecks.passed ? t('Passed twice','Passou nas duas') : t('Passed → Failed','Passou → Falhou')) :
+                linkedChecks.passed ? t('Failed → Passed','Falhou → Passou') : t('Failed twice','Falhou nas duas') }}</b><ArrowRight :size="16"/>
             </button>
             <button type="button" class="icon trace-row" :disabled="disabled"
               @click="$emit('inspect',selected?.passage?'passage':'result',selected?.id)">
@@ -307,6 +330,7 @@ function roleOf(part) {
                 <small>{{ item.runner ? 'Evidence Runner' : t('Owner attachment','Anexo do responsável') }} · {{ when(item.at) }} ·
                   {{ evidenceLink(item.content.kind) ? linkLabel(item.content.kind) + t(' · Unverified link',' · Link sem verificação') : evidenceType(item.content.kind).label }}
                 </small>
+                <CaptureExpiry :item="item" />
               </span>
               <span v-if="preview && item.id === preview && unavailable !== item.id" class="trace-pair" aria-hidden="true">
                 <img v-for="side in ['before','after']" :key="side" alt="" :src="captureUrl(side)" loading="lazy"

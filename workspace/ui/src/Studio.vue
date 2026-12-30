@@ -95,8 +95,12 @@ const visible = computed(() => {
 })
 const missingSource = computed(() => Boolean(props.source && !draftSource.value))
 const documents = computed(() => props.session.documentTasks && !props.source)
-const requestLimit = computed(() => props.session.codexPilot && !documents.value ? 1500 : 8000)
-const tooLong = computed(() => request.value.length > requestLimit.value)
+const scopedCode = computed(() => props.session.codexDelivery === true && !!props.source)
+const requestLimit = computed(() => {
+  if (scopedCode.value) return undefined
+  return props.session.codexPilot && !documents.value ? 1500 : 8000
+})
+const tooLong = computed(() => requestLimit.value !== undefined && request.value.length > requestLimit.value)
 const sourceReady = computed(() => currentSource.value?.sourceEnabled === true &&
   validSourceRevision(currentSource.value.sourceRevision))
 const canStart = computed(() => props.session.author && !busy.value && !tooLong.value && !!request.value.trim() &&
@@ -133,7 +137,8 @@ async function readSource() {
   // Only the first import seeds the editor. A refreshed item is a comparison, even after a pause.
   if (!draftSource.value) {
     draftSource.value = item
-    request.value = [item.title, item.body].filter(Boolean).join('\n\n').slice(0, 8000)
+    const imported = [item.title, item.body].filter(Boolean).join('\n\n')
+    request.value = scopedCode.value ? imported : imported.slice(0, 8000)
   }
   if (!sourceReady.value || item.sourceRevision !== draftSource.value.sourceRevision) needsReview.value = true
 }
@@ -238,7 +243,7 @@ function start() {
         <p v-if="tooLong" role="alert" id="request-length" class="error">{{ tr('Shorten the imported text to 1,500 characters to start.','Resuma o texto importado em até 1.500 caracteres.') }}</p>
         <div class="composer-bottom">
           <a v-if="!showNew && !source && (!session.codexPilot || session.codexScope !== null)" href="#/activity"><Paperclip :size="16" /> {{ tr('Import activity','Importar atividade') }}</a>
-          <small v-if="request.length >= requestLimit * .9">{{ request.length }} / {{ requestLimit }}</small>
+          <small v-if="requestLimit && request.length >= requestLimit * .9">{{ request.length }} / {{ requestLimit }}</small>
           <small v-else class="shortcut">Ctrl or ⌘ + Enter</small>
           <button class="btn primary" :disabled="!canStart" :title="tr('Start a task (Ctrl or ⌘ + Enter)','Criar tarefa (Ctrl ou ⌘ + Enter)')">
             {{ tr('Start a task','Criar tarefa') }} <ArrowRight :size="16" />

@@ -153,8 +153,7 @@ svg {
   pointer-events: none;
 }
 .sidebar,
-.mobile-top,
-.login-art {
+.mobile-top {
   --focus: #76f6d7;
   background: var(--rail);
   color: #fafaff;
@@ -1039,18 +1038,30 @@ a.catalog-card:hover {
   background: var(--surface);
 }
 .login-art {
-  padding: clamp(36px, 4vw, 72px);
-  background-image: url('./weave.svg');
-  background-position: center top;
-  background-size: cover;
+  min-width:0; display:grid; grid-template-rows:auto 1fr auto; row-gap:20px;
+  padding:clamp(32px,4.6vw,86px); overflow:hidden; isolation:isolate;
+  background:radial-gradient(ellipse at 93% 18%,var(--aqua),transparent 64%),
+    radial-gradient(ellipse at 6% 75%,var(--tint),transparent 72%),var(--paper);
 }
-.login-art .brand {
-  font-size: 1.68rem;
-}
-.login-art .brand img {
-  width: 43px;
-  height: 43px;
-}
+.login-art .brand { font-size:1.55rem; color:var(--ink) }
+.login-art .brand img { width:42px; height:42px }
+.login-art p { color:var(--ink); margin:0; font-size:clamp(1.85rem,3.45vw,4.6rem);
+  line-height:1.08; font-weight:655; letter-spacing:-.055em }
+.login-art em { color:var(--accent); font-family:'Instrument Serif',serif; font-size:1.19em;
+  font-weight:400; letter-spacing:-.025em }
+.login-orbit { position:relative; place-self:center; display:grid; place-items:center;
+  width:min(37vw,48vh,560px); aspect-ratio:1 }
+.login-orbit img { width:65%; height:auto; filter:drop-shadow(0 17px 26px #344ecc26) }
+.login-orbit span { position:absolute; border-radius:50%; pointer-events:none;
+  border:1px solid color-mix(in srgb,var(--accent) 18%,transparent) }
+.login-orbit span::after { content:''; position:absolute; left:50%; top:0; width:4%; aspect-ratio:1;
+  transform:translate(-50%,-50%); border-radius:50%; background:#26bba9; box-shadow:0 0 0 6px var(--mist) }
+.login-orbit span:first-child { inset:8%; transform:rotate(45deg); background:var(--mist);
+  border-color:color-mix(in srgb,var(--surface) 60%,transparent); box-shadow:var(--shadow) }
+.login-orbit span:nth-child(2) { inset:-4%; transform:rotate(-106deg) }
+.login-orbit span:nth-child(2)::after { background:#4c63ea; width:2.4% }
+.login-orbit span:nth-child(3) { inset:-18%; transform:rotate(147deg); border-style:dashed }
+.login-orbit span:nth-child(3)::after { background:#2a91c9; width:1.65% }
 .login-panel {
   display: grid;
   place-items: center;
@@ -1208,9 +1219,10 @@ a.catalog-card:hover {
   }
   .login-art {
     padding: 28px 24px;
-    background-position: right center;
-    background-size: 28% auto;
-    background-repeat: no-repeat;
+    grid-template-rows:auto;
+  }
+  .login-art .login-orbit, .login-art p {
+    display:none;
   }
   .login-art .brand {
     font-size: 1.4rem;

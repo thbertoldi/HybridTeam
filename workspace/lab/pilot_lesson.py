@@ -33,11 +33,13 @@ PROFILE = [
 
 def _pins(plan, run):
     parts = plan["components"]
+    scoped = plan.get("deliveryProtocol") == "studio-delivery-v1"
+    expected = PROFILE + ([("Skill", "explain-delivery")] if scoped else [])
     require(
         plan["agent"] == run["agent"] == "codex-patch-author"
-        and plan["agentVersion"] == "1.0.0"
-        and [(part["category"], part["name"]) for part in parts] == PROFILE,
-        "Expected the local Codex pilot profile and its five components.",
+        and plan["agentVersion"] == ("2.0.0" if scoped else "1.0.0")
+        and [(part["category"], part["name"]) for part in parts] == expected,
+        "Expected the local Codex pilot profile and its pinned components.",
     )
     model, cli, runtime, *skills = parts
     require(
@@ -69,12 +71,35 @@ def _pins(plan, run):
 
 
 def _check_patch(spec, plan, run):
-    (source,) = plan["sourceFiles"]
-    path, checksum = source["path"], source["sha256"]
+    scoped = plan.get("deliveryProtocol") == "studio-delivery-v1"
+    files = {s["path"]: s["sha256"] for s in plan["sourceFiles"]}
+    require(files and len(files) == len(plan["sourceFiles"]), "Expected unique source files.")
+    if scoped:
+        from codex_delivery import paths, validate
+
+        dependencies = plan["check"]["dependencies"]
+        paths({"files": list(files), "dependencies": [d["path"] for d in dependencies]}, next(iter(files)))
+        require(all(re.fullmatch(HEX, d["sha256"]) for d in dependencies), "Invalid local check dependencies.")
+        lines = filter(None, map(str.strip, spec["brief"]["acceptance"].splitlines()))
+        ids = [f"C{i + 1}" for i, _ in enumerate(lines)]
+        delivery = run["delivery"]
+        validate(delivery, ids)
+        rows = delivery["evidence"]
+        coverage = plan["check"].get("coverage", {cid: cid for cid in ids})
+        require(ids and set(coverage) == set(ids) and digest(delivery) == run["deliverySha256"]
+                and [row["criterion"] for row in rows] == ids
+                and all((isinstance(r["originalPassed"], bool) and r["candidatePassed"] is True)
+                        if coverage[r["criterion"]] else r["originalPassed"] is r["candidatePassed"] is None
+                        for r in rows)
+                and any(r["originalPassed"] is False for r in rows),
+                "The per-criterion observations must match the selected delivery.")
+    else:
+        (source,) = plan["sourceFiles"]
+        require(re.fullmatch(r"workspace/hybridteam_workspace/[a-z][a-z0-9_]*\.py", source["path"]),
+                "Unexpected source path.")
     materials = spec["requirements"]["materials"]
     require(
-        re.fullmatch(r"workspace/hybridteam_workspace/[a-z][a-z0-9_]*\.py", path)
-        and re.fullmatch(HEX, checksum)
+        all(re.fullmatch(HEX, checksum) for checksum in files.values())
         and filled(spec["request"])
         and filled(spec["brief"]["acceptance"])
         and filled(materials)
@@ -85,29 +110,49 @@ def _check_patch(spec, plan, run):
             "request": digest(spec["request"]),
             "brief": digest(spec["brief"]),
             "materials": digest(materials),
-            "files": {path: checksum},
+            "files": files,
         },
         "The supplied inputs differ from the recorded execution.",
     )
     change = run["codeChange"]
+    changed = change["changedFiles"]
+    if scoped:
+        candidates = change["candidates"]
+        require(candidates and changed == [name for name in files if name in candidates]
+                and set(changed) == set(candidates)
+                and all(re.fullmatch(HEX, value) and value != files[key] for key, value in candidates.items())
+                and digest(candidates) == change["candidateSha256"], "Unexpected candidate files.")
+    else:
+        require(changed == list(files) and change["candidateSha256"] != source["sha256"], "Unexpected file.")
     _, marker, block = run["result"].partition("```diff\n")
     patch = block.removesuffix("```")
     require(
         re.fullmatch(r"[0-9a-f]{40}", plan["baseCommit"])
         and change["baseCommit"] == plan["baseCommit"]
-        and change["changedFiles"] == [path]
         and re.fullmatch(HEX, change["candidateSha256"])
-        and change["candidateSha256"] != checksum
         and marker
         and block.endswith("```")
         and "```" not in patch
-        and patch.startswith(f"--- a/{path}\n+++ b/{path}\n@@ ")
+        and patch.startswith(f"--- a/{changed[0]}\n+++ b/{changed[0]}\n@@ ")
+        and re.findall(r"^--- a/(.+)\n\+\+\+ b/(.+)\n@@ ", patch, re.MULTILINE) == [(p, p) for p in changed]
         and digest(patch) == change["patchSha256"],
         "The displayed patch and recorded change must match the selected source.",
     )
+    if scoped:
+        from codex_delivery import replay
+        from codex_work import blob
+
+        blocks = re.split(r"(?=^--- a/[^\n]+\n\+\+\+ b/[^\n]+\n@@ )", patch, flags=re.MULTILINE)[1:]
+        for name, diff in zip(changed, blocks, strict=True):
+            original = blob(plan["baseCommit"], name, module=True)
+            require(digest(original) == files[name] and digest(replay(name, original, diff)) == candidates[name],
+                    "The patch bytes do not match the recorded proposal.")
+        if "suitePassed" in delivery:
+            require(delivery["suitePassed"] is True, "The complete check module must pass.")
     module = plan["check"]["module"]
     expected = [
-        ("Patch scope", "One file from the selected commit", path),
+        ("Patch scope", "Files from the selected commit" if scoped else "One file from the selected commit",
+         ", ".join(changed)),
         ("Original · " + module, "Reproduce the missing behavior", "Assertion failed"),
         ("Candidate · " + module, "All checks pass", "Passed"),
     ]
@@ -121,7 +166,7 @@ def _check_patch(spec, plan, run):
     )
 
 
-def verify_candidate(task):
+def verify_candidate(task, *, require_memory=True):
     """Verify the technical receipt without inferring an owner's decision."""
     require(task["apiVersion"] == API and task["kind"] == "EngineeringTask", "Expected an EngineeringTask.")
     meta, spec, status = task["metadata"], task["spec"], task["status"]
@@ -137,7 +182,7 @@ def verify_candidate(task):
         and plan["ready"] is True
         and not plan.get("gaps")
         and not plan.get("destinationAccess")
-        and plan["adaptation"]["memory"] == "enabled"
+        and plan["adaptation"]["memory"] in (("enabled",) if require_memory else ("enabled", "disabled"))
         and run["state"] == "TASK_STATE_COMPLETED"
         and not run.get("missingInput")
         and run["toolCalls"] == [],

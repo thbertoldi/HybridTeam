@@ -24,7 +24,9 @@ class BindingAmbiguity(unittest.TestCase):
             attempts.append(candidate["agent"])
             return {"binding": True} if candidate["agent"] == "other" else None
 
-        result = select_ordered(adapted_candidates(ranked, [], "enabled"), "brief", False, bind)
+        result = select_ordered(
+            adapted_candidates(ranked, [], "enabled"), "brief", False, bind
+        )
         self.assertEqual(attempts, ["engineer", "engineer"])
         self.assertIn(CHOICE_REQUIRED, result["gaps"])
         self.assertFalse(result["agent"])

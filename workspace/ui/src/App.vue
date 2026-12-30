@@ -130,6 +130,13 @@ watch(route, (next, previous) => {
   <main v-if="!session" class="login">
     <div class="login-art">
       <Brand />
+      <div class="login-orbit" aria-hidden="true">
+        <span></span><span></span><span></span>
+        <img src="./mark.svg" alt="" />
+      </div>
+      <p>{{ t('Hybrid intelligence.', 'Inteligência híbrida.') }}<br/>
+        <em>{{ t('Human control.', 'Controle humano.') }}</em>
+      </p>
     </div>
     <div class="login-panel">
       <div v-if="loading" role="status">{{ t('Opening workspace…', 'Abrindo o projeto…') }}</div>

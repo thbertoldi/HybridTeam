@@ -13,20 +13,27 @@ const props = defineProps({
 })
 defineEmits(['run'])
 
-const file = computed(() => props.plan.sourceFiles?.[0])
+const files = computed(() => props.plan.sourceFiles || [])
+const scoped = computed(() => props.plan.deliveryProtocol === 'studio-delivery-v1')
 const model = computed(() => props.plan.components?.find(c => c.category === 'Model'))
+const coverage = computed(() => Object.entries(props.plan.check?.coverage || {}))
+const manual = computed(() => coverage.value.filter(([,group]) => !group).map(([id]) => id))
 const requested = computed(() => model.value?.settings?.requestedModel || model.value?.displayName || model.value?.version)
 const skills = computed(() => props.plan.components?.filter(c => c.category === 'Skill') || [])
 const complete = computed(() => validSourceRevision(props.plan.fingerprint) && !!requested.value &&
   (!props.plan.memoryReference || validSourceRevision(props.plan.memoryReference.digest)) &&
   (props.direct ? props.plan.agent === 'codex-document-author' :
-    /^[a-f0-9]{40}$/.test(props.plan.baseCommit) && props.plan.sourceFiles?.length === 1 &&
-    file.value?.path && validSourceRevision(file.value.sha256) &&
+    /^[a-f0-9]{40}$/.test(props.plan.baseCommit) && (scoped.value ? files.value.length > 0 : files.value.length === 1) &&
+    files.value.every(f => f.path && validSourceRevision(f.sha256)) &&
     props.plan.check?.module && validSourceRevision(props.plan.check.sha256)))
 const canRun = computed(() => props.enabled && props.allowed && props.plan.ready === true)
 
 // The contract lists optional document material only when it is part of the prompt.
 const inputs = computed(() => {
+  if (scoped.value) return t(
+    'Request, confirmed criteria, skills and the complete files below at the same Git revision.',
+    'Pedido, critérios confirmados, habilidades e os arquivos abaixo na mesma revisão do Git.',
+  )
   if (!props.direct) return t(
     'Request, confirmed brief, skill instructions and the full file with its Git revision.',
     'Pedido, definição da tarefa, instruções das habilidades e arquivo completo com a revisão Git.',
@@ -45,7 +52,8 @@ const details = computed(() => {
     [t('Source URL', 'URL de origem'), origin?.url],
     [t('Import revision', 'Revisão importada'), origin?.revision],
     [t('Git base commit', 'Commit base do Git'), !props.direct && baseCommit],
-    [t('File SHA-256', 'SHA-256 do arquivo'), !props.direct && file.value?.sha256],
+    ...files.value.map(f => [t('File SHA-256', 'SHA-256 do arquivo') + ' · ' + f.path, f.sha256]),
+    ...(check?.dependencies || []).map(f => [t('Local only', 'Apenas local') + ' · ' + f.path, f.sha256]),
     [t('Test SHA-256', 'SHA-256 do teste'), !props.direct && check?.sha256],
     [t('Prompt SHA-256', 'SHA-256 da mensagem'), promptSha256],
     [t('Plan fingerprint', 'Identificador do plano'), fingerprint],
@@ -71,7 +79,8 @@ const details = computed(() => {
       <div id="scope-inputs">
         <h3><Send :size="18" aria-hidden="true" />{{ t('What Codex will receive', 'O que vai para o Codex') }}</h3>
         <p>{{ inputs }}</p>
-        <strong v-if="!direct">{{ file?.path || t('File unavailable', 'Arquivo indisponível') }}</strong>
+        <strong v-for="file in files" :key="file.path">{{ file.path }}</strong>
+        <strong v-if="!direct && !files.length">{{ t('File unavailable', 'Arquivo indisponível') }}</strong>
         <p v-if="plan.memoryReference" class="selected-ref">
           <BookOpen :size="16" aria-hidden="true" />
           <span>{{ t('Reference', 'Referência') }} · {{ plan.memoryReference.title }} · R{{ plan.memoryReference.revision }}</span>
@@ -87,10 +96,16 @@ const details = computed(() => {
           'O operador confere os insumos, o formato e a cópia salva. Você avalia o conteúdo.',
         ) }}</p>
         <template v-else>
-          <p>{{ t(
+          <p v-if="scoped">{{ t('The agent explains the change with a diagram. The Studio checks each criterion against both versions in isolation.',
+            'O agente explica a alteração com um diagrama. O Studio verifica cada critério nas duas versões em ambiente isolado.') }}</p>
+          <p v-else>{{ t(
             'The test must fail on the original and pass on the proposal. Both runs are isolated.',
             'O teste deve falhar no original e passar na proposta. As duas execuções são isoladas.',
           ) }}</p>
+          <div v-if="coverage.length" class="check-coverage">
+            <p>{{ t('Automated checks','Verificações automáticas') }} · {{ coverage.length - manual.length }} / {{ coverage.length }}</p>
+            <p v-if="manual.length" role="status">{{ t('Requires human review','Exige revisão humana') }} · {{ manual.join(', ') }}</p>
+          </div>
           <strong>{{ plan.check?.module || t('Test unavailable', 'Teste indisponível') }}</strong>
         </template>
       </div>
@@ -116,7 +131,11 @@ const details = computed(() => {
       <div class="decision">
         <ShieldCheck :size="20" aria-hidden="true" />
         <div id="dispatch-effect">
-          <p v-if="!complete || plan.ready !== true" class="problem" role="alert">
+          <p v-if="coverage.length && coverage.length === manual.length" class="problem" role="alert">
+            {{ t('No criterion matches a check authorized for this profile. Link a test or choose a different executor.',
+              'Nenhum critério corresponde a um teste autorizado para este perfil. Vincule um teste ou escolha outro executor.') }}
+          </p>
+          <p v-else-if="!complete || plan.ready !== true" class="problem" role="alert">
             {{ t('The plan is incomplete. Rebuild it before running.', 'O plano está incompleto. Atualize o plano antes de executar.') }}
           </p>
           <p v-else-if="!enabled" role="status">{{ t(

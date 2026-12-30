@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, nextTick } from 'vue'
-import { Activity, ArrowRight, CheckCircle2, ChevronRight, CirclePause, Eye, GitBranch,
+import { ArrowRight, CheckCircle2, ChevronRight, CirclePause, Eye, GitBranch,
   GitCommitHorizontal, GitPullRequest, ListTodo, Pause, Play, RefreshCw } from 'lucide-vue-next'
 import { api, useAction, when, catalogLink } from './shared.js'
 import { pt, t } from './locale.js'
@@ -146,7 +146,6 @@ function change(c, action, option) {
         <h1>{{ t('Connections', 'Conexões') }}</h1>
         <p>{{ t('Import commits, issues and code reviews.', 'Importe commits, issues e revisões de código.') }}</p>
       </div>
-      <a class="btn" href="#/activity"><Activity :size="18" />{{ t('View activity', 'Ver atividades') }}</a>
     </header>
     <div v-if="!loaded && !error" role="status">{{ t('Loading providers…', 'Carregando provedores…') }}</div>
     <div v-else-if="!loaded" class="cx-line">
@@ -216,7 +215,7 @@ function change(c, action, option) {
           </p>
           <div class="cx-footer">
             <p>{{ c.synced ? t('Synced ', 'Última sincronização · ') + when(c.synced) : t('Awaiting first sync', 'Aguardando a primeira sincronização') }}
-              <a v-if="c.synced" href="#/activity"> · {{ c.activities }} {{ c.activities === 1 ? 'item' : t('items', 'itens') }}</a>
+              <span v-if="c.synced"> · {{ c.activities }} {{ c.activities === 1 ? 'item' : t('items', 'itens') }}</span>
             </p>
             <template v-if="session.curate && siteFor(c.site)">
               <button v-for="option in matches(c).filter(e => !current(c, e))" :key="option.catalogRevision.name"

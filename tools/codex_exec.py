@@ -105,9 +105,12 @@ def extract_patch(path, source, proposal):
             or "```" in line
         ):
             raise ValueError("Invalid explanation")
-    edits = proposal["edits"]
-    if not isinstance(edits, list) or not 1 <= len(edits) <= 16:
-        raise ValueError("Expected one to sixteen edits")
+    return apply_edits(path, source, proposal["edits"])
+
+
+def apply_edits(path, source, edits, *, max_edits=16, max_bytes=16000):
+    if not isinstance(edits, list) or not edits or (max_edits is not None and len(edits) > max_edits):
+        raise ValueError("Invalid number of edits")
     replacements = []
     for edit in edits:
         if not isinstance(edit, dict) or set(edit) != {"before", "after"}:
@@ -131,7 +134,7 @@ def extract_patch(path, source, proposal):
     if (
         not patch
         or not candidate.endswith("\n")
-        or len(patch.encode()) > 16000
+        or (max_bytes is not None and len(patch.encode()) > max_bytes)
         or "```" in patch
         or any(not c.isprintable() and c not in "\n\t" for c in patch)
     ):
@@ -146,7 +149,7 @@ def cli_environment():
     }
 
 
-def execute(prompt, model, effort, *, output_schema=SCHEMA):
+def execute(prompt, model, effort, *, output_schema=SCHEMA, timeout=300):
     with tempfile.TemporaryDirectory(prefix="ht-prompt-") as directory:
         schema = Path(directory) / "output.json"
         schema.write_text(json.dumps(output_schema))
@@ -187,7 +190,7 @@ def execute(prompt, model, effort, *, output_schema=SCHEMA):
             input=prompt.encode(),
             cwd=directory,
             env=cli_environment(),
-            timeout=300,
+            timeout=timeout,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=True,

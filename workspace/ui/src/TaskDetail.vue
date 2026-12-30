@@ -17,6 +17,7 @@ import { api, useAction, fieldNames, taskPhase, taskTitle, catalogLink, taskLink
 import { historyLink, provider, sourceLink } from './traceLinks.js'
 import Status from './Status.vue'
 import CaseDraft from './CaseDraft.vue'
+import CaseAdaptation from './CaseAdaptation.vue'
 import CodexScope from './CodexScope.vue'
 import DeliveryReview from './DeliveryReview.vue'
 import ReviewExpectations from './ReviewExpectations.vue'
@@ -150,7 +151,6 @@ const canDraft = computed(() =>
   status.value.evaluation?.verdict === 'accepted' && status.value.classification === 'engineering' &&
   plan.value?.adaptation?.memory === 'enabled' && run.value?.toolCalls?.length === 0
 )
-const comparison = computed(() => plan.value?.adaptation?.catalogComparison)
 const removals = computed(() => new Map((plan.value?.composition?.removals || []).map(item => [item.name, item])))
 const options = computed(() => status.value.executorChoices || { agents: {}, skills: {} })
 const offer = computed(() => status.value.caseSuggestion)
@@ -163,9 +163,15 @@ const proposedBrief = computed(() => {
   }
   return result
 })
+const scopedDelivery = computed(() => fileTask.value && props.session.codexDelivery === true)
+function invalidCriteria(text) {
+  if (!scopedDelivery.value) return /[\r\n]/.test(text)
+  const lines = (text || '').trimEnd().split(/\r?\n/)
+  return !lines.some(line => line.trim())
+}
 const overLimit = computed(() => fileTask.value
-  ? Object.keys(fieldNames).some(k => proposedBrief.value[k]?.length > 1500) ||
-    /[\r\n]/.test(proposedBrief.value.acceptance)
+  ? (!scopedDelivery.value && Object.keys(fieldNames).some(k => proposedBrief.value[k]?.length > 1500)) ||
+    invalidCriteria(proposedBrief.value.acceptance)
   : proposedBrief.value.acceptance?.length > 3000)
 function buildPlan() {
   if (unavailable.value) return
@@ -333,7 +339,7 @@ async function change(action, fields = {}) {
   <a v-if="!desk" class="back" href="#/studio"><ArrowLeft :size="15" />{{ t('Task studio','Tarefas') }}</a>
   <p v-if="error" id="task-error" tabindex="-1" class="error" role="alert">{{ error }}</p>
   <p v-if="!task">{{ t('Opening task…','Abrindo tarefa…') }}</p>
-  <ReviewDesk v-else-if="desk" :key="status.executionId" :task="task" :eligible="Boolean(canEvaluate)"
+  <ReviewDesk v-else-if="desk" :opinion="session.codexOpinion" :key="status.executionId" :task="task" :eligible="Boolean(canEvaluate)"
     :query="query" @refresh="reloadReview" @editing="addingEvidence=$event"
     :busy="busy" :error="error" :notice="reviewNotice" v-model:verdict="verdict" v-model:comment="comment" @evaluate="evaluate" />
   <template v-else
@@ -493,7 +499,7 @@ async function change(action, fields = {}) {
               v-model="answer"
               :disabled="consulting"
               rows="3"
-              :maxlength="fileTask ? 1500 : direct ? 3000 : 5000"
+              :maxlength="scopedDelivery ? undefined : fileTask ? 1500 : direct ? 3000 : 5000"
               required
               :placeholder="t('Add the missing details…','Complete o pedido…')"
             ></textarea>
@@ -569,12 +575,13 @@ async function change(action, fields = {}) {
               </div>
               <small v-if="overLimit" role="alert">Keep the combined acceptance criteria within 3,000 characters.</small>
             </section>
-            <p v-if="fileTask" id="brief-guidance" class="meta">{{ t('Use one acceptance criterion on a single line. Each field allows up to 1,500 characters.','Este perfil verifica um único critério de aceite, em uma linha. Cada campo comporta até 1.500 caracteres.') }}</p>
+            <p v-if="scopedDelivery" id="brief-guidance" class="meta">{{ t('One criterion per line. The plan shows which checks run automatically.','Use um critério por linha. O plano mostra quais têm verificação automática.') }}</p>
+            <p v-else-if="fileTask" id="brief-guidance" class="meta">{{ t('Use one acceptance criterion on a single line. Each field allows up to 1,500 characters.','Este perfil verifica um único critério de aceite, em uma linha. Cada campo comporta até 1.500 caracteres.') }}</p>
             <label v-for="(title, k) in briefLabels" :key="k">
               {{ title }}<small v-if="k === 'acceptance' && status.acceptanceProposal && !task.spec.brief">{{ t('Suggested by the elicitor. Edit or keep this check when you confirm.', 'Sugestão do agente. Você pode ajustar o critério antes de confirmar.') }}</small>
-              <textarea v-if="fileTask && k === 'acceptance'" v-model="brief[k]" rows="5" maxlength="1500" @keydown.enter.prevent
+              <textarea v-if="fileTask && k === 'acceptance'" v-model="brief[k]" rows="5" :maxlength="scopedDelivery ? undefined : 1500" @keydown.enter="!scopedDelivery && $event.preventDefault()"
                 :aria-describedby="overLimit ? 'criterion-error' : 'brief-guidance'" :aria-invalid="overLimit" required></textarea>
-              <textarea v-else v-model="brief[k]" :rows="k==='acceptance' ? 5 : 3" :maxlength="fileTask ? 1500 : 3000" required></textarea>
+              <textarea v-else v-model="brief[k]" :rows="k==='acceptance' ? 5 : 3" :maxlength="scopedDelivery ? undefined : fileTask ? 1500 : 3000" required></textarea>
             </label>
             <label v-if="!pilot && status.executorChoices">Delivery mode
               <select :value="requirements.source === 'brief' ? 'brief' : 'report'" @change="setMode($event.target.value)">
@@ -583,7 +590,8 @@ async function change(action, fields = {}) {
               </select>
             </label>
             <template v-if="pilot">
-              <p v-if="overLimit" id="criterion-error" class="error" role="alert">{{ t('Keep each field within 1,500 characters and the criterion on one line.','Use até 1.500 caracteres por campo e mantenha o critério em uma linha.') }}</p>
+              <p v-if="overLimit && scopedDelivery" id="criterion-error" class="error" role="alert">{{ t('Describe what would show that this task is complete.', 'Descreva o que demonstraria a conclusão da tarefa.') }}</p>
+              <p v-else-if="overLimit" id="criterion-error" class="error" role="alert">{{ t('Keep each field within 1,500 characters and the criterion on one line.','Use até 1.500 caracteres por campo e mantenha o critério em uma linha.') }}</p>
               <label v-if="direct">{{ t('Supporting material (optional)','Material de referência (opcional)') }}
                 <textarea v-model="requirements.materials" maxlength="12000" rows="4" :placeholder="t('Supply facts, observations or a draft to work from.','Inclua fatos, observações ou um texto de referência.')"></textarea>
               </label>
@@ -688,25 +696,7 @@ async function change(action, fields = {}) {
               >{{ agentTitle(plan.agent) }} <ArrowUpRight :size="16"
             /></a>
             <p v-if="!pilot">{{ plan.summary }}</p>
-            <template v-if="plan.adaptation && !pilot">
-              <p v-if="plan.adaptation.case">Based on approved Case <a :href="catalogLink(plan.adaptation.case.name)">{{ plan.adaptation.case.name }}</a>,
-                version {{ plan.adaptation.case.version }}, generation {{ plan.adaptation.case.generation }}. Approved by {{ plan.adaptation.case.approvedBy }}.</p>
-              <p v-else>Composed from the project catalog. No Case contributed to this proposal.</p>
-              <p v-if="plan.adaptation.case">Retained: {{ plan.adaptation.retained.join(', ') || 'none' }}.
-                {{ t('Added','Adicionados') }} · {{ plan.adaptation.added.join(', ') || '—' }}. {{ t('Omitted','Omitidos') }} · {{ plan.adaptation.omitted.join(', ') || '—' }}.</p>
-              <template v-if="comparison">
-                <p v-if="comparison.effect === 'changed'">
-                  Compared with the initial catalog choice ({{ comparison.agent }}), the Case changed the configuration.
-                  <span v-if="comparison.added.length"> Added {{ comparison.added.join(', ') }}.</span>
-                  <span v-if="comparison.removed.length"> Removed {{ comparison.removed.join(', ') }}.</span>
-                  {{ comparison.promptChanged ? 'The executor prompt changed.' : 'The executor prompt stayed the same.' }}
-                </p>
-                <p v-else-if="comparison.effect === 'unchanged'">The catalog alone proposed the same configuration.</p>
-                <p v-else>The catalog alone could not identify a sufficient configuration.</p>
-                <p class="muted">This comparison uses catalog rankings before runtime checks. No alternative was run.</p>
-              </template>
-              <small>Required capabilities · {{ (plan.requiredCapabilities || []).join(', ') }}</small>
-            </template>
+            <CaseAdaptation v-if="plan.adaptation && !pilot" :plan="plan" />
             <p v-if="plan.composition">
               Candidate configuration · {{ plan.composition.costReason }}
             </p>

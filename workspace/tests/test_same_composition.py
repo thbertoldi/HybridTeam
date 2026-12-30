@@ -208,12 +208,12 @@ def add_case(entries, name, components, strong=True):
 
 
 def plan(entries, verify=None, memory="enabled"):
-    brief = dict(
-        outcome="Review the API contract.",
-        context="Draft documentation for list().",
-        constraints="Use supplied text.",
-        acceptance="Explain empty pages.",
-    )
+    brief = {
+        "outcome": "Review the API contract.",
+        "context": "Draft documentation for list().",
+        "constraints": "Use supplied text.",
+        "acceptance": "Explain empty pages.",
+    }
     spec = {
         "brief": brief,
         "requirements": {"source": "brief", "materials": "list() returns []"},
@@ -237,9 +237,12 @@ class PlannerDistance(unittest.TestCase):
             (selected["case"]["name"], selected["fit"]),
             (
                 expected,
-                dict(
-                    changes=changes, total=total, replaced=[], alternatives=alternatives
-                ),
+                {
+                    "changes": changes,
+                    "total": total,
+                    "replaced": [],
+                    "alternatives": alternatives,
+                },
             ),
         )
         self.assertEqual(actual, plan(dict(reversed(self.entries.items()))))
@@ -258,7 +261,7 @@ class PlannerDistance(unittest.TestCase):
     def test_c1_fraction_and_name_as_in_receipt(self):
         base = {
             "agent": PROFILE,
-            "components": [dict(name=n, version="1") for n in ["x", "y"]],
+            "components": [{"name": n, "version": "1"} for n in ["x", "y"]],
             "gaps": [],
         }
         entries = {n: entry(n, "Skill", []) for n in [PROFILE, "x", "y", "z", "w"]}
@@ -276,17 +279,21 @@ class PlannerDistance(unittest.TestCase):
         self.assertEqual(
             values,
             [
-                (name, dict(changes=1, total=den, replaced=[], alternatives=2))
+                (name, {"changes": 1, "total": den, "replaced": [], "alternatives": 2})
                 for name, den in [("b", 3), ("c", 3), ("a", 2)]
             ],
         )
 
     def test_c1_multiple_replacements_and_empty(self):
         self.assertEqual(
-            adaptation_fit(dict(z="1", x="1", a="1"), dict(a="2", x="1", z="2")),
-            dict(changes=4, total=5, replaced=["a", "z"]),
+            adaptation_fit(
+                {"z": "1", "x": "1", "a": "1"}, {"a": "2", "x": "1", "z": "2"}
+            ),
+            {"changes": 4, "total": 5, "replaced": ["a", "z"]},
         )
-        self.assertEqual(adaptation_fit({}, {}), dict(changes=0, total=0, replaced=[]))
+        self.assertEqual(
+            adaptation_fit({}, {}), {"changes": 0, "total": 0, "replaced": []}
+        )
         for seq in product([None, "1", "2"], repeat=6):
             left, right = [
                 {k: v for k, v in zip("zxa", t) if v} for t in [seq[:3], seq[3:]]
@@ -296,7 +303,7 @@ class PlannerDistance(unittest.TestCase):
             total = len(left) + len(right) - same
             self.assertEqual(
                 adaptation_fit(left, right),
-                dict(total=total, changes=total - same, replaced=replaced),
+                {"total": total, "changes": total - same, "replaced": replaced},
             )
 
     def test_c2_strong_revision_wins_across_hints(self):

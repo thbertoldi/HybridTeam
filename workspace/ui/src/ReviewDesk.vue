@@ -4,19 +4,22 @@ import {
   ArrowLeft, ArrowUpRight, ArrowRight, Check, ChevronLeft, ChevronRight, CircleAlert, CircleCheck,
   FileText, ClipboardCheck, Clock3, CodeXml, Command, Boxes, Cpu, FileCode2, FileSearch, Fingerprint, GitBranch,
   Layers3, Maximize2, Minimize2, PackageCheck, ScrollText, ShieldCheck, TestTube2, X, XCircle, Wrench, BookOpen,
-  History, ExternalLink
+  History, ExternalLink, Workflow
 } from 'lucide-vue-next'
 import { t } from './locale.js'
 import { when, catalogLink, componentLabel, taskLink, taskTitle, validSourceRevision } from './shared.js'
 import { historyLink, provider, sourceFileLink, sourceLink } from './traceLinks.js'
 import { workType, evidenceType } from './taskTypes.js'
+import DeliveryFlow from './DeliveryFlow.vue'
+import CaptureExpiry from './CaptureExpiry.vue'
 import IntakeAgent from './IntakeAgent.vue'
 import ReviewText from './ReviewText.vue'
 import CriterionEvidence from './CriterionEvidence.vue'
 import './review-desk.css'
 
+const SecondOpinion = defineAsyncComponent(() => import('./SecondOpinion.vue'))
 const TaskHistory = defineAsyncComponent(() => import('./TaskHistory.vue'))
-const props = defineProps({ task: Object, eligible: Boolean, busy: Boolean, error: String, notice: String, query: Object })
+const props = defineProps({ task: Object, opinion: Object, eligible: Boolean, busy: Boolean, error: String, notice: String, query: Object })
 const emit = defineEmits(['evaluate', 'editing', 'refresh'])
 const verdict = defineModel('verdict', { type: String, required: true })
 const comment = defineModel('comment', { type: String, required: true })
@@ -33,7 +36,10 @@ const type = computed(() => workType(props.task))
 const code = computed(() => run.value.codeChange)
 const document = computed(() => run.value.document)
 const summary = computed(() => document.value?.summary || run.value.result?.split('```')[0].trim())
-const changes = computed(() => run.value.result?.match(/```diff\r?\n([\s\S]*)```\s*$/)?.[1] || '')
+const diff = computed(() => run.value.result?.match(/```diff\r?\n([\s\S]*)```\s*$/)?.[1] || '')
+const fileIndex = ref(0)
+const file = computed(() => code.value?.changedFiles?.[fileIndex.value])
+const changes = computed(() => diff.value.split(/(?=^--- a\/[^\n]+\n\+\+\+ b\/[^\n]+\n@@ )/m)[fileIndex.value] || '')
 const counts = computed(() => {
   const rows = changes.value.split('\n').slice(2)
   return { added: rows.filter(s => s.startsWith('+')).length, removed: rows.filter(s => s.startsWith('-')).length }
@@ -55,14 +61,39 @@ const decision = ref(null)
 const viewer = ref(null)
 const focusPage = ref(null)
 const expanded = ref(false)
-const current = ref(0)
+// Keep the original IDs and sequence. Open the strongest unresolved observation first.
+const issues = computed(() => {
+  if (!matched.value) return []
+  const rows = new Map((run.value.delivery?.evidence || []).map(row => [row.criterion, row]))
+  return report.value.criteria.flatMap((c, index) => {
+    const row = rows.get(c.id)
+    if (['text-differs','unexpected-lab'].includes(c.signal?.kind))
+      return [{ index, priority: 0, label: t('Conflicting evidence','Evidências divergentes') }]
+    if (row?.candidatePassed === false)
+      return [{ index, priority: 1, label: t('Test failed','Teste falhou') }]
+    if (row && row.candidatePassed === null)
+      return [{ index, priority: 2, label: t('Human check','Verificação humana') }]
+    return []
+  }).sort((a,b) => a.priority - b.priority)
+})
+const current = ref(issues.value[0]?.index || 0)
+const pending = computed(() => issues.value.find(i => i.index !== current.value) || issues.value[0])
 const selected = computed(() => report.value.criteria[current.value])
 const evidence = ref()
+const delivery = computed(() => matched.value && plan.value.deliveryProtocol === 'studio-delivery-v1' && run.value.delivery)
+const explanation = computed(() => delivery.value?.evidence?.find(e => e.criterion === selected.value?.id))
+const diagram = computed(() => delivery.value?.diagram?.criterion === selected.value?.id ? delivery.value.diagram : null)
+const checked = computed(() => compared.value && (delivery.value ?
+  typeof explanation.value?.candidatePassed === 'boolean' && typeof explanation.value?.originalPassed === 'boolean'
+  : report.value.criteria.length === 1))
+const beforePass = computed(() => explanation.value?.originalPassed === true)
+const afterPass = computed(() => explanation.value?.candidatePassed ?? candidate.value?.passed)
+const expired = computed(() => report.value.items?.find(i => i.expired))
 const attachment = kind => matched.value && report.value.items?.find(i => i.criterion === selected.value?.id && i.content.kind === kind)
 const editing = ref(false)
 const sourceUrl = computed(() => sourceLink(props.task.provenance))
 const fileUrl = computed(() => {
-  const input = report.value.inputs?.find(row => row.sourceFile?.path === code.value?.changedFiles?.[0])
+  const input = report.value.inputs?.find(row => row.sourceFile?.path === file.value)
   return input ? sourceFileLink(props.task, input) : ''
 })
 const expected = computed(() => selected.value?.expected || report.value.expected || [code.value ? 'patch' : 'document'])
@@ -92,7 +123,7 @@ async function inspect(view, criterion, attachment) {
   if (index >= 0) changedCriterion(index)
   await nextTick()
   if (attachment) return evidence.value?.open(attachment)
-  selectItem(view === 'checks' && code.value ? 'test' : view === 'passage' && passage.value ? 'passage' : 'work')
+  selectItem(view === 'diagram' && diagram.value ? 'diagram' : view === 'checks' && code.value ? 'test' : view === 'passage' && passage.value ? 'passage' : 'work')
   viewer.value?.scrollIntoView({ block: 'nearest' })
 }
 function editAttachment(active) {
@@ -101,12 +132,13 @@ function editAttachment(active) {
 }
 const passage = computed(() => matched.value && selected.value?.passage)
 function initialView() {
-  return passage.value ? 'passage' : code.value && compared.value ? 'test' : 'work'
+  return diagram.value ? 'diagram' : passage.value ? 'passage' : code.value && compared.value ? 'test' : 'work'
 }
 const item = ref(initialView())
 const fullCriterion = ref(false)
 const items = computed(() => code.value
-  ? [['test', t('Tests','Testes'), TestTube2], ['work', t('View code','Ver código'), FileCode2]]
+  ? [...(diagram.value ? [['diagram', t('Decision flow','Diagrama'), Workflow]] : []),
+    ['test', t('Tests','Testes'), TestTube2], ['work', t('View code','Ver código'), FileCode2]]
   : [...(passage.value ? [['passage', t('Passage','Trecho') + ' · ' + selected.value.id, FileSearch]] : []),
     ['work', t('Document','Documento'), FileText], ['materials', t('Materials','Materiais'), Layers3]])
 const blocked = computed(() => !matched.value || props.busy || editing.value || !props.eligible)
@@ -126,7 +158,7 @@ const selectedAdvice = computed(() => (report.value.proposals || []).flatMap(p =
   .filter(row => row[0] === selected.value?.id).map(row => row[2]))
 const available = computed(() => ({
   patch: !!code.value && !!changes.value, document: Boolean(document.value?.artifact),
-  test: !!compared.value && report.value.criteria.length === 1,
+  test: checked.value, flow: Boolean(diagram.value),
 }))
 function changedCriterion(index) {
   fullCriterion.value = false
@@ -189,7 +221,8 @@ function sent(skill) {
       <button v-for="[id,title,icon] in sections" :key="id" type="button" :aria-pressed="page === id"
         @click="navigate(id)"><component :is="icon" :size="17" />{{ title }}</button>
     </nav>
-    <p v-if="!matched" class="error" role="alert">{{ t('The delivery cannot be verified. Refresh before deciding.','Não foi possível verificar a entrega. Atualize a tarefa antes de decidir.') }}</p>
+    <CaptureExpiry v-if="expired && page!=='history'" :item="expired" />
+    <p v-else-if="!matched && !expired" class="error" role="alert">{{ t('The delivery cannot be verified. Refresh before deciding.','Não foi possível verificar a entrega. Atualize a tarefa antes de decidir.') }}</p>
     <p v-else-if="staleReview" class="error" role="alert">{{ t('The saved assessment cannot be linked to the current evidence.', 'O parecer salvo não foi vinculado às evidências atuais.') }}</p>
     <p v-if="evaluated && !staleReview" id="owner-evaluation" tabindex="-1" class="desk-evaluation"><b>{{ states[evaluated.verdict] }}</b> · <span>{{ evaluated.comment }}</span> · {{ when(evaluated.at) }}</p>
 
@@ -204,15 +237,17 @@ function sent(skill) {
             <p>{{ summary }}</p>
           </div>
         </div>
-        <div v-if="compared" class="desk-compare">
+        <p v-if="delivery?.suitePassed === false" class="error" role="alert">{{ t('The complete test suite failed. Inspect the execution before deciding.','O conjunto completo de testes falhou. Revise a execução antes de decidir.') }}</p>
+        <div v-if="checked" class="desk-compare">
           <button type="button" @click="selectItem('test')">
-            <span class="desk-icon no"><XCircle :size="21" /></span>
-            <span><small>{{ t('Original','Versão original') }}</small><b>{{ t('Test failed','Teste falhou') }}</b></span>
+            <span class="desk-icon" :class="beforePass?'yes':'no'"><component :is="beforePass ? CircleCheck : XCircle" :size="21" /></span>
+            <span><small>{{ t('Original','Versão original') }}{{ delivery ? ' · '+selected.id : '' }}</small><b>{{ beforePass ? t('Test passed','Teste passou') : t('Test failed','Teste falhou') }}</b></span>
             <span class="desk-connector" aria-hidden="true"><ArrowRight :size="19"/></span>
-            <span class="desk-icon" :class="candidate.passed?'yes':'no'"><component :is="candidate.passed ? CircleCheck : XCircle" :size="22" /></span>
-            <span><small>{{ t('Proposed version','Com a alteração') }}</small><b>{{ candidate.passed ? t('Test passed','Teste passou') : t('Test failed','Teste falhou') }}</b></span>
+            <span class="desk-icon" :class="afterPass?'yes':'no'"><component :is="afterPass ? CircleCheck : XCircle" :size="22" /></span>
+            <span><small>{{ t('Proposed version','Com a alteração') }}</small><b>{{ afterPass ? t('Test passed','Teste passou') : t('Test failed','Teste falhou') }}</b></span>
           </button>
         </div>
+        <div v-else-if="explanation" class="desk-validation"><CircleAlert :size="22"/>{{ t('This criterion needs a reviewer. No automated check is linked.', 'Este critério precisa de revisão humana. Não há teste automático vinculado.') }}</div>
         <div v-else-if="document && preserved" class="desk-validation">
           <ShieldCheck :size="22" /><span>{{ t('Format and inputs were checked. Compare the claims with your sources.','Formato e insumos conferidos. Compare o conteúdo com as fontes.') }}</span>
         </div>
@@ -225,8 +260,12 @@ function sent(skill) {
             :aria-pressed="expanded" @click="expanded=!expanded"><component :is="expanded ? Minimize2 : Maximize2" :size="17" /></button>
         </div>
         <section ref="viewer" class="desk-view" tabindex="0"  :aria-label="items.find(x=>x[0]===item)?.[1]" :key="item+current">
-          <template v-if="item==='work' && code">
-            <div class="desk-file"><FileCode2 :size="17"/><b>{{ code.changedFiles?.[0]?.split('/').at(-1) }}</b>
+          <DeliveryFlow v-if="item==='diagram' && diagram" :diagram="diagram" />
+          <template v-else-if="item==='work' && code">
+            <div class="desk-file"><FileCode2 :size="17"/><select v-if="code.changedFiles?.length>1" v-model="fileIndex" :aria-label="t('Changed file','Arquivo alterado')">
+                <option v-for="(path,index) in code.changedFiles" :key="path" :value="index">{{ path.split('/').at(-1) }}</option>
+              </select>
+              <b v-else>{{ file?.split('/').at(-1) }}</b>
               <span class="insert">+{{ counts.added }}</span><span class="remove">−{{ counts.removed }}</span>
               <a v-if="fileUrl" :href="fileUrl" target="_blank" rel="noopener noreferrer">{{ t('Original file', 'Arquivo original') }} <ExternalLink :size="15" /></a>
             </div>
@@ -235,19 +274,27 @@ function sent(skill) {
             <p v-else>{{ t('No patch recorded','Sem alteração registrada') }}</p>
           </template>
           <div v-else-if="item==='test'" class="desk-paper">
-            <h3>{{ t('Regression check','Teste de regressão') }}</h3>
-            <div class="test-summary">
+            <template v-if="explanation">
+              <h3>{{ selected.id }} · {{ t('What changes','O que muda') }}</h3>
+              <p>{{ explanation.change }}</p>
+            </template>
+            <h3 v-if="!explanation || checked">{{ t('Regression check','Teste de regressão') }}</h3>
+            <div v-if="!explanation || checked" class="test-summary">
               <TestTube2 :size="22" />
-              <span><b>{{ module }}</b><small>{{ code.changedFiles?.[0]?.split('/').at(-1) }}</small></span>
-              <span v-if="compared" class="test-status" :class="{failed: !candidate.passed}">
-                <component :is="candidate.passed ? CircleCheck : XCircle" :size="17" />
-                {{ candidate.passed ? t('Passed','Passou') : t('Failed','Falhou') }}
+              <span><b>{{ module }}</b><small>{{ code.changedFiles?.map(p => p.split('/').at(-1)).join(' · ') }}</small></span>
+              <span v-if="checked" class="test-status" :class="{failed: !afterPass}">
+                <component :is="afterPass ? CircleCheck : XCircle" :size="17" />
+                {{ afterPass ? t('Passed','Passou') : t('Failed','Falhou') }}
               </span>
             </div>
-            <p v-if="compared">{{ t('Both versions ran the same test in isolation. Deployment was not checked.',
+            <p v-if="checked">{{ t('Both versions ran the same test in isolation. Deployment was not checked.',
               'O executor rodou o mesmo teste em cada versão, de forma isolada. A publicação não foi verificada.') }}</p>
             <p v-else>{{ t('No verified comparison for this execution.', 'Não há comparação verificada para esta execução.') }}</p>
-            <div v-for="a in selectedAdvice" :key="a" class="test-tip"><h3><FileSearch :size="17"/>{{ t('Agent suggestion to verify','O agente sugere conferir') }}</h3><p>{{ a.replace(/^C[0-9]+\s*[—:-]\s*/,'') }}</p></div>
+            <div v-if="explanation" class="test-tip">
+              <h3><FileSearch :size="17"/>{{ t('How to check · agent suggestion','Como conferir · sugestão do agente') }}</h3>
+              <p>{{ explanation.verify }}</p>
+            </div>
+            <div v-for="a in (explanation ? [] : selectedAdvice)" :key="a" class="test-tip"><h3><FileSearch :size="17"/>{{ t('Agent suggestion to verify','O agente sugere conferir') }}</h3><p>{{ a.replace(/^C[0-9]+\s*[—:-]\s*/,'') }}</p></div>
           </div>
           <div v-else-if="item==='passage' && passage" class="desk-paper linked-passage">
             <small><FileSearch :size="16"/>{{ passage.source==='heading' ? t('Section marked by the author','Seção identificada pelo autor') : t('Exact passage suggested by the agent','Trecho literal sugerido pelo agente') }}</small>
@@ -273,6 +320,11 @@ function sent(skill) {
             <small v-if="selected">{{ current+1 }} / {{ report.criteria.length }}</small>
           </div>
           <template v-if="selected">
+            <button v-if="pending" type="button" class="criterion-priority"
+              @click="changedCriterion(pending.index)">
+              <CircleAlert :size="16" />{{ pending.label }} · {{ report.criteria[pending.index].id }}
+              <ArrowRight v-if="pending.index!==current" :size="16"/>
+            </button>
             <div class="criterion-steps" v-if="report.criteria.length>1">
               <button type="button" :disabled="!current" :aria-label="t('Previous criterion','Critério anterior')" @click="changedCriterion(current-1)"><ChevronLeft :size="18"/></button>
               <div class="criterion-track">
@@ -292,8 +344,11 @@ function sent(skill) {
           <div class="expected-proof" :key="'e'+selected?.id">
             <h3>{{ t('Evidence to check','Evidências a conferir') }}</h3>
             <button v-if="passage && !expected.includes('document')" type="button" @click="selectItem('passage')"><FileText :size="19"/>{{ t('Read passage','Ler trecho') }} · {{ selected.id }}<ArrowUpRight :size="16" /></button>
+            <button v-if="diagram && !expected.includes('flow')" type="button" @click="selectItem('diagram')">
+              <Workflow :size="19"/>{{ t('Decision flow','Diagrama da decisão') }}<ArrowUpRight :size="16"/>
+            </button>
             <template v-for="kind in expected" :key="kind">
-              <button type="button" v-if="available[kind]" @click="selectItem(kind==='test'?'test':passage?'passage':'work')">
+              <button type="button" v-if="available[kind]" @click="selectItem(kind==='flow'?'diagram':kind==='test'?'test':passage?'passage':'work')">
                 <component :is="evidenceType(kind).icon" :size="19"/>{{ passage && kind==='document' ? t('Read passage','Ler trecho')+' · '+selected.id : evidenceType(kind).label }}<ArrowUpRight :size="16"/>
               </button>
               <button type="button" v-else-if="attachment(kind)" @click="evidence.open(attachment(kind).id)">
@@ -306,10 +361,15 @@ function sent(skill) {
           </div>
           <CriterionEvidence v-if="selected && Array.isArray(report.items)" ref="evidence" :task="task"
             :criterion="selected" :editable="eligible && !busy && matched" @editing="editAttachment" @refresh="emit('refresh')" />
+          <SecondOpinion v-if="opinion && matched && selected && code && status.phase==='Succeeded' && (!opinion.scope || opinion.scope===plan.scopeSha256)"
+            :key="status.executionId + ':' + report.digest" :task="task" :criterion="selected.id" />
           <button v-if="selected" type="button" class="criterion-trace" @click="navigate('history','evidence')">
             <History :size="17" aria-hidden="true"/>{{ t('Trace this criterion','Rastrear este critério') }} <ArrowRight :size="16" aria-hidden="true"/>
           </button>
         </section>
+        <div v-if="explanation" class="desk-limit"><CircleAlert :size="18" />
+          <div><b>{{ t('Limit of this check','Limite da verificação') }}</b><p>{{ explanation.limitation }}</p></div>
+        </div>
         <div v-if="document?.limits?.length || document?.reviewCriteria?.length" class="desk-limit"><CircleAlert :size="18" />
           <div><b>{{ t('Before accepting','Antes de aceitar') }}</b><p>{{ document.limits?.[0] }}</p>
           <details v-if="document.limits?.length>1"><summary>{{ t('Other limitations','Outras ressalvas') }}</summary>

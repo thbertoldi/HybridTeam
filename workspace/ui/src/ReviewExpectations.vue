@@ -4,18 +4,19 @@ import { ScanEye, CircleHelp } from 'lucide-vue-next'
 import { t } from './locale.js'
 import { api } from './shared.js'
 import { evidenceType, workType } from './taskTypes.js'
+import TaskBreakdown from './TaskBreakdown.vue'
 
 const props = defineProps({ task: Object, brief: Object, report: Boolean, live: Boolean })
 const preview = ref(null)
 const waiting = ref(false)
-const failed = ref(false)
+const failed = ref(null)
 const saved = computed(() => props.task.reviewPreview || props.task.deliveryReview)
 const request = computed(() => props.live ? JSON.stringify({
   outcome: props.brief.outcome || '', acceptance: props.brief.acceptance || '', report: props.report,
 }) : '')
 watch([request, () => props.task.metadata.name], ([value, name], _, cleanup) => {
   preview.value = null
-  failed.value = false
+  failed.value = null
   waiting.value = !!value
   if (!value) return
   let current = true
@@ -23,8 +24,8 @@ watch([request, () => props.task.metadata.name], ([value, name], _, cleanup) => 
     try {
       const result = await api('tasks/' + encodeURIComponent(name) + '/review-preview', JSON.parse(value))
       if (current) preview.value = result
-    } catch {
-      if (current) failed.value = true
+    } catch (error) {
+      if (current) failed.value = error
     } finally {
       if (current) waiting.value = false
     }
@@ -43,6 +44,7 @@ const criteria = computed(() => view.value?.criteria || [])
     </div>
     <h3><ScanEye :size="18" />{{ t('Expected evidence','Evidências esperadas') }}</h3>
     <p v-if="waiting" role="status">{{ t('Updating…','Atualizando…') }}</p>
+    <p v-else-if="failed?.status === 413" role="alert">{{ t('The preview request exceeds 3 MiB. Reduce the total size of the submitted text.', 'A solicitação de prévia excede 3 MiB. Reduza o tamanho total do texto enviado.') }}</p>
     <p v-else-if="failed" role="status">{{ t('Preview unavailable. Check the plan before running.', 'Prévia indisponível. Confira o plano antes da execução.') }}</p>
     <template v-else>
       <div class="expected-types">
@@ -57,6 +59,7 @@ const criteria = computed(() => view.value?.criteria || [])
       <p v-if="criteria.some(c=>c.expected.some(k=>!view.expected.includes(k)))" class="additional">
         <CircleHelp :size="17"/>{{ t('Additional evidence may need an independent source.', 'A conferência pode exigir outras fontes além da entrega do agente.') }}
       </p>
+      <TaskBreakdown v-if="view?.scope" :task="task" :scope="view.scope" :outcome="brief?.outcome" />
     </template>
   </section>
 </template>
@@ -73,7 +76,7 @@ svg{flex:none}
 .expected-types,ol{display:grid;gap:8px}
 .expected-types span{color:var(--accent);font-weight:600}
 ol{padding:0;margin:16px 0 0;max-height:20rem;overflow:auto;scrollbar-width:thin}
-li{align-items:start;border-top:1px solid var(--line);padding:12px 3px 6px 0}
+li{align-items:start;border-top:1px solid var(--line);padding:12px 3px 6px 0;overflow-wrap:anywhere}
 li b{font-size:.85rem;color:var(--muted);padding-top:2px}
 li span{margin-top:6px;color:var(--accent)}
 .additional{align-items:start;color:var(--warning);margin-top:12px;font-size:.88rem}
