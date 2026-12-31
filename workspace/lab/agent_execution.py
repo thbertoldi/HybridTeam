@@ -84,8 +84,11 @@ class Dispatcher:
         self.attempted = False
 
     def receipt(self):
+        original = self.values.get("original")
+        passed = not self.document and not self.attempted and original and all(value is True for value in original)
         return {"target": self.cluster.target, "namespace": self.cluster.namespace,
                 "workerSha256": self.plan["kubernetes"]["workerSha256"], "planFingerprint": self.plan["fingerprint"],
+                **({"originalPassed": True} if passed else {}),
                 "jobs": list(self.dispatches.values()), "modelAttempted": self.attempted}
 
     def checkpoint(self, entry=None):

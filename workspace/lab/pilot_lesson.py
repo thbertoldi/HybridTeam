@@ -104,11 +104,22 @@ def _check_patch(spec, plan, run):
         require(re.fullmatch(r"workspace/hybridteam_workspace/[a-z][a-z0-9_]*\.py", source["path"]),
                 "Unexpected source path.")
     materials = spec["requirements"]["materials"]
+    if scoped and materials == "":
+        # Project plans pin the module snapshots separately from the owner's brief.
+        design, policy = plan.get("projectCheck"), plan.get("projectPolicy")
+        require(
+            isinstance(design, str) and re.fullmatch(HEX, design) and design == spec.get("projectCheck")
+            and isinstance(policy, str) and re.fullmatch(HEX, policy)
+            and plan["scopeSha256"] == fingerprint({"projectPolicy": policy, "code": plan["taskUID"]})
+            and plan["check"]["module"] == "test_project_" + design[:16],
+            "Expected the confirmed project test and its task authorization.",
+        )
+    else:
+        require(filled(materials), "Expected the supplied materials.")
     require(
         all(re.fullmatch(HEX, checksum) for checksum in files.values())
         and filled(spec["request"])
         and filled(spec["brief"]["acceptance"])
-        and filled(materials)
         and re.fullmatch(HEX, plan["promptSha256"])
         and run["promptSha256"] == plan["promptSha256"]
         and run["inputDigests"]

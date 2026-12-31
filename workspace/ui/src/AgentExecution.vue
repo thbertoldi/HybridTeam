@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { Bot, CircleAlert, FileText, FlaskConical, Server } from 'lucide-vue-next'
 import { t } from './locale.js'
-import { matchesAgentDestination } from './shared.js'
+import { matchesAgentDestination, originalChecksPassed } from './shared.js'
 
 const props = defineProps({ status: { type: Object, required: true }, matched: Boolean })
 const target = computed(() => props.status.plan.kubernetes)
@@ -40,7 +40,11 @@ const time = value => value && Number.isFinite(Date.parse(value)) ? clock.value.
         'O Studio não conseguiu vincular os registros dos Jobs a este plano e à entrega.') }}
     </p>
     <template v-else>
-      <p v-if="failed" class="agent-warning" role="status">
+      <p v-if="originalChecksPassed(status)" role="status">
+        {{ t('The original version passed every linked check. No change was proposed.',
+          'A versão original passou em todos os testes vinculados. Nenhuma alteração foi proposta.') }}
+      </p>
+      <p v-else-if="failed" class="agent-warning" role="status">
         <CircleAlert :size="17" aria-hidden="true"/>
         {{ jobs.length ? t('Execution failed. These records may be incomplete.',
           'A execução falhou. Os registros podem estar incompletos.') :

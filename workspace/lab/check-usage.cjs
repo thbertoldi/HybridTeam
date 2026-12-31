@@ -429,3 +429,119 @@ test('Job time, removal and elapsed time stay separate across locales, including
   await p.setViewportSize({ width: 320, height: 710 })
   await capture(p, 'job-time-mobile')
 })
+
+test('test designer tokens appear before execution and stay separate from all other calls', async t => {
+  const task = 'studio-example-114'
+  const designs = [
+    { task, turn: 1, state: 'ready', model: 'design-example', inputTokens: 3040, cachedInputTokens: 2050, outputTokens: 0 },
+    { task, turn: 2, state: 'failed', model: 'design-example', outputTokens: 105, cachedInputTokens: 10 },
+    { task: 'nested/example', turn: 1, state: 'interrupted', model: 'design-' + 'z'.repeat(48) },
+    { task: 'project-' + 'x'.repeat(57), turn: 1, state: 'running' },
+  ]
+  const p = await studio(t, [
+    { json: { receipts: [], designs } },
+    { json: { receipts: [receipts[0]], designs, elicitation: [{ task, turn: 1, result: 'draft', inputTokens: 5, outputTokens: 2 }],
+      learning: [{ task, state: 'saved', delivery: 'code', inputTokens: 40, outputTokens: 9 }] } },
+    { json: { receipts: [], designs: [] } },
+  ], true, 'pt-BR')
+  await p.goto(origin + '/#/usage')
+  const panel = p.getByRole('region', { name: 'Tokens do agente de testes' })
+  await panel.waitFor()
+  assert.equal(await p.locator('.tokens, .learning, .elicitation, #runs').count(), 0)
+  assert.equal(await panel.locator('strong').innerText(), '3.145')
+  assert.match(await panel.innerText(), /Total parcial.*fora dos totais de execução e aprendizado.*falha ou interrompidas.*Cache na entrada.*1 de 4/s)
+  assert.deepEqual(await panel.locator('.context b').allTextContents(), ['3.040', '2.050', '105'])
+  const summary = panel.locator('summary')
+  await summary.press('Enter')
+  assert.equal(await panel.locator('.turn').count(), 4)
+  assert.match(await panel.locator('.turn').first().innerText(), /Chamada 1 · Proposta pronta.*Modelo solicitado · design-example.*Saída\s+0/s)
+  assert.match(await panel.locator('.turn').nth(1).innerText(), /Chamada 2 · Falhou.*Entrada\s+Ausente.*Cache\s+Ausente.*Saída\s+105/s)
+  assert.match(await panel.locator('.turn').nth(2).innerText(), /Interrompida/)
+  assert.match(await panel.locator('.turn').last().innerText(), /Em andamento.*Modelo solicitado · Desconhecido/s)
+  await p.keyboard.press('Tab')
+  assert.equal(await panel.locator('a:focus').getAttribute('href'), '#/task/' + task)
+  assert.equal(await panel.locator('a').nth(2).getAttribute('href'), '#/task/nested%2Fexample')
+  for (const width of [320, 768, 1440]) {
+    await p.setViewportSize({ width, height: 844 })
+    await capture(p, 'usage-designs-pt-' + width)
+  }
+  await p.getByRole('button', { name: 'English' }).click()
+  const english = p.getByRole('region', { name: 'Test designer tokens' })
+  assert.match(await english.innerText(), /3,145.*Partial total.*unreported.*Call 1 · Proposal ready.*Failed.*Interrupted.*Running/s)
+  await p.getByRole('button', { name: 'Refresh' }).click()
+  await p.locator('.learning summary').click()
+  assert.equal(await p.locator('.tokens .total').innerText(), '1,480')
+  assert.equal(await p.locator('.elicitation strong').innerText(), '7')
+  assert.match(await p.locator('.learning .reading').innerText(), /Input\s+40.*Output\s+9/s)
+  assert.equal(await english.locator('strong').innerText(), '3,145')
+  await p.emulateMedia({ colorScheme: 'dark' })
+  await capture(p, 'usage-designs-dark', true)
+  await p.getByRole('button', { name: 'Refresh' }).click()
+  await english.waitFor({ state: 'detached' })
+})
+
+test('test designer counts keep explicit zeros, missing readings and the last valid snapshot', async t => {
+  const pending = { task: 'unknown', turn: 1, state: 'interrupted', model: 'unknown', inputTokens: -1,
+    outputTokens: false, cachedInputTokens: 1 }
+  const p = await studio(t, [
+    { json: { receipts: [], designs: [pending] } },
+    { json: { receipts, designs: {} } },
+    { json: { receipts: [], designs: [{ ...pending, state: 'ready', inputTokens: 0, outputTokens: 0 }] } },
+    { json: { receipts: [] } },
+  ])
+  await p.goto(origin + '/#/usage')
+  const panel = p.getByRole('region', { name: 'Test designer tokens' })
+  await panel.locator('summary').press('Space')
+  assert.equal(await panel.locator('strong').innerText(), 'Not reported')
+  assert.equal(await panel.locator('a').count(), 0)
+  assert.match(await panel.innerText(), /unreported.*Unknown task.*Requested model · Unknown/s)
+  assert.deepEqual(await panel.locator('.context b').allTextContents(), ['Missing', 'Missing', 'Missing'])
+  await p.getByRole('button', { name: 'Refresh' }).click()
+  await p.getByRole('alert').waitFor()
+  assert.equal(await panel.locator('strong').innerText(), 'Not reported')
+  assert.equal(await p.locator('.tokens').count(), 0)
+  await p.getByRole('button', { name: 'Try again' }).click()
+  await panel.getByText('Call 1 · Proposal ready', { exact: false }).waitFor()
+  assert.equal(await panel.locator('strong').innerText(), '0')
+  assert.deepEqual(await panel.locator('.context b').allTextContents(), ['0', 'Missing', '0'])
+  assert.equal(await panel.locator('.notice, .partial').count(), 0)
+  await p.getByRole('button', { name: 'Refresh' }).click()
+  await panel.waitFor({ state: 'detached' })
+})
+
+test('reconciliation isolates finished Kubernetes calls with missing samples and preserves reported zero', async t => {
+  const sample = [
+    [true, 'unreported', null, null, 'Failed'],
+    [true, 'partial', 0, null, 'Succeeded'],
+    [false, 'not-attempted', null, null, 'Failed'],
+    [true, 'complete', 0, 0, 'Succeeded'],
+    [true, 'unreported', null, null, 'Running'],
+    [false, 'unreported', 0, 0, 'Failed'],
+    [undefined, undefined, null, null, 'Failed'],
+  ].map(([modelAttempted, usageStatus, inputTokens, outputTokens, phase], i) => ({
+    ...receipts[i], phase, inputTokens, outputTokens,
+    kubernetes: { jobs: 1, timedJobs: 0, cleanedJobs: 0, modelAttempted, usageStatus },
+  }))
+  const p = await studio(t, [{ json: { receipts: sample } }], true, 'pt-BR')
+  await p.goto(origin + '/#/usage')
+  const open = p.getByRole('button', { name: 'Conferir consumo (2)' })
+  await open.waitFor()
+  const rows = p.locator('.job-usage')
+  assert.equal(await rows.count(), 7)
+  assert.match(await rows.nth(2).innerText(), /Sem tentativa de chamada/)
+  assert.match(await rows.nth(3).innerText(), /Entrada e saída informadas/)
+  assert.equal(await rows.nth(5).locator('.model-usage').count(), 0)
+  assert.equal(await rows.nth(6).locator('.model-usage').count(), 0)
+  await open.click()
+  assert.equal(await rows.count(), 2)
+  assert.match(await rows.first().innerText(), /tokens ausentes/)
+  assert.match(await rows.last().innerText(), /contagem parcial/)
+  await p.getByRole('searchbox', { name: 'Buscar execuções' }).fill(sample[0].task)
+  assert.equal(await rows.count(), 1)
+  await p.getByRole('button', { name: 'English' }).click()
+  assert.match(await rows.first().innerText(), /Call attempted · tokens missing/)
+  await p.setViewportSize({ width: 320, height: 710 })
+  await capture(p, 'reconcile-usage-mobile')
+  await p.getByRole('button', { name: 'Clear filters' }).click()
+  assert.equal(await rows.count(), 7)
+})

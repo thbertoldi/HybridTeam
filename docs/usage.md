@@ -18,7 +18,11 @@ The [Studio browser checks](../workspace/lab/check-usage.cjs) exercise the filte
 
 In the [local pilot](studio-codex.md), **Learning calls** lists additional requests for [learning proposals](codex-learning.md) separately. Open a row to review the source delivery. When learning is enabled, `GET /api/usage` includes a separate `learning` list for verifiable records. It exposes the task identifier, delivery type and time, requested model, state and available token counts. These counts stay outside executor totals and Prometheus metrics. A missing count leaves the cost unknown. Model labels marked `requested` describe the choice sent to the CLI. The actual provider route remains unverified.
 
+In [project code mode](project-work.md), **Test designer tokens** lists the individual attempts for each task. Failed and interrupted calls can have unknown consumption. The total includes only reported counts, and cache hits are part of the input. A ready proposal says nothing about the outcome of running its assertions.
+
 ## Studio usage API
+
+Project code mode adds a separate `designs` array to `GET /api/usage`. Each entry identifies the visible task, attempt number, requested model when recorded, state, failure category and available input, cached input and output counts. This view excludes test source, private task text and model responses. Designer counts stay separate from executor receipts and Prometheus totals.
 
 `GET /api/usage` returns one row per nonempty `status.run` receipt, including failed runs with evidence. Rows are ordered by `status.finishedAt`, newest first. Missing or invalid completion timestamps appear last as `null`. An empty managed project returns `{"receipts":[]}`. An unauthenticated request returns 401 and a permission denial returns 403.
 
@@ -59,6 +63,10 @@ The optional `kubernetes` summary includes `jobs` (recorded dispatches, includin
 
 `evaluation` reports `accepted` or `needs-work` from `status.evaluation.verdict` only when `status.observedGeneration` and `metadata.generation` are matching positive integers. A missing, stale or invalid evaluation yields `null`. The execution phase alone cannot establish human acceptance. Reviewer identity and comments remain in the task.
 
+If the execution explicitly reports a Boolean `modelAttempted`, the Kubernetes summary retains it. The `usageStatus` field distinguishes an attempt with two, one or zero valid token directions (`complete`, `partial`, `unreported`) from `not-attempted`. A zero is a measurement. A cache count adds no direction. Inconsistent readings with a negative attempt flag keep the flag and the reported tokens but omit the derived status. Legacy receipts without an attempt flag have neither field.
+
+**Check usage** filters completed and failed Kubernetes deliveries with an attempted call and missing measurements. Reconcile these against provider records. An attempted call alone cannot prove a charge. A run in progress can still receive usage.
+
 ## Prometheus export
 
 `GET /api/metrics` returns Prometheus text. Use a deployment or target label in the monitoring system to identify the project. Individual task IDs and user names stay out of the metric labels.
@@ -75,6 +83,11 @@ The export applies the same provider and model checks as `/api/usage`. An endpoi
 | `hybridteam_run_duration_receipts{duration}` | Receipt counts by `known` or `unknown` duration. A recorded zero counts as known. |
 | `hybridteam_delivery_evaluations{verdict}` | Receipt counts by current delivery verdict. `accepted`, `needs-work` and `unreported` cover all retained runs. The last category includes every `null` evaluation. |
 | `hybridteam_delivery_tokens{verdict,direction}` | The same reported tokens as `hybridteam_recorded_model_tokens`, grouped by current verdict and input or output. Missing and stale verdicts count as `unreported`. Missing counts produce no sample. |
+| `hybridteam_kubernetes_jobs{cleanup}` | Job counts across retained receipts. `confirmed` requires Boolean true. A Job with no cleanup field on a running task is `pending`. Other missing or invalid confirmations count as `unconfirmed`. |
+| `hybridteam_kubernetes_jobs_timed` | Number of Jobs with valid, ordered, timezone-aware timestamps, including zero-length intervals. |
+| `hybridteam_kubernetes_job_seconds` | Cumulative duration of measured Jobs, even when they overlap. Absent if there are no valid measurements. Each interval uses millisecond precision. |
+
+The Kubernetes gauges appear only for receipts with a nonempty list of Job records. A malformed list contributes nothing. For example, `hybridteam_kubernetes_jobs{cleanup="unconfirmed"} > 0` identifies projects with missing cleanup confirmation in the retained history. Review the tasks and current cluster state before acting. Historical gaps can outlive the Jobs. The export omits project-specific resource identifiers.
 
 To inspect usage associated with deliveries that need another pass, select `hybridteam_delivery_tokens{verdict="needs-work"}`. A new evaluation moves that run's tokens between groups. Adding the two token metrics would double count usage. This grouping cannot attribute the cost of a later correction.
 

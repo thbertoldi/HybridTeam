@@ -1,6 +1,6 @@
 <script setup>
 import ExperienceSearch from './ExperienceSearch.vue'
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, nextTick, watchEffect } from 'vue'
 import {
   ArrowRight,
   ChartNoAxesColumn,
@@ -8,6 +8,7 @@ import {
   CodeXml,
   FileCheck2,
   FileText,
+  FlaskConical,
   Layers3,
   MessageSquareText,
   Paperclip,
@@ -24,11 +25,11 @@ import Status from './Status.vue'
 import { t as tr } from './locale.js'
 import { workType } from './taskTypes.js'
 import DraftSource from './DraftSource.vue'
+import { projectWork, projectActivity } from './projectWork.js'
 
 const props = defineProps({ session: Object, source: String })
 const tasks = ref([]),
   profiles = ref([]),
-  request = ref(''),
   editor = ref(null),
   draftSource = ref(null),
   currentSource = ref(null),
@@ -38,10 +39,21 @@ const tasks = ref([]),
   filter = ref('All'),
   action = ref('')
 const { busy, error, act } = useAction()
-const key = crypto.randomUUID()
+const project = computed(() => projectWork(props.session))
+const entry = ref('')
+const internalCode = computed(() => project.value && !props.source && entry.value === 'code')
+const drafts = ref({ code: '', default: '' })
+const keys = { code: crypto.randomUUID(), default: crypto.randomUUID() }
+const draft = computed(() => internalCode.value ? 'code' : 'default')
+const request = computed({ get: () => drafts.value[draft.value], set: value => { drafts.value[draft.value] = value } })
 const composing = ref(false)
-const showNew = computed(() => documents.value && !!props.session.codexScope && props.session.author)
-const showComposer = computed(() => !showNew.value || composing.value)
+const showNew = computed(() => !props.source && (project.value || documents.value) && !!props.session.codexScope && props.session.author)
+const showComposer = computed(() => !showNew.value || (composing.value && (!project.value || entry.value)))
+async function chooseEntry(value) {
+  entry.value = value
+  await nextTick()
+  editor.value?.focus()
+}
 const filters = computed(() => ({ All: tr('All','Todas'), Mine: tr('Mine','Minhas'), 'My actions': tr('My actions','A fazer') }))
 const nextLabel = computed(() => ({
   answer: tr(actions.answer,'Responder'), confirm: tr(actions.confirm,'Revisar pedido'),
@@ -94,8 +106,8 @@ const visible = computed(() => {
   return groups.value.views[filter.value] || []
 })
 const missingSource = computed(() => Boolean(props.source && !draftSource.value))
-const documents = computed(() => props.session.documentTasks && !props.source)
-const scopedCode = computed(() => props.session.codexDelivery === true && !!props.source)
+const documents = computed(() => props.session.documentTasks && !props.source && !internalCode.value)
+const scopedCode = computed(() => props.session.codexDelivery === true && (!!props.source || internalCode.value))
 const requestLimit = computed(() => {
   if (scopedCode.value) return undefined
   return props.session.codexPilot && !documents.value ? 1500 : 8000
@@ -104,9 +116,28 @@ const tooLong = computed(() => requestLimit.value !== undefined && request.value
 const sourceReady = computed(() => currentSource.value?.sourceEnabled === true &&
   validSourceRevision(currentSource.value.sourceRevision))
 const canStart = computed(() => props.session.author && !busy.value && !tooLong.value && !!request.value.trim() &&
-  (!props.session.codexPilot || documents.value || Boolean(props.source && draftSource.value)) &&
+  (!props.session.codexPilot || documents.value || internalCode.value || Boolean(props.source && draftSource.value)) &&
   (!props.source || (sourceReady.value && !needsReview.value)))
 
+function profileTitle(entry) {
+  if (props.session.codexPilot) {
+    if (entry.name==='project-check-designer') return tr('Initial test designer','Agente de testes iniciais')
+    if (entry.name==='codex-test-designer') return tr('Additional test designer','Agente de testes adicionais')
+    if (entry.name==='codex-delivery-guide') return tr(label(entry),'Guia da entrega')
+    if (entry.name==='codex-delivery-reviewer') return tr(label(entry),'Revisor da entrega')
+  }
+  if (entry.name==='task-elicitor') return tr(label(entry),'Agente de elicitação')
+  if (entry.name==='codex-patch-author') return tr(label(entry),'Agente de código')
+  if (entry.name==='codex-document-author') return tr(label(entry),'Autor de documentos')
+  return label(entry)
+}
+
+function agentIcon(entry) {
+  if (['project-check-designer','codex-test-designer'].includes(entry.name)) return FlaskConical
+  if (entry.name==='codex-delivery-reviewer') return ClipboardCheck
+  if (entry.name==='codex-delivery-guide') return MessageSquareText
+  return profileIcon(entry.spec)
+}
 function profileIcon(spec) {
   if (spec.capabilities?.includes('code.revise')) return CodeXml
   if (spec.capabilities?.includes('docs.write')) return FileText
@@ -127,11 +158,15 @@ async function refresh() {
 
 async function readSource() {
   currentSource.value = null
-  const activity = await api('activity?item=' + encodeURIComponent(props.source))
+  const [activity, sources] = await Promise.all([api('activity?item=' + encodeURIComponent(props.source)),
+    project.value ? api('connections') : null])
   const item = activity.find((e) => e.id === props.source)
   if (!item) throw Error(tr('This source item is unavailable.','A atividade não está disponível.'))
   const scope = props.session.codexPilot && props.session.codexScope
-  if (scope && (item.kind !== scope.kind || item.source_key !== scope.key || item.project !== scope.project))
+  if (project.value && !projectActivity(item, scope, sources))
+    throw Error(tr('Choose an issue or commit from the active GitHub connection for this project.',
+      'Escolha uma issue ou um commit da conexão ativa do GitHub deste projeto.'))
+  if (scope && !project.value && (item.kind !== scope.kind || item.source_key !== scope.key || item.project !== scope.project))
     throw Error(tr('Choose the selected pilot item in Activity.','Escolha a atividade autorizada na aba Atividades.'))
   currentSource.value = item
   // Only the first import seeds the editor. A refreshed item is a comparison, even after a pause.
@@ -151,6 +186,23 @@ function useCurrentRevision() {
   editor.value.focus()
 }
 onMounted(() => act(refresh))
+// Follow active project runs without reloading the catalog or disturbing an open draft.
+watchEffect(onCleanup => {
+  if (!project.value || busy.value || !tasks.value.some(task => ['Queued', 'Running'].includes(task.phase))) return
+  let current = true
+  const timer = setTimeout(async () => {
+    try {
+      const items = await api('tasks')
+      if (current) tasks.value = items
+    } catch (e) {
+      if (current) error.value = e.message
+    }
+  }, 5000)
+  onCleanup(() => {
+    current = false
+    clearTimeout(timer)
+  })
+})
 function selectView(name) {
   filter.value = name
   action.value = ''
@@ -162,7 +214,9 @@ function clearFilters() {
 function start() {
   if (!canStart.value) return
   act(async () => {
-    const body = { request: request.value, key, source: draftSource.value?.id || null }
+    const body = { request: request.value, key: keys[draft.value] }
+    if (internalCode.value) body.projectCode = true
+    else body.source = draftSource.value?.id || null
     if (draftSource.value) body.sourceRevision = draftSource.value.sourceRevision
     try {
       const t = await api('tasks', body)
@@ -187,18 +241,27 @@ function start() {
       <ChartNoAxesColumn :size="17" />{{ tr('Usage metrics','Consumo') }}<ArrowRight :size="14" />
     </a>
   </header>
-  <div v-if="showNew" id="task-choices" class="entry-points" v-show="composing">
+  <div v-if="showNew" id="task-choices" class="entry-points" :class="{ 'project-entries': project && session.documentTasks }" v-show="composing">
     <a href="#/activity">
       <span class="choice-icon"><GitPullRequest :size="23" /></span><span>
-        <b>{{ tr('Code change','Alteração de código') }} <ArrowRight :size="16" /></b>
-        <small>{{ tr('Choose a repository activity. Compare the patch and the test result.', 'Escolha uma atividade do repositório. Compare a alteração e o resultado do teste.') }}</small>
-        <small v-if="session.codexRunEnabled===false" class="plan-only">{{ tr('Planning only · the run was used','Somente planejamento · execução já utilizada') }}</small>
+        <b>{{ project ? tr('GitHub activity','Atividade do GitHub') : tr('Code change','Alteração de código') }} <ArrowRight :size="16" /></b>
+        <small v-if="project">{{ tr('Use a synced issue or commit as the starting point.', 'Comece com uma issue ou um commit sincronizado.') }}</small>
+        <small v-else>{{ tr('Choose a repository activity. Compare the patch and the test result.', 'Escolha uma atividade do repositório. Compare a alteração e o resultado do teste.') }}</small>
+        <small v-if="!project && session.codexRunEnabled===false" class="plan-only">{{ tr('Planning only · the run was used','Somente planejamento · execução já utilizada') }}</small>
       </span>
     </a>
-    <button type="button" @click="editor?.focus()">
+    <button v-if="project" type="button" :aria-pressed="internalCode" :disabled="busy" @click="chooseEntry('code')">
+      <span class="choice-icon"><CodeXml :size="23" /></span><span>
+        <b>{{ tr('Internal code request','Pedido interno de código') }} <ArrowRight :size="16" /></b>
+        <small>{{ tr('Describe a change in','Descreva uma alteração em') }} {{ session.codexScope.project }}.</small>
+      </span>
+    </button>
+    <button v-if="session.documentTasks" type="button" :aria-pressed="project ? entry==='document' : undefined"
+      :disabled="busy" @click="chooseEntry('document')">
       <span class="choice-icon"><FileText :size="23" /></span><span>
         <b>{{ tr('Document or analysis','Documento ou análise') }} <ArrowRight :size="16" /></b>
-        <small>{{ tr('Use the request below. Compare the resulting text with the supplied materials.', 'Descreva o pedido abaixo. Confira o texto entregue com os materiais fornecidos.') }}</small>
+        <small v-if="project">{{ tr('Draft text from a brief and supporting materials.', 'Crie um texto a partir do pedido e dos materiais de referência.') }}</small>
+        <small v-else>{{ tr('Use the request below. Compare the resulting text with the supplied materials.', 'Descreva o pedido abaixo. Confira o texto entregue com os materiais fornecidos.') }}</small>
       </span>
     </button>
   </div>
@@ -209,7 +272,7 @@ function start() {
         <p>Open a task to compare the proposed patch with the original file, inspect its inputs and check the regression result.</p>
         <small>Read only · A passing check leaves the decision with the task owner.</small>
       </section>
-      <section v-else-if="session.codexPilot && !source && !documents" class="composer batch-overview">
+      <section v-else-if="session.codexPilot && !source && !documents && !project" class="composer batch-overview">
         <h2>Start from imported activity</h2>
         <p>Select <strong>Draft task</strong> on the synced item to review the brief and the proposed file.</p>
         <p v-if="session.codexRunEnabled === false" class="notice">Plan only · No Codex run is available in this session.</p>
@@ -217,12 +280,16 @@ function start() {
       </section>
       <form v-else v-show="showComposer" class="composer" @submit.prevent="start">
         <label class="composer-title" for="task-request">
-          <SquarePen :size="20" />{{ documents ? tr('What should the document cover?','O que o documento precisa abordar?') : tr('What needs doing?','O que precisa ser feito?') }}
+          <SquarePen :size="20" />{{ documents ? tr('What should the document cover?','O que o documento precisa abordar?') :
+            project ? tr('What should change in the code?','O que precisa mudar no código?') : tr('What needs doing?','O que precisa ser feito?') }}
         </label>
         <DraftSource v-if="draftSource" :draft="draftSource" :current="currentSource"
           :busy="busy" :ready="sourceReady" :review="needsReview"
           @refresh="act(readSource)" @use-current="useCurrentRevision" />
         <p v-if="documents && !showNew" class="meta">{{ tr('Ask for a document, analysis or procedure. Define how to check it, then review the plan before sending it to Codex.','Peça um documento, uma análise ou um procedimento. Defina como conferir o resultado e revise o plano antes da execução.') }}</p>
+        <p v-else-if="project && !documents" class="meta">{{ session.codexScope.project }} · {{ session.codexScope.key }}.
+          {{ tr('Starting the task opens a conversation. You choose the files and authorize each model request separately.',
+            'A tarefa começa com uma conversa. Você escolhe os arquivos e autoriza cada chamada ao modelo separadamente.') }}</p>
         <p v-else-if="session.codexPilot && !documents" class="meta">{{ tr('Starting a task opens a conversation. Review the plan before sending anything to Codex.','Ao criar a tarefa, você poderá esclarecer o pedido e revisar o plano antes de executar.') }}</p>
         <span v-if="draftSource" class="draft-label">{{ tr('Your draft','Seu pedido') }}</span>
         <textarea
@@ -308,6 +375,7 @@ function start() {
                 {{ workType(t).label }} · {{ mine(t) ? tr('You','Você') : t.owner }} · {{ when(t.created) }}
                 <template v-if="t.scheduled"> · {{ tr('Scheduled','Agendada') }}</template>
               </small>
+              <small v-if="t.phase === 'Queued'">{{ tr('Waiting for an execution slot','Aguardando uma vaga para executar') }}</small>
             </span>
             <span class="task-state">
               <span v-if="t.phase === 'Planned' && t.planReady !== true" class="status">{{ tr('Planned','Planejada') }}</span>
@@ -325,15 +393,16 @@ function start() {
     </div>
     <aside class="profile-panel" aria-labelledby="agents-heading">
       <div class="section-header">
-        <h2 id="agents-heading">{{ session.localCodexReview ? tr('Batch agents','Agentes do lote') : session.codexPilot ? tr('Local profiles','Agentes disponíveis') : tr('Project agents','Agentes do projeto') }}</h2>
+        <h2 id="agents-heading">{{ session.localCodexReview ? tr('Batch agents','Agentes do lote') :
+          session.codexPilot && !project ? tr('Local profiles','Agentes disponíveis') : tr('Project agents','Agentes do projeto') }}</h2>
         <span v-if="loaded" class="count">{{ profiles.length }}</span>
       </div>
       <p v-if="!loaded" role="status">{{ busy ? tr('Loading agents…','Buscando agentes…') : tr('Agents unavailable.','Agentes indisponíveis.') }}</p>
       <p v-else-if="!profiles.length">{{ tr('No enabled agents in this project.','Nenhum agente habilitado neste projeto.') }}</p>
       <a v-for="e in profiles" :key="e.name" class="profile-link" :href="catalogLink(e.name)">
-        <span class="agent-icon"><component :is="profileIcon(e.spec)" :size="19" /></span>
+        <span class="agent-icon"><component :is="agentIcon(e)" :size="19" /></span>
         <span>
-          <strong>{{ e.name==='task-elicitor'?tr(label(e),'Agente de elicitação'):e.name==='codex-patch-author'?tr(label(e),'Agente de código'):e.name==='codex-document-author'?tr(label(e),'Autor de documentos'):label(e) }}</strong>
+          <strong>{{ profileTitle(e) }}</strong>
           <small>
             {{ e.name==='task-elicitor' ? tr('Task definition','Definição de tarefas') : e.spec.category==='Agent' && !e.spec.settings?.role ? tr('Agent','Agente') : e.spec.settings?.role || e.spec.category }}
             <template v-if="e.spec.version"> · {{ e.spec.version }}</template>
@@ -353,4 +422,12 @@ function start() {
 .draft-label { display: block; margin-top: 16px; font-weight: 650; font-size: .88rem; }
 .draft-label + textarea { margin-top: 6px; }
 .draft-label ~ .composer-bottom > .btn { margin-left: auto; }
+.entry-points [aria-pressed=true] { border-color:var(--accent); background:var(--accent-soft) }
+.entry-points b svg { flex:none }
+.entry-points small { overflow-wrap:anywhere }
+@media (min-width: 941px) {
+  .project-entries { grid-template-columns: repeat(3,minmax(0,1fr)); gap:14px }
+  .project-entries > :is(a,button) { padding:17px; gap:10px; min-width:0 }
+  .project-entries > * > span:last-child { min-width:0; overflow-wrap:anywhere }
+}
 </style>

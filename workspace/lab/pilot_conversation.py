@@ -16,6 +16,7 @@ from lab.pilot_evidence import EvidenceTransaction
 from lab.pilot_learning import Receipt, codex_exec, codex_work, turn_usage
 from lab.pilot_memory import Strict, check, timestamp
 from lab.pilot_opinion import review_input
+from lab.project_work import task_grant, task_scope
 from pydantic import Field
 
 ROUTE = "/api/tasks/{name}/conversation"
@@ -130,10 +131,10 @@ def verified(project, db, user, name):
               and harness["version"] == codex_work.CLI_VERSION,
               "The confirmed plan, source or local profile changed.")
         project.check_reference(db, task)
-        if origin is not None:
-            check(plan["scopeSha256"] == project.grant, "The code scope changed.")
+        if status["classification"] != "document":
+            check(origin is not None and plan["scopeSha256"] == task_grant(project, task), "The code scope changed.")
             # Reuse the reviewer's complete patch replay. Original modules stay out of the conversation.
-            review_input(project.scope, task, "C1")
+            review_input(task_scope(project, task), task, "C1")
         report = checked_review(current, EvidenceTransaction(db, project.store.artifacts), receipt)
         info = {
             **project.conversation, "execution": status["executionId"], "receipt": receipt,

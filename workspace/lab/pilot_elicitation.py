@@ -88,7 +88,7 @@ def profile(scope):
     linked_issues = "kind" in scope
     version, instruction = "1.2.0", INSTRUCTION
     if linked_issues:
-        scoped = scope.get("delivery") is not None
+        scoped = scope.get("delivery") is not None or scope.get("kind") == "project"
         version = "1.4.0" if scoped else "1.3.0"
         instruction += (SCOPED_CODE if scoped else SINGLE_FILE) + ISSUE_GUIDANCE
     parts = [
@@ -156,6 +156,8 @@ def install(project):
 def related_issues(db, task, answer):
     """The caller has verified the origin, connection, catalog grant and operator in this transaction."""
     annotations = task["metadata"]["annotations"]
+    if "hybridteam.local/connection" not in annotations:
+        return []
     text = "\n".join([task["spec"]["request"], *(a["answer"] for a in task["spec"].get("answers", [])), answer])
     # A Markdown link label may refer to an altogether different project.
     text = re.sub(r"\[[^\[\]]*\]", " ", text)
@@ -191,6 +193,8 @@ def verified(project, db, user, name, body):
     if origin:
         mode = ("scoped code change with isolated local checks where available"
                 if project.scope.get("delivery") is not None else "single-file change with one local regression check")
+    if origin and project.scope.get("kind") == "project":
+        mode = "project code change with acceptance criteria and separate Kubernetes regression tests"
     data = {
         "deliveryMode": mode,
         "dialogue": task["status"]["dialogue"], "reply": body.answer.strip(),
@@ -267,7 +271,8 @@ def register(app, project, reader):
                 record = {**config, "revision": body.revision, "usage": usage,
                           "inputDigest": fingerprint(prompt), "outputDigest": fingerprint(raw),
                           "result": result.kind, "referenceDigest": body.referenceDigest}
-                propose(task, body, result, record, scoped=project.scope.get("delivery") is not None)
+                propose(task, body, result, record,
+                        scoped=project.scope.get("delivery") is not None or project.scope.get("kind") == "project")
                 if result.kind == "draft":
                     task["status"]["suggestedRequirements"] = project.requirements_for(task)
                 task["metadata"]["generation"] += 1

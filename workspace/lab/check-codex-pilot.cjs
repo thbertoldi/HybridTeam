@@ -1194,6 +1194,13 @@ test('an incomplete Kubernetes plan, a different receipt and missing or partial 
   await page.getByRole('heading',{name:'Sem entrega para avaliar'}).waitFor()
   await agentLayout(page,'.agent-execution',390,'falha-parcial')
   assert.match(await page.locator('.agent-execution').innerText(),/pode ter enviado.*não foi confirmada.*Pode haver cobrança/)
+  state.task.status.run.kubernetes.jobs.push({version:'original',name:'original'})
+  state.task.status.run.kubernetes.modelAttempted=false
+  state.task.status.run.kubernetes.originalPassed=true
+  await page.reload()
+  await page.getByText(/A versão original passou em todos os testes vinculados/).waitFor()
+  await page.getByText(/Confira as asserções/).waitFor()
+  assert.doesNotMatch(await page.locator('.agent-execution').innerText(),/Pode haver cobrança/)
   await page.getByText('Evidências da execução',{exact:true}).click()
   assert.match(await page.locator('body').innerText(),/TASK_STATE_FAILED/)
   delete state.task.status.run

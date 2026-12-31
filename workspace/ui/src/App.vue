@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   PanelsTopLeft,
   Languages,
@@ -24,7 +24,6 @@ import { api, useAction, useRoute } from './shared.js'
 import { pt, setLanguage, t } from './locale.js'
 import Brand from './Brand.vue'
 import Studio from './Studio.vue'
-import Usage from './Usage.vue'
 import TaskDetail from './TaskDetail.vue'
 import Catalog from './Catalog.vue'
 import Curation from './Curation.vue'
@@ -32,6 +31,7 @@ import Integrations from './Integrations.vue'
 import Permissions from './Permissions.vue'
 import Automations from './Automations.vue'
 
+const Usage = defineAsyncComponent(() => import('./Usage.vue'))
 const route = useRoute(),
   session = ref(null),
   loading = ref(true),
@@ -78,6 +78,9 @@ function expired() {
 }
 async function readSession() {
   session.value = { ...(await api('session')), localCodexReview }
+}
+function dispatched() {
+  if (session.value.projectWork !== true) session.value.codexRunEnabled = false
 }
 async function load() {
   loading.value = true
@@ -229,7 +232,7 @@ watch(route, (next, previous) => {
       />
       <Usage v-else-if="route.page === 'usage' && session.readTasks !== false" />
       <TaskDetail v-else-if="route.page === 'task'" :key="route.id" :id="route.id" :query="route.query" :session="session"
-        @codex-dispatched="session.codexRunEnabled = false" />
+        @codex-dispatched="dispatched" />
       <Catalog v-else-if="route.page === 'catalog'" :id="route.id" :local-review="localCodexReview" :codex-pilot="codexPilot" />
       <div v-else-if="localCodexReview" class="panel">
         <h1>Outside this batch</h1>

@@ -13,6 +13,7 @@ from lab.conversation_context import _screen
 from lab.followup_cluster import Cluster, ClusterError
 from lab.pilot_learning import Receipt, codex_exec, codex_work, turn_usage
 from lab.pilot_memory import Strict, check, timestamp
+from lab.project_work import task_scope
 from pydantic import Field
 
 from lab import followup_jobs
@@ -264,7 +265,8 @@ def _preview(project, db, user, name, turn, *, writing=False):
     task, receipt = project.verify_delivery(db, current)
     check(receipt == info["receipt"], "The evidence changed.")
     try:
-        inputs = codex_followup.prepare(project.scope, task)
+        scope = project.scope if task["status"]["classification"] == "document" else task_scope(project, task)
+        inputs = codex_followup.prepare(scope, task)
         environment = (followup_jobs.environment(project.check_cluster, inputs)
                        if project.check_cluster else codex_followup.plan(inputs))
         originals = {}

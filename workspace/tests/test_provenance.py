@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from copy import deepcopy
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
@@ -127,6 +127,49 @@ class Provenance(unittest.TestCase):
         self.assertEqual(provenance(self.store, task),
                          {"state": "unavailable", "binding": "annotations", "enabled": True})
         self.assertFalse(self.store.rows("SELECT * FROM task_sources"))
+
+    def test_direct_code_requires_the_local_project_and_a_matching_plan_when_present(self):
+        origin = {"kind": "project", "key": COMMIT, "project": PROJECT, "revision": digest("request"),
+                  "url": ROOT + "/commit/" + COMMIT}
+        resolve = Mock(return_value=origin)
+        annotations = {PREFIX + "project-code": "true", PREFIX + "project-base": COMMIT,
+                       PREFIX + "source-revision": origin["revision"]}
+        meta = {"name": "studio-" + str(uuid4()), "namespace": "engineering", "uid": str(uuid4()),
+                "annotations": annotations}
+        task = {"metadata": meta, "status": {"classification": "engineering"}}
+        expected = {"state": "direct", "binding": "project", "source": {**origin, "provider": "github"}}
+        invalid = {"state": "unverified"}
+        self.assertEqual(provenance(self.store, task), invalid)
+        self.assertEqual(provenance(self.store, task, project_origin=resolve), expected)
+        plan = task["status"]["plan"] = {"origin": origin, "taskUID": meta["uid"], "baseCommit": COMMIT}
+        self.assertEqual(provenance(self.store, task, project_origin=resolve), expected)
+        for record, fields in (
+            (meta, {"namespace": "other"}),
+            (annotations, {PREFIX + "connection": "ambiguous"}),
+            (annotations, {PREFIX + "source-revision": "0" * 64}),
+            (annotations, {PREFIX + "project-base": "a" * 40}),
+            (plan, {"origin": {**origin, "project": "another/project"}}),
+            (plan, {"baseCommit": "b" * 40}),
+            (plan, {"taskUID": str(uuid4())}),
+            (origin, {"url": "https://example.org/" + COMMIT}),
+        ):
+            with self.subTest(fields=fields), patch.dict(record, fields):
+                self.assertEqual(provenance(self.store, task, project_origin=resolve), invalid)
+
+    def test_project_code_cannot_replace_or_create_an_import_binding(self):
+        task, event, cfg = self.imported()
+        resolve = Mock()
+        with patch.dict(task["metadata"]["annotations"], {PREFIX + "project-code": "true"}):
+            record_source(self.store, task, event, cfg)
+            associate_tasks(self.store, [event], [task])
+            self.assertNotIn("tasks", event)
+            self.assertFalse(self.store.rows("SELECT * FROM task_sources"))
+            self.assertEqual(provenance(self.store, task, project_origin=resolve), {"state": "unverified"})
+        record_source(self.store, task, event, cfg)
+        task["metadata"]["annotations"] = {PREFIX + "project-code": "true"}
+        task["status"] = {"classification": "engineering"}
+        self.assertEqual(provenance(self.store, task, project_origin=resolve), {"state": "unverified"})
+        resolve.assert_not_called()
 
     def test_activity_links_batch_by_uid_and_keep_run_references_separate(self):
         task, event, connection = self.imported()

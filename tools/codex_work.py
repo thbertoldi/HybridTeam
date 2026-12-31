@@ -154,22 +154,7 @@ def reproduces(job):
 
 
 
-def prepare(config, base, version, *, delivery=None, check_criteria=None):
-    scoped = delivery is not None
-    require(
-        re.fullmatch("[0-9a-f]{40}", base) and git("rev-parse", base + "^{commit}").strip() == base,
-        "Use the full Git commit ID",
-    )
-    require(
-        set(config) == {"agent", "model", "effort", "skills", "tasks"}
-        and config["agent"] == AGENT
-        and config["skills"] == (SKILLS + [codex_delivery.SKILL] if scoped else SKILLS)
-        and config["effort"] in ("high", "xhigh", "max")
-        and re.fullmatch(r"[a-z][a-z0-9.-]{1,63}", config["model"]),
-        "Invalid local executor profile",
-    )
-    tasks = config["tasks"]
-    require(isinstance(tasks, list) and 1 <= len(tasks) <= 2, "Plan one or two tasks per batch")
+def components(config, base, version, *, scoped):
     model = config["model"]
     parts = [
         {
@@ -196,8 +181,31 @@ def prepare(config, base, version, *, delivery=None, check_criteria=None):
         *skill_snapshots(base),
     ]
     if scoped:
-        require(len(tasks) == 1, "Use one scoped delivery per plan")
         parts.append(codex_delivery.skill())
+    return parts
+
+
+def prepare(config, base, version, *, delivery=None, check_criteria=None, designed_test=None):
+    scoped = delivery is not None
+    require(designed_test is None or scoped and isinstance(designed_test, str) and designed_test.strip(),
+            "A task check requires a scoped delivery")
+    require(
+        re.fullmatch("[0-9a-f]{40}", base) and git("rev-parse", base + "^{commit}").strip() == base,
+        "Use the full Git commit ID",
+    )
+    require(
+        set(config) == {"agent", "model", "effort", "skills", "tasks"}
+        and config["agent"] == AGENT
+        and config["skills"] == (SKILLS + [codex_delivery.SKILL] if scoped else SKILLS)
+        and config["effort"] in ("high", "xhigh", "max")
+        and re.fullmatch(r"[a-z][a-z0-9.-]{1,63}", config["model"]),
+        "Invalid local executor profile",
+    )
+    tasks = config["tasks"]
+    require(isinstance(tasks, list) and 1 <= len(tasks) <= 2, "Plan one or two tasks per batch")
+    parts = components(config, base, version, scoped=scoped)
+    if scoped:
+        require(len(tasks) == 1, "Use one scoped delivery per plan")
     jobs, seen = {}, set()
     for row in tasks:
         name, path, test = row["name"], row["file"], row["test"]
@@ -222,9 +230,12 @@ def prepare(config, base, version, *, delivery=None, check_criteria=None):
             "Expected a valid brief for the selected profile",
         )
         require(re.fullmatch("test_[a-z0-9_]{1,60}", test), "Use a local workspace test module")
-        check = ROOT / "workspace/tests" / (test + ".py")
-        require(check.is_file() and not check.is_symlink(), "Missing trusted regression test")
-        test_source = check.read_text(encoding="utf-8")
+        if designed_test is None:
+            check = ROOT / "workspace/tests" / (test + ".py")
+            require(check.is_file() and not check.is_symlink(), "Missing trusted regression test")
+            test_source = check.read_text(encoding="utf-8")
+        else:
+            test_source = designed_test
         dependencies = None
         if scoped:
             editable, local = codex_delivery.paths(delivery, path)
@@ -275,6 +286,8 @@ def prepare(config, base, version, *, delivery=None, check_criteria=None):
         if scoped:
             mapping = codex_delivery.coverage(task, check_criteria or brief["acceptance"], test_source)
             plan["check"]["coverage"] = mapping
+            if designed_test is not None:
+                plan["check"]["suppliedSeparately"] = True
             deadline = int(os.environ.get("HT_CODEX_DELIVERY_TIMEOUT", "1800"))
             require(deadline > 0, "Configure a positive delivery timeout in seconds")
             plan["check"]["timeoutSeconds"] = deadline

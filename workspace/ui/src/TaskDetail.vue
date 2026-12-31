@@ -7,19 +7,21 @@ import {
   CheckCircle2,
   CircleAlert,
   History,
+  Hourglass,
   Layers3,
   MessageSquare,
   Play,
   Send,
   ShieldCheck,
 } from 'lucide-vue-next'
-import { api, canDraftFromRun, matchesAgentDestination, useAction, fieldNames, taskPhase, taskTitle,
+import { api, canDraftFromRun, matchesAgentDestination, originalChecksPassed, useAction, fieldNames, queueMessage, taskPhase, taskTitle,
   catalogLink, taskLink, when, validSourceRevision } from './shared.js'
 import { historyLink, provider, sourceLink } from './traceLinks.js'
 import Status from './Status.vue'
 import CaseDraft from './CaseDraft.vue'
 import CaseAdaptation from './CaseAdaptation.vue'
 import CodexScope from './CodexScope.vue'
+import { projectWork } from './projectWork.js'
 import AgentExecution from './AgentExecution.vue'
 import DeliveryReview from './DeliveryReview.vue'
 import ReviewExpectations from './ReviewExpectations.vue'
@@ -32,6 +34,7 @@ import ReviewedReference from './ReviewedReference.vue'
 import MemorySuggestions from './MemorySuggestions.vue'
 const ReviewDesk = defineAsyncComponent(() => import('./ReviewDesk.vue'))
 const TaskHistory = defineAsyncComponent(() => import('./TaskHistory.vue'))
+const ProjectScope = defineAsyncComponent(() => import('./ProjectScope.vue'))
 const props = defineProps({ id: String, session: Object, query: Object })
 const emit = defineEmits(['codex-dispatched'])
 const task = ref(null),
@@ -45,6 +48,8 @@ const { busy, error, act } = useAction()
 const pilot = computed(() => props.session.codexPilot === true)
 const direct = computed(() => pilot.value && task.value?.status?.classification === 'document')
 const fileTask = computed(() => pilot.value && !direct.value)
+const projectCode = computed(() => fileTask.value && projectWork(props.session))
+const projectEditor = ref(null)
 const sending = ref(false)
 const intake = computed(() => pilot.value && props.session.elicitor)
 const consulting = ref(false)
@@ -80,6 +85,7 @@ const agentTitle = id => id==='codex-document-author' ? t(display(id),'Autor de 
 const source = computed(() => task.value?.metadata.annotations?.['hybridteam.local/source'])
 const sourceRevision = computed(() => task.value?.metadata.annotations?.['hybridteam.local/source-revision'])
 const pinnedImport = computed(() => Boolean(fileTask.value && source.value &&
+  !task.value.metadata.annotations?.['hybridteam.local/project-code'] && task.value.status?.plan?.origin?.kind !== 'project' &&
   task.value.metadata.annotations?.['hybridteam.local/connection'] && validSourceRevision(sourceRevision.value)))
 const linkedIssues = computed(() => pinnedImport.value && intake.value?.relatedIssueTool === 'read-linked-issue')
 const status = computed(() => task.value?.status || {}),
@@ -89,6 +95,19 @@ const mine = computed(() => task.value?.spec.requestedBy === props.session.owner
   run = computed(() => status.value.run)
 const canEdit = computed(() => mine.value && !props.session.localCodexReview &&
   (!pilot.value || props.session.editTasks === true))
+const queued = computed(() => projectWork(props.session) && phase.value === 'Queued')
+const canWithdraw = computed(() => queued.value && canEdit.value && props.session.owner &&
+  task.value.metadata.uid && task.value.metadata.resourceVersion && status.value.executionId &&
+  !status.value.startedAt && !run.value)
+const withdrawal = computed(() => {
+  if (!projectWork(props.session) || phase.value !== 'Planned') return
+  switch (status.value.queueWithdrawal?.reason) {
+    case 'owner': return t('Removed from the queue. The plan is unchanged.', 'Tarefa retirada da fila. O plano foi mantido.')
+    case 'restart': return t('A restart removed this task from the queue.', 'Uma reinicialização retirou esta tarefa da fila.')
+    case 'authorization': return t('The task left the queue because its authorization could not be verified.',
+      'A tarefa saiu da fila porque não foi possível verificar a autorização.')
+  }
+})
 const canEvaluate = computed(() => mine.value && props.session.editTasks === true && run.value &&
   (pilot.value
     ? phase.value === 'Succeeded' && matchesAgentDestination(status.value) && validSourceRevision(task.value.deliveryReview?.digest) &&
@@ -169,6 +188,9 @@ const proposedBrief = computed(() => {
   return result
 })
 const scopedDelivery = computed(() => fileTask.value && props.session.codexDelivery === true)
+const scopeState = computed(() => projectCode.value && editable.value ? (projectEditor.value?.state || 'loading') : '')
+const scopeBlocked = computed(() => unavailable.value || overLimit.value ||
+  (choice.value === 'add' && !extraCheck.value.trim()) || (loadingReferences.value && !!referenceDigest.value))
 function invalidCriteria(text) {
   if (!scopedDelivery.value) return /[\r\n]/.test(text)
   const lines = (text || '').trimEnd().split(/\r?\n/)
@@ -179,8 +201,9 @@ const overLimit = computed(() => fileTask.value
     invalidCriteria(proposedBrief.value.acceptance)
   : proposedBrief.value.acceptance?.length > 3000)
 function buildPlan() {
-  if (unavailable.value) return
+  if (scopeBlocked.value || busy.value || (projectCode.value && !projectEditor.value?.digest)) return
   const fields = { brief: proposedBrief.value, requirements: requirements.value }
+  if (projectCode.value) fields.projectCheck = projectEditor.value.digest
   if (memory.value && referenceDigest.value) fields.referenceDigest = referenceDigest.value
   if (phase.value === 'AwaitingConfirmation' && offer.value && choice.value) {
     if (choice.value === 'add' && !extraCheck.value.trim()) return
@@ -208,9 +231,25 @@ function briefFor(task) {
   return draft
 }
 const dirty = computed(() => task.value && (
+  (scopeState.value && scopeState.value !== 'ready') ||
   (memory.value && referenceDigest.value !== (task.value.spec.referenceDigest || '')) ||
   JSON.stringify(brief.value) !== JSON.stringify(briefFor(task.value)) ||
   JSON.stringify(requirements.value) !== JSON.stringify(inputsFor(task.value))))
+function restorePlan() {
+  brief.value = briefFor(task.value)
+  requirements.value = inputsFor(task.value)
+  referenceDigest.value = task.value.spec.referenceDigest || ''
+  projectEditor.value?.reset()
+  nextTick(() => focusSection('codex-scope'))
+}
+function restoreProposal(proposal) {
+  brief.value = { ...proposal.brief }
+  referenceDigest.value = proposal.referenceDigest || ''
+  choice.value = ''
+  projectEditor.value?.reset()
+  if (referenceDigest.value && !selected.value) refreshReferences(true)
+  nextTick(() => focusSection('task-brief'))
+}
 const parsed = computed(() => {
   try {
     return JSON.parse(
@@ -245,6 +284,8 @@ function assign(nextTask, force = false, mutation = false) {
     verdict.value = ''
     reviewNotice.value = t('The evidence changed. Check the updated delivery before choosing a verdict.','A entrega mudou. Confira as evidências atualizadas antes de decidir.')
   }
+  const keepEdits = !force && !mutation && projectCode.value && editable.value &&
+    previous?.metadata.uid === nextTask.metadata.uid && ['AwaitingConfirmation','Planned'].includes(nextTask.status?.phase)
   task.value = nextTask
   const key =
     nextTask.metadata.uid +
@@ -256,6 +297,7 @@ function assign(nextTask, force = false, mutation = false) {
     (nextTask.status?.suggestedRequirements?.source || Boolean(nextTask.status?.brief)) +
     ':' +
     (nextTask.status?.caseSuggestion?.id || '')
+  if (keepEdits) formKey = key
   if (force || formKey !== key) {
     choice.value = ''
     extraCheck.value = nextTask.status?.caseSuggestion?.acceptance || ''
@@ -271,7 +313,12 @@ async function refresh() {
   const read = ++latestRead
   const before = task.value
   const t = await api('tasks/' + encodeURIComponent(props.id))
-  if (alive && read === latestRead && (!pilot.value || before === task.value)) assign(t)
+  if (alive && read === latestRead && (!pilot.value || before === task.value))
+    assign(t, queued.value && taskPhase(t) === 'Planned')
+}
+function schedulePoll() {
+  clearTimeout(timer)
+  if (alive) timer = setTimeout(poll, ['Processing', 'Queued', 'Running'].includes(phase.value) ? 1800 : 8000)
 }
 async function poll() {
   try {
@@ -279,7 +326,7 @@ async function poll() {
   } catch (e) {
     if (alive) error.value = e.message
   }
-  if (alive) timer = setTimeout(poll, ['Processing', 'Running'].includes(phase.value) ? 1800 : 8000)
+  schedulePoll()
 }
 onMounted(async () => {
   try {
@@ -317,7 +364,32 @@ function evaluate() {
   change('evaluate', { verdict: verdict.value, comment: comment.value, evidenceDigest: report?.digest,
     followupDigest: report?.followups?.digest || undefined })
 }
+async function cancelQueue() {
+  if (!alive || busy.value || !canWithdraw.value) return
+  const { uid, resourceVersion: revision } = task.value.metadata
+  const { executionId } = status.value
+  latestRead++
+  await act(async () => {
+    try {
+      const next = await api('tasks/' + encodeURIComponent(props.id) + '/cancel-queue', { uid, revision, executionId })
+      if (alive) assign(next, true, true)
+    } catch (e) {
+      if (!alive) return
+      if (e.status === 409) {
+        await refresh()
+        throw new Error(phase.value === 'Running'
+          ? t('Execution has already started. The task cannot be removed from the queue.',
+            'A execução já começou. Não é mais possível retirar a tarefa da fila.')
+          : t('The queue changed. Check the updated task.', 'A fila mudou. Confira a tarefa atualizada.'))
+      }
+      throw e
+    }
+  })
+  await nextTick()
+  if (alive) focusSection(error.value ? 'task-error' : withdrawal.value ? 'codex-withdrawn' : 'codex-scope')
+}
 async function change(action, fields = {}) {
+  if (projectCode.value && action === 'run' && dirty.value) return
   await act(async () => {
     const t = task.value
     sending.value = pilot.value && action === 'run'
@@ -332,6 +404,7 @@ async function change(action, fields = {}) {
         pilot.value && (action === 'reply' || action === 'plan'), true
       )
       if (action === 'reply') answer.value = ''
+      if (action === 'run' && queued.value) schedulePoll()
       if (fileTask.value && action === 'run' && props.session.codexRunEnabled === true)
         emit('codex-dispatched')
       if (action === 'evaluate') {
@@ -339,7 +412,10 @@ async function change(action, fields = {}) {
         await refresh()
       }
     } catch (e) {
-      if (e.status === 409) await refresh()
+      if (e.status === 409) {
+        await refresh()
+        if (projectCode.value && ['plan','run'].includes(action)) await projectEditor.value?.load()
+      }
       throw e
     } finally {
       sending.value = false
@@ -347,7 +423,7 @@ async function change(action, fields = {}) {
   })
   if (pilot.value) {
     await nextTick()
-    const targets = { reply: 'task-brief', plan: 'codex-scope', run: 'codex-running', evaluate: 'owner-evaluation' }
+    const targets = { reply: 'task-brief', plan: 'codex-scope', run: queued.value ? 'codex-queued' : 'codex-running', evaluate: 'owner-evaluation' }
     if (alive) focusSection(error.value ? 'task-error' : targets[action])
   }
 }
@@ -407,12 +483,30 @@ async function change(action, fields = {}) {
     <ReviewedReference v-if="pilot && plan?.memoryReference" :entry="plan.memoryReference"
       :sent="task.deliveryReview?.inputs?.some(item => item.field === 'memoryReference' && item.role === 'sent')"
       :planned="true" />
+    <p v-if="withdrawal" id="codex-withdrawn" role="status" tabindex="-1" class="notice">
+      {{ withdrawal }} {{ t('The owner must confirm the plan again to run it.', 'O titular precisa confirmar o plano novamente para executar.') }}
+    </p>
     <CodexScope v-if="pilot && phase === 'Planned' && plan" :plan="plan" :direct="direct" :enabled="direct ? session.documentTasks : session.codexRunEnabled !== false"
       :allowed="canEdit" :busy="busy || unavailable || (loadingReferences && !!referenceDigest)" :dirty="dirty" :sending="sending"
+      :scope-state="scopeState" :can-restore="Boolean(projectEditor?.saved)" :project-test="projectEditor?.saved ? projectEditor.proposal.test : ''"
+      @inspect="focusSection('project-scope')" @restore="restorePlan"
       @run="change('run', { planDigest: $event })" />
+    <div v-if="queued" id="codex-queued" tabindex="-1" class="notice queue-notice">
+      <Hourglass :size="20" aria-hidden="true" />
+      <div role="status">
+        {{ queueMessage() }}
+        <small v-if="status.queuedAt">
+          {{ t('Queued at','Entrada na fila') }} · <time :datetime="status.queuedAt">{{ when(status.queuedAt) }}</time>
+          <template v-if="session.projectWorkers > 0"> · {{ t('Concurrent run limit','Limite de execuções simultâneas') }} · {{ session.projectWorkers }}</template>
+        </small>
+      </div>
+      <button v-if="canWithdraw" type="button" class="btn" :disabled="busy" @click="cancelQueue">
+        {{ t('Remove from queue','Retirar da fila') }}
+      </button>
+    </div>
     <p v-if="pilot && phase === 'Running'" id="codex-running" role="status" tabindex="-1" class="notice">
       <template v-if="plan?.kubernetes">
-        {{ t('Waiting for the Kubernetes run','Aguardando a execução no Kubernetes') }} · {{ plan.kubernetes.target }} / {{ plan.kubernetes.namespace }}
+        {{ t('Running on Kubernetes','Em execução no Kubernetes') }} · {{ plan.kubernetes.target }} / {{ plan.kubernetes.namespace }}
       </template>
       <template v-else>{{ t('The local operator is running the Codex plan.','O Codex está executando o plano confirmado.') }}</template>
     </p>
@@ -424,7 +518,11 @@ async function change(action, fields = {}) {
       <div class="detail-main">
         <section v-if="missingDelivery" class="panel">
           <h2>{{ t('No delivery to review','Sem entrega para avaliar') }}</h2>
-          <p>{{ t('Check the execution records with the operator before authorizing another run.',
+          <p v-if="originalChecksPassed(status)">
+            {{ t('Review the assertions. If the issue persists, start a task with an example that reproduces it.',
+              'Confira as asserções. Se o problema persistir, abra uma tarefa com um exemplo que o reproduza.') }}
+          </p>
+          <p v-else>{{ t('Check the execution records with the operator before authorizing another run.',
             'Confira os registros da execução com o operador antes de autorizar outra tentativa.') }}</p>
           <details v-if="status.executionId || status.message || run">
             <summary>{{ t('Execution evidence','Evidências da execução') }}</summary>
@@ -631,7 +729,7 @@ async function change(action, fields = {}) {
               <label v-if="direct">{{ t('Supporting material (optional)','Material de referência (opcional)') }}
                 <textarea v-model="requirements.materials" maxlength="12000" rows="4" :placeholder="t('Supply facts, observations or a draft to work from.','Inclua fatos, observações ou um texto de referência.')"></textarea>
               </label>
-              <p v-else class="meta">{{ t('The local operator selected the file, skills and executor profile.','O arquivo, as habilidades e o executor foram definidos no escopo desta atividade.') }}</p>
+              <p v-else-if="!projectCode" class="meta">{{ t('The local operator selected the file, skills and executor profile.','O arquivo, as habilidades e o executor foram definidos no escopo desta atividade.') }}</p>
               <template v-if="memory">
                 <template v-if="suggest && !browsing && !loadingReferences && !referenceError">
                   <p v-if="searched !== lookup" class="meta" role="status">{{ t('The outcome changed. Refresh references to check the new text. Your selection stays the same.','O resultado esperado mudou. Atualize as referências para buscar pelo novo texto.') }}</p>
@@ -657,6 +755,10 @@ async function change(action, fields = {}) {
                     @click="refreshReferences(true)">{{ t('Browse all references','Ver todas as referências') }}</button>
                 </div>
               </template>
+              <ProjectScope v-if="projectCode && ['AwaitingConfirmation','Planned'].includes(phase)" ref="projectEditor"
+                :key="task.metadata.uid" :task="task" :brief="proposedBrief" :reference="referenceDigest" :reference-title="selected?.title"
+                :project="session.codexScope.project" :busy="busy" :blocked="scopeBlocked"
+                @refresh="reloadReview" @restore="restoreProposal" />
             </template>
             <template v-else-if="requirements.source === 'brief'">
               <label>{{ t('Supporting material (optional)','Material de referência (opcional)') }}
@@ -703,7 +805,7 @@ async function change(action, fields = {}) {
               ><input type="checkbox" v-model="requirements.includeMarker" /> Include the exact evidence
               marker</label>
             </template>
-            <button class="btn primary" :disabled="busy || unavailable || overLimit || (choice === 'add' && !extraCheck.trim())">
+            <button class="btn primary" :disabled="busy || scopeBlocked || (projectCode && !projectEditor?.digest)">
               {{ plan ? t('Rebuild configuration','Atualizar plano') : t('Confirm brief & plan','Confirmar pedido e planejar') }}<ArrowRight :size="16" />
             </button>
           </form>
@@ -740,7 +842,7 @@ async function change(action, fields = {}) {
               <li v-for="g in plan.gaps" :key="g">{{ g }}</li>
             </ul>
             <div v-for="c in plan.components" :key="c.name" class="component-line">
-              <small>{{ t(c.category, ({Model:'Modelo',Runtime:'Ambiente',Harness:'Executor'})[c.category] || c.category) }} · {{ c.version }}</small
+              <small>{{ t(c.category, ({Model:'Modelo',Runtime:'Ambiente',Harness:'Executor',Tool:'Ferramenta',Skill:'Habilidade'})[c.category] || c.category) }} · {{ c.version }}</small
               ><a :href="catalogLink(c.name)">{{ c.displayName || c.name }} <ArrowUpRight :size="13" /></a>
               <p>{{ c.reason }}</p>
               <details v-if="removals.has(c.name)">
@@ -776,6 +878,8 @@ async function change(action, fields = {}) {
               {{ agentTitle(requirements.preferredAgent) }} <ArrowUpRight :size="16" />
             </a>
             <p v-if="direct">{{ t('The author works with the brief, supplied material and any reviewed reference you select. This task cannot write to a repository.','O autor recebe o pedido, os materiais e as referências selecionadas. O acesso ao repositório fica desativado.') }}</p>
+            <p v-else-if="projectCode">{{ t('Select the files in the brief. Review the proposed checks before authorizing the code agent.',
+              'Selecione os arquivos na definição da tarefa. Confira os testes propostos antes de autorizar o agente de código.') }}</p>
             <p v-else>{{ t('Confirm the brief to inspect the source file, test and component versions for this local profile.','Confirme o pedido para conferir o arquivo, o teste e as versões dos componentes.') }}</p>
             <dl class="brief-read">
               <div v-if="requirements.requiredSkills?.length"><dt>Skills</dt><dd>{{ requirements.requiredSkills.map(display).join(', ') }}</dd></div>
@@ -792,6 +896,14 @@ async function change(action, fields = {}) {
   </template>
 </template>
 <style scoped>
+.queue-notice { display:flex; align-items:center; flex-wrap:wrap; gap:12px; color:var(--info); background:var(--info-soft) }
+.queue-notice > div { flex:1 1 17rem }
+.queue-notice small { display:block; margin-top:4px; font-size:.82rem }
+.queue-notice .btn { min-height:44px }
+@media (max-width:540px) {
+  .queue-notice > svg { display:none }
+  .queue-notice .btn { width:100% }
+}
 .review-pending { color: var(--accent); background: var(--accent-soft) }
 .trace-links, .trace-links a { display:flex; align-items:center; gap:9px; flex-wrap:wrap }
 .trace-links a { font-size:.92rem; font-weight:630; min-height:40px; padding-right:12px }

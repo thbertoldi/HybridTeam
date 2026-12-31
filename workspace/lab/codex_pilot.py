@@ -42,7 +42,7 @@ def admin_password(folder):
 
 @contextmanager
 def application(folder, dist, origin, scope, *, enabled=False, memory=False, transport=None,
-                local_admin=False, documents=False):
+                local_admin=False, documents=False, project_runs=False):
     folder, dist = folder.resolve(), dist.resolve()
     if folder.is_relative_to(dist) or folder.is_relative_to(WORKSPACE.parent) or dist.is_relative_to(folder):
         raise ValueError("Choose a private directory outside the source tree and the Studio build.")
@@ -67,7 +67,8 @@ def application(folder, dist, origin, scope, *, enabled=False, memory=False, tra
         if local_admin and (urlsplit(origin).hostname != HOST or urlsplit(origin).scheme != "http"):
             raise ValueError("The local admin login requires the loopback Studio.")
         password = admin_password(folder) if local_admin else secrets.token_urlsafe(24)
-        pilot = PilotProject(folder, password, scope, enabled=enabled, memory=memory, transport=transport, documents=documents)
+        pilot = PilotProject(folder, password, scope, enabled=enabled, memory=memory, transport=transport,
+                             documents=documents, project_runs=project_runs)
         pilot.local_admin = local_admin
         env = {
             "HT_CLUSTER": "local-codex",
@@ -112,6 +113,8 @@ def main():
     parser.add_argument("--scope", required=True, type=Path)
     parser.add_argument("--local-admin", action="store_true",
                         help="Sign in as admin with the private state/admin-password file on loopback only.")
+    parser.add_argument("--allow-project-runs", action="store_true",
+                        help="Enable separately confirmed check design and Kubernetes execution per project task.")
     parser.add_argument("--documents", action="store_true",
                         help="Enable direct document tasks with a separately confirmed Codex call per task.")
     parser.add_argument(
@@ -131,7 +134,7 @@ def main():
             origin = f"http://{HOST}:{listener.getsockname()[1]}"
             with application(
                 args.state, dist, origin, args.scope, enabled=args.allow_one_run, memory=args.lessons,
-                local_admin=args.local_admin, documents=args.documents,
+                local_admin=args.local_admin, documents=args.documents, project_runs=args.allow_project_runs,
             ) as (app, login):
                 server = uvicorn.Server(uvicorn.Config(app, access_log=False, proxy_headers=False))
                 signal.signal(signal.SIGTERM, signal.default_int_handler)

@@ -11,6 +11,7 @@ from .sources import GITEA_COMPATIBLE, SLUG, activity_revision, forge_api
 from .store import digest
 
 PREFIX = "hybridteam.local/"
+PROJECT_CODE = PREFIX + "project-code"
 PAGES = {
     "github": {"commit": "commit", "issue": "issues", "pull request": "pull"},
     "gitlab": {"commit": "-/commit", "issue": "-/issues", "merge request": "-/merge_requests"},
@@ -95,6 +96,8 @@ def associate_tasks(store, events, tasks):
     for task in tasks:
         meta = task["metadata"]
         annotations = meta.get("annotations") or {}
+        if PROJECT_CODE in annotations:
+            continue
         event = imports.get(annotations.get(PREFIX + "source"))
         if event and event["connection"] == annotations.get(PREFIX + "connection") and _identity(store, meta):
             candidates[meta["uid"]] = (task, event, annotations.get(PREFIX + "source-revision"))
@@ -130,7 +133,7 @@ def record_source(store, task, event, connection):
     meta = task["metadata"]
     annotations = meta.get("annotations") or {}
     revision = activity_revision(event)
-    if (not _identity(store, meta) or not connection["enabled"]
+    if (PROJECT_CODE in annotations or not _identity(store, meta) or not connection["enabled"]
             or event["connection"] != connection["id"]
             or annotations.get(PREFIX + "source") != event["id"]
             or annotations.get(PREFIX + "connection") != connection["id"]
@@ -166,13 +169,46 @@ def _plan_source(origin, current, activity, connection, revision):
     return _source(row, activity, revision)
 
 
-def provenance(store, task):
+def _project_source(store, task, project_origin):
+    """Only the local project can verify a direct request and its pinned repository."""
+    meta, status = task["metadata"], task.get("status") or {}
+    annotations = meta["annotations"]
+    if (not project_origin or not _identity(store, meta) or status.get("classification") != "engineering"
+            or annotations[PROJECT_CODE] != "true" or PREFIX + "source" in annotations
+            or PREFIX + "connection" in annotations):
+        return None
+    try:
+        with store.db() as db:
+            origin = project_origin(db, task)
+        base, revision = origin["key"], origin["revision"]
+        if (origin["kind"] != "project" or not re.fullmatch(r"[a-f0-9]{40}", base)
+                or not re.fullmatch(r"[a-f0-9]{64}", revision)
+                or base != annotations[PREFIX + "project-base"] or revision != annotations[PREFIX + "source-revision"]):
+            return None
+        plan = status.get("plan")
+        if plan is not None and (plan.get("origin") != origin or plan.get("baseCommit") != base
+                                 or plan.get("taskUID") != meta["uid"]):
+            return None
+        url = _link("github", origin, {"kind": "commit", "source_key": base, "url": origin["url"]})
+        if url:
+            return {"kind": "project", "key": base, "project": origin["project"], "revision": revision,
+                    "url": url, "provider": "github"}
+    except (HTTPException, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def provenance(store, task, *, project_origin=None):
     """Resolve the submitted revision separately from the latest synchronized content."""
     meta = task["metadata"]
     annotations = meta.get("annotations") or {}
-    origin = ((task.get("status") or {}).get("plan") or {}).get("origin")
     saved = store.one("SELECT * FROM task_sources WHERE uid=?", (meta.get("uid"),))
-    if not saved and origin is None and SOURCE_KEYS.isdisjoint(annotations):
+    if PROJECT_CODE in annotations:
+        source = None if saved else _project_source(store, task, project_origin)
+        if source:
+            return {"state": "direct", "binding": "project", "source": source}
+        return {"state": "unverified"}
+    origin = ((task.get("status") or {}).get("plan") or {}).get("origin")
+    if not saved and origin is None and SOURCE_KEYS.isdisjoint(annotations) and PREFIX + "project-base" not in annotations:
         return {"state": "direct"}
 
     activity = annotations.get(PREFIX + "source")

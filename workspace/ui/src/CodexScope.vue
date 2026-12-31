@@ -10,8 +10,9 @@ import { validSourceRevision } from './shared.js'
 
 const props = defineProps({
   plan: Object, direct: Boolean, allowed: Boolean, enabled: Boolean, busy: Boolean, dirty: Boolean, sending: Boolean,
+  scopeState: String, canRestore: Boolean, projectTest: String,
 })
-defineEmits(['run'])
+defineEmits(['run','inspect','restore'])
 
 const files = computed(() => props.plan.sourceFiles || [])
 const cluster = computed(() => props.plan.kubernetes)
@@ -58,12 +59,14 @@ const inputs = computed(() => {
 })
 const details = computed(() => {
   const { origin, baseCommit, check, fingerprint, promptSha256 } = props.plan
+  const internal = origin?.kind === 'project'
   return [
     [t('Source project', 'Projeto de origem'), origin?.project],
-    [origin?.kind === 'commit' ? t('Imported commit', 'Commit importado') : t('Imported issue', 'Issue importada'), origin?.key],
+    [internal ? t('Project revision','Revisão do projeto') :
+      origin?.kind === 'commit' ? t('Imported commit', 'Commit importado') : t('Imported issue', 'Issue importada'), origin?.key],
     [t('Source URL', 'URL de origem'), origin?.url],
-    [t('Import revision', 'Revisão importada'), origin?.revision],
-    [t('Git base commit', 'Commit base do Git'), !props.direct && baseCommit],
+    [internal ? t('Request fingerprint','Identificador do pedido') : t('Import revision', 'Revisão importada'), origin?.revision],
+    [t('Git base commit', 'Commit base do Git'), !props.direct && !internal && baseCommit],
     ...files.value.map(f => [t('File SHA-256', 'SHA-256 do arquivo') + ' · ' + f.path, f.sha256]),
     ...dependencies.value.map(f => [(cluster.value ? t('Test dependency', 'Dependência de teste') :
       t('Local only', 'Apenas local')) + ' · ' + f.path, f.sha256]),
@@ -125,7 +128,9 @@ const details = computed(() => {
         ) }}</p>
         <template v-else>
           <template v-if="cluster">
-            <strong>{{ t('Test module','Módulo de teste') }} · {{ plan.check?.module || '—' }}</strong>
+            <strong v-if="plan.checkAuthor==='operator'">{{ t('Owner’s test · Python unittest','Teste do responsável · Python unittest') }}</strong>
+            <strong v-else-if="plan.projectCheck">{{ t('Generated test · Python unittest','Teste gerado · Python unittest') }}</strong>
+            <strong v-else>{{ t('Test module','Módulo de teste') }} · {{ plan.check?.module || '—' }}</strong>
             <p>{{ t('Test dependencies','Dependências de teste') }} · {{ dependencies.length }}</p>
             <p>{{ t('One Job runs the agent. Two separate Jobs run Python unittest on the original and the proposal.',
               'Um Job executa o agente. Outros dois Jobs executam o Python unittest, um no original e outro na proposta.') }}</p>
@@ -145,6 +150,11 @@ const details = computed(() => {
       </div>
     </div>
 
+    <details v-if="projectTest" :key="'test-'+plan.projectCheck" class="cluster-settings">
+      <summary><FlaskConical :size="18" aria-hidden="true"/>{{ t('Test in this plan','Teste deste plano') }}
+        <ChevronDown class="chevron" :size="17" aria-hidden="true"/></summary>
+      <pre tabindex="0">{{ projectTest }}</pre>
+    </details>
     <details v-if="cluster" :key="'jobs-'+plan.fingerprint" class="cluster-settings">
       <summary>
         <Server :size="18" aria-hidden="true"/>{{ direct ? t('Job settings','Configuração do Job') :
@@ -197,6 +207,15 @@ const details = computed(() => {
             'Não há execução disponível no piloto. Você ainda pode consultar o plano.',
           ) }}</p>
           <p v-else-if="!allowed">{{ t('You have read-only access to this plan.', 'Você pode apenas consultar este plano.') }}</p>
+          <p v-else-if="scopeState==='loading'" role="status">{{ t('Checking the latest test proposal…','Conferindo a proposta de teste…') }}</p>
+          <p v-else-if="scopeState==='running'" role="status">{{ t('Wait for the test designer before updating this plan.',
+            'Aguarde a conclusão do agente de testes antes de atualizar o plano.') }}</p>
+          <template v-else-if="dirty && scopeState">
+            <p role="status">{{ t('The latest checks and brief must match this plan before you can run it.',
+              'As últimas verificações e a definição da tarefa precisam corresponder ao plano antes da execução.') }}</p>
+            <button type="button" class="text-btn" :disabled="busy" @click="$emit('inspect')">{{ t('Review files and checks','Revisar arquivos e verificações') }}</button>
+            <button v-if="canRestore" type="button" class="text-btn" :disabled="busy" @click="$emit('restore')">{{ t('Discard edits','Descartar edições') }}</button>
+          </template>
           <p v-else-if="dirty" role="status">{{ t(
             'Rebuild the plan to include your changes before running.',
             'Atualize o plano para incluir suas alterações antes de executar.',
@@ -275,6 +294,8 @@ const details = computed(() => {
 .destination b { color:var(--ink);font-weight:610;margin-left:3px }
 .scope .remote { margin-top:0;border-top:0 }
 .scope details.cluster-settings { margin-bottom:0 }
+.cluster-settings pre { background:var(--subtle); border-radius:10px; padding:12px; margin:0 }
+.decision .text-btn { min-height:44px; margin-right:14px; text-align:left; white-space:normal }
 .scope-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

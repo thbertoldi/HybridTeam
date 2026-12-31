@@ -15,6 +15,7 @@ from hybridteam_workspace.request_language import portuguese
 from hybridteam_workspace.retrieval import search
 from lab.codex_review import ACCOUNT
 from lab.pilot_lesson import verify_acceptance, verify_candidate
+from lab.project_work import task_scope
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -115,6 +116,8 @@ def evidence(project, db, task):
             "components": {entry["name"]: entry["version"] for entry in plan["components"]},
         }, receipt
     pins, digest = verify_candidate(task)
+    # Legacy notes include their exact origin in the approved revision digest.
+    changed = run["codeChange"]["changedFiles"] if "projectPolicy" in plan else None
     return {
         "task": meta["name"],
         "uid": meta["uid"],
@@ -124,7 +127,8 @@ def evidence(project, db, task):
         "plan": plan["fingerprint"],
         "activity": plan["origin"]["revision"],
         "base": plan["baseCommit"],
-        "file": plan["sourceFiles"][0]["path"],
+        "file": changed[0] if changed else plan["sourceFiles"][0]["path"],
+        **({"changedFiles": changed} if changed else {}),
         "test": plan["check"]["module"],
         "testDigest": plan["check"]["sha256"],
         "patch": run["codeChange"]["patchSha256"],
@@ -134,9 +138,20 @@ def evidence(project, db, task):
     }, receipt
 
 
+def module_names(paths):
+    """Distinguish matching filenames in the two project roots without exposing paths."""
+    names = [path.rsplit("/", 1)[-1] for path in paths]
+    if len(set(names)) != len(names):
+        names = [f"{name} ({path.split('/', 1)[0]})" for path, name in zip(paths, names, strict=True)]
+    return ", ".join(names)
+
+
 def suggestions(source, *, pt=False):
     """Use recorded assertions and trusted test recipes, never free-form executor text."""
-    module = source["file"].split("/")[-1]
+    paths = source.get("changedFiles") or [source["file"]]
+    modules = module = module_names(paths)
+    if len(module) > 120:
+        module = f"{len(paths)} módulos Python" if pt else f"{len(paths)} Python modules"
     test = source["test"]
     stem = (
         test.removeprefix("test_").replace("_", "-").strip("-")[:32].rstrip("-")
@@ -191,6 +206,31 @@ def suggestions(source, *, pt=False):
                 "e a direção ausente ficou sem amostra."
             )
             limit = "O teste verifica contagens informadas. Faltam os preços e o custo de correções posteriores."
+    if "changedFiles" in source:
+        # Titles and citations have smaller limits than the note. The origin always retains every path.
+        subject = modules if len(modules) <= 3800 else module
+        if pt:
+            context = f"Comparação de regressão da mudança em {module} com {test}."
+            skill = (
+                f"Use o teste {test} do plano desta tarefa para comparar a versão original e a proposta de {subject}. "
+                "Mantenha as mesmas entradas. Confirme que uma asserção falhou no original e que a proposta passou no teste. "
+                "Registre falhas de importação ou isolamento separadamente."
+            )
+            fact = (
+                f"Na mudança em {subject}, uma asserção de {test} falhou na base {source['base'][:12]}. "
+                f"A proposta {source['candidate'][:12]} passou no mesmo teste."
+            )
+        else:
+            context = f"Regression comparison for the change to {module} with {test}."
+            skill = (
+                f"Use {test} from this task's plan to compare the original and proposed versions of {subject}. "
+                "Use identical inputs. Confirm an assertion failure on the original and a pass on the candidate. "
+                "Report any import or isolation failure separately."
+            )
+            fact = (
+                f"For the change to {subject}, {test} failed an assertion at {source['base'][:12]}. "
+                f"The proposed version {source['candidate'][:12]} passed the same test."
+            )
     for kind, title, body in (
         ("Skill", f"Testar alterações em {module}" if pt else f"Test changes to {module}", skill),
         ("Knowledge", f"Regressão em {module}" if pt else f"Regression results for {module}", fact),
@@ -297,7 +337,11 @@ def eligibility(project, db, origin):
         if current != origin:
             return "Evidence changed"
         if origin.get("kind") != "document":
-            project.source(db, task, historical=True)
+            if "changedFiles" in origin:
+                check(task_scope(project, task).get("kind") == "project", "The project policy changed.")
+                check(project.origin(db, task) == task["status"]["plan"]["origin"], "The request changed.")
+            else:
+                project.source(db, task, historical=True)
         if not task["status"].get("evaluation"):
             return "Awaiting owner evaluation"
         verify_acceptance(task, receipt)

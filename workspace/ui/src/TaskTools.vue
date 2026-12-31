@@ -89,6 +89,7 @@ function observation(settings, permission, source, server) {
   if (phase.value === 'Processing') return { text: t('Updating plan…', 'Atualizando o plano…') }
   if (blocked.value) return { warning: true, text: t('Plan blocked. Review the configuration.', 'Plano bloqueado. Revise a configuração.') }
   if (phase.value === 'Planned') return { text: t('Selected in plan · Awaiting execution', 'Selecionada no plano · Aguarda execução') }
+  if (phase.value === 'Queued') return { text: t('Waiting for an execution slot', 'Aguardando uma vaga para executar') }
   if (phase.value === 'Running') return { text: t('Awaiting destination receipt', 'Aguardando recibo do destino') }
   const { run, executionId, effectStatus } = props.task.status
   if (effectStatus === 'unknown' || !executionId || run?.executionId !== executionId)

@@ -147,9 +147,16 @@ def usage_receipts(tasks):
         cached = cached_input_tokens(run)
         if cached is not None:
             row["cachedInputTokens"] = cached
-        kubernetes = _kubernetes_usage(run)
-        if kubernetes is not None:
-            row["kubernetes"] = kubernetes
+        job_summary = _kubernetes_usage(run)
+        if job_summary is not None:
+            attempted = run["kubernetes"].get("modelAttempted")
+            if type(attempted) is bool:
+                job_summary["modelAttempted"] = attempted
+                if not samples:
+                    job_summary["usageStatus"] = "unreported" if attempted else "not-attempted"
+                elif attempted:
+                    job_summary["usageStatus"] = "complete" if len(samples) == 2 else "partial"
+            row["kubernetes"] = job_summary
         rows.append((finished or datetime.min.replace(tzinfo=timezone.utc), row))
     rows.sort(key=lambda pair: pair[0], reverse=True)
     return [row for _, row in rows]
@@ -190,6 +197,9 @@ def receipt_metrics(tasks):
     durations = dict.fromkeys(("known", "unknown"), 0)
     evaluations = dict.fromkeys(("accepted", "needs-work", "unreported"), 0)
     elapsed_ms = 0
+    cleanup_counts = dict.fromkeys(("confirmed", "unconfirmed", "pending"), 0)
+    timed_jobs = 0
+    job_ms = 0
     for task, status, run in retained_runs(tasks):
         _, duration_ms, verdict = run_readings(task, status)
         verdict = verdict or "unreported"
@@ -210,6 +220,18 @@ def receipt_metrics(tasks):
             cached_tokens[provider, model] += cached
         for name in tool_names(run):
             calls[label_value(name)] += 1
+        kubernetes = _kubernetes_usage(run)
+        if kubernetes is not None:
+            confirmed = kubernetes["cleanedJobs"]
+            pending = 0
+            if status.get("phase") == "Running":
+                pending = sum("cleaned" not in job for job in run["kubernetes"]["jobs"])
+            cleanup_counts["confirmed"] += confirmed
+            cleanup_counts["unconfirmed"] += kubernetes["jobs"] - confirmed - pending
+            cleanup_counts["pending"] += pending
+            if kubernetes["jobMs"] is not None:
+                timed_jobs += kubernetes["timedJobs"]
+                job_ms += kubernetes["jobMs"]
 
     lines = [
         "# HELP hybridteam_run_receipts Retained executor receipts by token reporting coverage.",
@@ -271,6 +293,25 @@ def receipt_metrics(tasks):
     ))
     for (verdict, direction), count in sorted(delivery_tokens.items()):
         lines.append(f'hybridteam_delivery_tokens{{verdict="{verdict}",direction="{direction}"}} {count}')
+    if any(cleanup_counts.values()):
+        lines.extend((
+            "# HELP hybridteam_kubernetes_jobs Kubernetes Jobs by cleanup status in retained receipts.",
+            "# TYPE hybridteam_kubernetes_jobs gauge",
+        ))
+        for cleanup, count in cleanup_counts.items():
+            lines.append(f'hybridteam_kubernetes_jobs{{cleanup="{cleanup}"}} {count}')
+        if timed_jobs:
+            seconds, milliseconds = divmod(job_ms, 1000)
+            lines.extend((
+                "# HELP hybridteam_kubernetes_job_seconds Sum of known Kubernetes Job durations in seconds.",
+                "# TYPE hybridteam_kubernetes_job_seconds gauge",
+                f"hybridteam_kubernetes_job_seconds {seconds}.{milliseconds:03d}",
+            ))
+        lines.extend((
+            "# HELP hybridteam_kubernetes_jobs_timed Kubernetes Jobs with known durations in retained receipts.",
+            "# TYPE hybridteam_kubernetes_jobs_timed gauge",
+            f"hybridteam_kubernetes_jobs_timed {timed_jobs}",
+        ))
     return "\n".join(lines) + "\n"
 
 

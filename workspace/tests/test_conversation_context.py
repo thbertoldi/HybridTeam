@@ -109,6 +109,12 @@ class ConversationContext(unittest.TestCase):
         self.assertIn("Author", rows["diagram-C2"]["title"])
         for cid in ("C1", "C2", "C3"):
             self.assertEqual(rows[cid]["criterion"], cid)
+        self.assertIn("Local check", rows["test-C1"]["text"])
+        current["status"]["run"]["workerPool"] = "Kubernetes"
+        cluster = self.preview(current)
+        self.assertIn("Kubernetes test module", cluster["test-module"]["title"])
+        self.assertIn("Kubernetes check", cluster["test-C1"]["text"])
+        self.assertNotIn("Kubernetes check", cluster["test-C2"]["text"])
 
     def test_legacy_original_reproduced_the_failure_and_advice_is_separate(self):
         current = task(
@@ -126,6 +132,8 @@ class ConversationContext(unittest.TestCase):
         self.assertIn("Original — Assertion failed", row["text"])
         self.assertIn("Proposed version — Passed", row["text"])
         self.assertIn("Author's suggested check — Compare counts.", row["text"])
+        current["status"]["run"]["workerPool"] = "Kubernetes"
+        self.assertIn("Kubernetes regression", self.preview(current, report)["test-C1"]["title"])
         current["spec"]["brief"]["acceptance"] += "\nCheck another input."
         self.assertEqual(self.preview(current)["test-module"]["criterion"], "")
 
@@ -145,6 +153,8 @@ class ConversationContext(unittest.TestCase):
         self.assertIn("still need review", rows["document-checks"]["text"])
         self.assertIn("No date set.", rows["document-limits"]["text"])
         self.assertIn("Review the records.", rows["document-limits"]["text"])
+        current["status"]["run"]["workerPool"] = "Kubernetes"
+        self.assertEqual(self.preview(current)["document-checks"]["title"], "Kubernetes integrity checks")
         self.assertEqual(rows["document-limits"]["criterion"], "")
         historical = self.preview(document("# C1 Identification\nRecord batch."))
         self.assertIn("Section", historical["passage-C1"]["title"])

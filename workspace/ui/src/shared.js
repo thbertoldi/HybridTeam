@@ -71,10 +71,15 @@ export const labels = {
   AwaitingConfirmation: 'Review brief',
   Planned: 'Ready to run',
   Blocked: 'Needs review',
+  Queued: 'Queued',
   Running: 'Running',
   Succeeded: 'Completed',
   Failed: 'Failed',
 }
+export const queueMessage = () => t(
+  'Waiting for an execution slot. This run has not sent anything to the model yet.',
+  'Aguardando uma vaga para executar. Esta execução ainda não enviou dados ao modelo.',
+)
 export const fieldNames = {
   outcome: 'Outcome',
   context: 'Context',
@@ -130,6 +135,15 @@ export function matchesAgentDestination({ plan, run }) {
   return !!(target.target && target.namespace && target.target === receipt?.target && target.namespace === receipt.namespace &&
     (!receipt.workerSha256 || receipt.workerSha256 === target.workerSha256) &&
     (!receipt.planFingerprint || receipt.planFingerprint === plan.fingerprint))
+}
+
+export function originalChecksPassed(status) {
+  const { phase, plan, run, executionId } = status
+  const k = run?.kubernetes
+  return phase === 'Failed' && plan?.kubernetes && plan.check && !run?.codeChange &&
+    executionId && run?.executionId === executionId && matchesAgentDestination(status) &&
+    k?.modelAttempted === false && k.originalPassed === true && Array.isArray(k.jobs) &&
+    k.jobs.some(job => job?.version === 'original') && !k.jobs.some(job => job?.version === 'candidate')
 }
 
 export function canDraftFromRun({ plan, run }) {

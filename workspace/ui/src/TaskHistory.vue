@@ -1,9 +1,9 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, CheckCheck, CircleAlert, ClipboardCheck, CodeXml,
-  Cpu, ExternalLink, FileSearch, FileText, GitBranch, GitCommitHorizontal, History, Link2, MessageSquareText,
+  Cpu, ExternalLink, FileSearch, FileText, GitBranch, GitCommitHorizontal, History, Hourglass, Link2, MessageSquareText,
   MonitorCheck, Paperclip, Play, Terminal, TestTube2, UserRound, Waypoints, Wrench } from 'lucide-vue-next'
-import { catalogLink, componentLabel, matchesAgentDestination, validSourceRevision, when } from './shared.js'
+import { catalogLink, componentLabel, matchesAgentDestination, queueMessage, validSourceRevision, when } from './shared.js'
 import { t } from './locale.js'
 import { evidenceType, workType } from './taskTypes.js'
 import { evidenceLink, linkLabel } from './evidenceLinks.js'
@@ -22,6 +22,14 @@ const status = computed(() => props.task.status || {})
 const report = computed(() => props.task.deliveryReview || props.task.reviewPreview || {})
 const plan = computed(() => status.value.plan)
 const run = computed(() => status.value.run)
+const queued = computed(() => status.value.phase === 'Queued')
+const queueTime = computed(() => {
+  const elapsed = Date.parse(status.value.startedAt) - Date.parse(status.value.queuedAt)
+  if (!Number.isFinite(elapsed) || elapsed < 0) return
+  if (elapsed < 1000) return '< 1 s'
+  const seconds = Math.floor(elapsed / 1000)
+  return (seconds >= 60 ? Math.floor(seconds / 60) + ' min ' : '') + (seconds % 60) + ' s'
+})
 const checked = computed(() => !!status.value.executionId && status.value.executionId === run.value?.executionId &&
   matchesAgentDestination(status.value) && validSourceRevision(report.value.digest) && !report.value.unavailable)
 const decision = computed(() => status.value.evaluation || spec.value.evaluation)
@@ -105,7 +113,8 @@ const stage = computed(() => [
     t('Initial request','Pedido inicial'), status.value.confirmedAt],
   ['agent', Boxes, t('Agent and inputs','Agente e insumos'),
     plan.value ? components.value.length + t(' components',' componentes') : t('No plan yet','Sem plano')],
-  ['run', Play, t('Execution','Execução'), status.value.phase === 'Failed' ? t('Failed','Falhou') :
+  ['run', queued.value ? Hourglass : Play, t('Execution','Execução'), queued.value ? t('Queued','Na fila') :
+    status.value.phase === 'Failed' ? t('Failed','Falhou') :
     status.value.phase === 'Running' ? t('In progress','Em andamento') :
     checked.value ? t('Receipt available','Recibo disponível') : run.value ? t('Check the receipt','Verifique o recibo') :
     t('Not started','Não iniciada'), status.value.startedAt],
@@ -207,9 +216,9 @@ function roleOf(part) {
             <CircleAlert :size="17"/>{{ t('Studio could not confirm this task’s original source.', 'O Studio não conseguiu confirmar a origem desta tarefa.') }}</p>
           <p v-else-if="trace?.state==='current'" class="trace-ok"><CheckCheck :size="18"/>{{ t('Matches the latest sync.', 'A revisão coincide com a última sincronização.') }}</p>
           <p v-if="trace?.enabled===false">{{ t('Connection paused', 'Conexão pausada') }}</p>
-          <div v-if="!direct" class="trace-actions">
+          <div v-if="!direct || originUrl" class="trace-actions">
             <a v-if="originUrl" :href="originUrl" target="_blank" rel="noopener noreferrer" :title="external">
-              {{ t('Open in ','Abrir no ') + provider(origin) }}<ExternalLink :size="16" aria-hidden="true"/>
+              {{ (direct ? t('Open project revision on ','Abrir revisão do projeto no ') : t('Open in ','Abrir no ')) + provider(origin) }}<ExternalLink :size="16" aria-hidden="true"/>
             </a>
             <a v-if="origin?.id && trace?.state!=='unavailable'" :href="'#/activity?item='+encodeURIComponent(origin.id)">
               <Activity :size="16" aria-hidden="true"/>{{ t('Current import','Importação atual') }}
@@ -258,8 +267,13 @@ function roleOf(part) {
           </template>
         </template>
         <template v-else-if="step==='run'">
+          <div v-if="status.queuedAt" class="trace-times">
+            <div><small>{{ t('Queued at','Entrada na fila') }}</small><b>{{ when(status.queuedAt) }}</b></div>
+            <div v-if="queueTime"><small>{{ t('Time in queue','Tempo na fila') }}</small><b>{{ queueTime }}</b></div>
+          </div>
           <AgentExecution v-if="plan?.kubernetes && (run || status.phase==='Failed')" :status="status" :matched="checked" />
-          <p v-if="status.phase==='Running'">{{ t('The task is running.','A tarefa está em execução.') }}</p>
+          <p v-if="queued">{{ queueMessage() }}</p>
+          <p v-else-if="status.phase==='Running'">{{ t('The task is running.','A tarefa está em execução.') }}</p>
           <p v-else-if="!run">{{ t('No execution recorded.','Nenhuma execução registrada.') }}</p>
           <CaptureExpiry v-else-if="expired" :item="expired" />
           <p class="trace-warn" v-else-if="!checked"><CircleAlert :size="18"/>{{ t('This receipt cannot be matched to the delivery.','Não foi possível vincular o recibo à entrega.') }}</p>

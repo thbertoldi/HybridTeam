@@ -8,10 +8,12 @@ import {
 import { api, taskLink, useAction, when } from './shared.js'
 import { t } from './locale.js'
 import Status from './Status.vue'
+import UsageDesigns from './UsageDesigns.vue'
 import UsageLearning from './UsageLearning.vue'
 
 const receipts = ref(null)
 const elicitation = ref([])
+const designs = ref([])
 const learning = ref(null)
 const { busy, error, act } = useAction()
 const query = ref(''), coverage = ref(''), model = ref(''), tool = ref('')
@@ -56,11 +58,28 @@ function jobReadings(k) {
   }
 }
 
+function modelUsage(row) {
+  const k = row.kubernetes
+  if (!measured(k?.jobs) || !k.jobs || typeof k.modelAttempted !== 'boolean') return null
+  const sampled = Number(measured(row.inputTokens)) + Number(measured(row.outputTokens))
+  const expected = k.modelAttempted ? ['unreported', 'partial', 'complete'][sampled] :
+    sampled ? null : 'not-attempted'
+  return expected === k.usageStatus ? expected : null
+}
+const reconcile = run => ['Succeeded', 'Failed'].includes(run.phase) &&
+  ['partial', 'unreported'].includes(run.modelUsage)
+const modelStatuses = computed(() => ({
+  'not-attempted': t('Model call not attempted', 'Sem tentativa de chamada'),
+  unreported: t('Call attempted · tokens missing', 'Chamada tentada · tokens ausentes'),
+  partial: t('Call attempted · partial count', 'Chamada tentada · contagem parcial'),
+  complete: t('Input and output reported', 'Entrada e saída informadas'),
+}))
+
 // Only reported counts contribute. A cache reading is a subset of the same input.
 function readings(row) {
   const inputTokens = measured(row.inputTokens) ? row.inputTokens : null
   return {
-    ...row, inputTokens, cluster: jobReadings(row.kubernetes),
+    ...row, inputTokens, cluster: jobReadings(row.kubernetes), modelUsage: modelUsage(row),
     outputTokens: measured(row.outputTokens) ? row.outputTokens : null,
     cachedInputTokens: inputTokens != null && measured(row.cachedInputTokens) && row.cachedInputTokens <= inputTokens
       ? row.cachedInputTokens : null,
@@ -82,12 +101,15 @@ const timing = computed(() => {
 function refresh() {
   act(async () => {
     const result = await api('usage')
-    if (!Array.isArray(result.receipts) || !Array.isArray(result.elicitation ?? []) || !Array.isArray(result.learning ?? [])) {
+    if (!Array.isArray(result.receipts) || !Array.isArray(result.elicitation ?? []) ||
+        !Array.isArray(result.designs ?? []) || !Array.isArray(result.learning ?? [])) {
       throw Error('Invalid usage response')
     }
     const next = result.receipts.map(readings)
     const turns = result.elicitation?.map(readings) ?? []
+    const proposals = result.designs?.map(readings) ?? []
     learning.value = result.learning?.map(readings) ?? null
+    designs.value = proposals
     elicitation.value = turns
     receipts.value = next
     if (model.value && !overview.value.models.some((row) => row.key === model.value)) model.value = ''
@@ -110,6 +132,7 @@ function totals(runs) {
 }
 
 const learningUsage = computed(() => totals(learning.value))
+const designUsage = computed(() => totals(designs.value))
 const intake = computed(() => ({
   ...totals(elicitation.value), partial: elicitation.value.some(turn => level(turn) !== 'Complete'),
 }))
@@ -138,6 +161,7 @@ const overview = computed(() => {
     ...totals(receipts.value), counts, models, runsWithTools, events, evaluations,
     tools: Array.from(tools, ([name, calls]) => ({ name, calls })).sort((a, b) => b.calls - a.calls),
     incomplete: counts.Partial + counts.Unreported,
+    reconcile: receipts.value.filter(reconcile).length,
     percent: Math.floor(100 * counts.Complete / (receipts.value.length || 1)),
   }
 })
@@ -153,12 +177,16 @@ const filtered = computed(() => {
     if (evaluation.value && outcome(run) !== evaluation.value) return false
     if (model.value && pair(run) !== model.value) return false
     if (tool.value && !run.tools.some((event) => event.name === tool.value)) return false
+    if (coverage.value === 'Reconcile') return reconcile(run) && matchesText(run, text)
     if (coverage.value === 'Incomplete' && level(run) === 'Complete') return false
     if (coverage.value && coverage.value !== 'Incomplete' && coverage.value !== level(run)) return false
-    return !text || [run.task, run.agent, run.provider, run.model, ...(run.provider === 'OpenAI' ? openAI : []), ...run.tools.map((t) => t.name)]
-      .some((value) => value?.toLowerCase().includes(text))
+    return matchesText(run, text)
   })
 })
+function matchesText(run, text) {
+    return !text || [run.task, run.agent, run.provider, run.model, ...(run.provider === 'OpenAI' ? openAI : []), ...run.tools.map((t) => t.name)]
+      .some((value) => value?.toLowerCase().includes(text))
+}
 const hasFilters = computed(() => Boolean(query.value || coverage.value || model.value || tool.value || evaluation.value))
 const selection = computed(() => totals(filtered.value))
 const reviewLabel = computed(() => {
@@ -393,6 +421,7 @@ function showRuns(selection = {}) {
         </div>
       </details>
     </section>
+    <UsageDesigns v-if="designs.length" :rows="designs" :usage="designUsage" :count="count" />
     <UsageLearning v-if="learning" :rows="learning" :usage="learningUsage" :count="count" />
     <section v-if="receipts?.length" id="runs" aria-labelledby="run-details" class="panel runs">
       <div class="heading">
@@ -404,6 +433,15 @@ function showRuns(selection = {}) {
           <X :size="15" aria-hidden="true" />{{ t('Clear filters', 'Limpar filtros') }}
         </button>
       </div>
+      <aside v-if="overview.reconcile" class="reconciliation">
+        <FileQuestion :size="20" aria-hidden="true"/>
+        <span>{{ t('Finished runs with an attempted model call and missing token counts. Check the provider statement before estimating cost.',
+          'Execuções encerradas com tentativa de chamada e tokens sem medição. Confira a fatura do provedor antes de estimar o custo.') }}</span>
+        <button class="text-btn" :aria-pressed="coverage==='Reconcile'"
+          @click="showRuns({coverage: coverage==='Reconcile' ? '' : 'Reconcile'})">
+          {{ t('Check usage', 'Conferir consumo') }} ({{ count(overview.reconcile) }})
+        </button>
+      </aside>
       <div class="tools" :class="{ 'no-tools': !overview.tools.length }">
         <label class="search">
           <Search :size="16" aria-hidden="true" />
@@ -422,6 +460,7 @@ function showRuns(selection = {}) {
         <select v-model="coverage" :aria-label="t('Token coverage', 'Cobertura de tokens')">
           <option value="">{{ t('All coverage', 'Cobertura') }}</option>
           <option value="Incomplete">{{ t('Incomplete', 'Incompleta') }}</option>
+          <option v-if="overview.reconcile || coverage==='Reconcile'" value="Reconcile">{{ t('Check usage', 'Conferir consumo') }}</option>
           <option v-for="(title, key) in levels" :key="key" :value="key">{{ title }}</option>
         </select>
         <select v-if="overview.tools.length" v-model="tool" :aria-label="t('Tool', 'Ferramenta')" :title="tool ? named(tool) : null">
@@ -486,6 +525,10 @@ function showRuns(selection = {}) {
                     <template v-if="run.cluster.partial">({{ run.cluster.partial }} {{ t('timed', 'medidos') }})</template>
                   </span>
                   <span v-else>{{ t('Time unavailable', 'Tempo sem medição') }}</span>
+                  <span v-if="run.modelUsage" class="model-usage">
+                    <FileQuestion v-if="reconcile(run)" :size="15" aria-hidden="true"/>
+                    {{ modelStatuses[run.modelUsage] }}
+                  </span>
                   <span :class="run.cluster.complete ? 'accepted' : 'incomplete'">
                     <component :is="run.cluster.complete ? CircleCheck : CircleDashed" :size="15" aria-hidden="true" />
                     {{ t('Cleanup confirmed', 'Limpeza confirmada') }} {{ run.cluster.cleaned ?? t('Unknown', 'Sem dados') }}

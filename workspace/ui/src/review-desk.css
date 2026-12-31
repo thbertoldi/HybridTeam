@@ -220,3 +220,7 @@
   .review-desk .desk-tabs { grid-template-columns:minmax(0,1fr) }
   .review-desk .desk-tabs button:is(:nth-child(5),:last-child) { grid-column:1 }
 }
+
+.review-test-source { margin: 1rem 0; min-width: 0; }
+.review-test-source summary { cursor: pointer; font-weight: 600; }
+.review-test-source pre { max-width: 100%; max-height: min(45vh, 28rem); overflow: auto; font-size: .875rem; line-height: 1.6; padding: 1rem; border-radius: .75rem; background: #101d33; color: #e1f0ff; }

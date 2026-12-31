@@ -1,13 +1,14 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { ArrowUpRight, ArrowRight, GitCommitHorizontal, GitPullRequest, History, ListTodo, RefreshCw, Search } from 'lucide-vue-next'
+import { ArrowUpRight, ArrowRight, GitBranch, GitCommitHorizontal, GitPullRequest, History, ListTodo, RefreshCw, Search } from 'lucide-vue-next'
 import { api, useAction, when, taskLink, catalogLink } from './shared.js'
 import { historyLink } from './traceLinks.js'
 import { pt, t } from './locale.js'
+import { projectWork, projectActivity } from './projectWork.js'
 
 const props = defineProps({ session: Object, selected: String })
 const { busy, error, act } = useAction()
-const connections = ref([])
+const sources = ref({ connections: [], integrations: [] })
 const activity = ref([])
 const loaded = ref(false)
 const filter = ref('all')
@@ -15,10 +16,12 @@ const reference = ref('')
 const choices = ref([])
 const query = ref('')
 const scope = computed(() => props.session.codexPilot && props.session.codexScope)
-const origin = e => connections.value.find(c => c.id === e.connection)
+const project = computed(() => projectWork(props.session))
+const origin = e => sources.value.connections.find(c => c.id === e.connection)
 const sourceProject = e => e.project || origin(e)?.project
 const sourceKey = e => e.kind === 'commit' ? e.source_key.slice(0, 12) : e.source_key
-const inScope = e => scope.value && e.project === scope.value.project &&
+const inScope = e => project.value ? projectActivity(e, scope.value, sources.value) :
+  scope.value && e.project === scope.value.project &&
   e.kind === scope.value.kind && e.source_key === scope.value.key &&
   e.site === 'github' && origin(e)?.catalogRevision?.name === 'github-hybridteam'
 const tasksFor = event => event.tasks ?? event.localTasks ?? []
@@ -28,11 +31,11 @@ const kind = key => ({
   issue: t('Issue', 'Issue'), commit: 'Commit', 'pull request': 'Pull request', 'merge request': 'Merge request',
 })[key] || key
 const phase = value => pt.value ? ({
-  Clarifying: 'A esclarecer', AwaitingConfirmation: 'Em confirmação', Planned: 'Planejada',
+  Clarifying: 'A esclarecer', AwaitingConfirmation: 'Em confirmação', Planned: 'Planejada', Queued: 'Na fila',
   Blocked: 'Bloqueada', Running: 'Em execução', Succeeded: 'Concluída', Failed: 'Falhou', Processing: 'Atualizando',
 })[value] || value : value === 'AwaitingConfirmation' ? 'Awaiting confirmation' : value
 function taskLabel(event, task, index) {
-  const label = props.session.codexPilot ? t('Local task', 'Tarefa local') : t('Task', 'Tarefa')
+  const label = props.session.codexPilot && !project.value ? t('Local task', 'Tarefa local') : t('Task', 'Tarefa')
   const number = tasksFor(event).length > 1 ? ' ' + (index + 1) : ''
   return label + number + ' · ' + phase(task.phase)
 }
@@ -67,7 +70,7 @@ const message = computed(() => {
 async function load() {
   const [data, events] = await Promise.all([api('connections'),
     api('activity' + (props.selected ? '?item=' + encodeURIComponent(props.selected) : ''))])
-  connections.value = data.connections
+  sources.value = data
   activity.value = events
   loaded.value = true
 }
@@ -94,13 +97,19 @@ function draftFromReference() {
     <header class="page-title cx-line">
       <div>
         <h1>{{ t('Activity', 'Atividades') }}</h1>
-        <p v-if="scope">{{ t('Only the item selected for this pilot can start a task.', 'Só o item selecionado para o piloto pode iniciar uma tarefa.') }}</p>
+        <p v-if="project">{{ t('Start a code task from an issue or commit in the authorized GitHub repository.',
+          'Inicie uma tarefa de código a partir de uma issue ou um commit do repositório autorizado no GitHub.') }}</p>
+        <p v-else-if="scope">{{ t('Only the item selected for this pilot can start a task.', 'Só o item selecionado para o piloto pode iniciar uma tarefa.') }}</p>
         <p v-else-if="session.codexPilot">{{ t('Read-only imports. They cannot authorize code changes.', 'Importações somente para leitura. Elas não autorizam alterações de código.') }}</p>
         <p v-else>{{ t('Review commits and work items imported into this project.', 'Confira commits e itens importados para o projeto.') }}</p>
       </div>
     </header>
     <p v-if="error" class="cx-problem" role="alert">{{ message }}</p>
-    <section v-if="scope && !selected" class="cx-sheet cx-scope">
+    <div v-if="project" class="cx-line cx-tip">
+      <span><GitBranch :size="16" aria-hidden="true" /> {{ scope.project }} · {{ scope.key }}</span>
+      <a v-if="loaded && !activity.some(inScope)" href="#/connections">{{ t('Check connections','Conferir conexões') }} <ArrowRight :size="15" /></a>
+    </div>
+    <section v-else-if="scope && !selected" class="cx-sheet cx-scope">
       <h2>{{ t('Pilot selection', 'Seleção do piloto') }}</h2>
       <p>{{ scope.project }} · {{ kind(scope.kind) }} {{ scope.kind === 'commit' ? scope.key.slice(0, 12) : scope.key }}</p>
       <p v-if="loaded && !activity.some(inScope)" class="cx-tip">{{ t('Sync the selected repository in Connections.', 'Sincronize o repositório selecionado em Conexões.') }}</p>
@@ -144,7 +153,7 @@ function draftFromReference() {
         <span class="row-icon"><component :is="e.kind === 'commit' ? GitCommitHorizontal : e.kind.includes('request') ? GitPullRequest : ListTodo" :size="19" /></span>
         <div class="row-body">
           <small>
-            <strong v-if="inScope(e)">{{ t('Selected for this pilot', 'Seleção do piloto') }}</strong>
+            <strong v-if="!project && inScope(e)">{{ t('Selected for this pilot', 'Seleção do piloto') }}</strong>
             {{ sourceProject(e) || e.connection_name }} · {{ kind(e.kind) }} {{ sourceKey(e) }}
             <template v-if="e.recorded"> · {{ when(e.recorded) }}</template>
           </small>
@@ -174,7 +183,8 @@ function draftFromReference() {
         <div class="activity-actions">
           <a v-if="e.url" :href="e.url" target="_blank" rel="noopener noreferrer">{{ t('Source', 'Origem') }} <ArrowUpRight :size="15" /></a>
           <a v-if="session.author && e.sourceEnabled !== false && (!session.codexPilot || inScope(e))"
-            class="btn" :class="{ primary: scope }" :href="'#/studio?source=' + e.id">{{ t('Draft task', 'Criar rascunho') }} <ArrowRight :size="15" /></a>
+            class="btn" :class="{ primary: scope }" :href="'#/studio?source=' + encodeURIComponent(e.id)">{{ project
+              ? t('Start task', 'Iniciar tarefa') : t('Draft task', 'Criar rascunho') }} <ArrowRight :size="15" /></a>
         </div>
       </article>
     </div>

@@ -14,6 +14,7 @@ from lab.codex_review import ACCOUNT, catalog
 from lab.pilot_learning import Receipt, codex_exec, codex_work, shareable, turn_usage
 from lab.pilot_lesson import verify_candidate
 from lab.pilot_memory import Strict, check, timestamp
+from lab.project_work import task_grant, task_scope
 from pydantic import Field
 
 ROUTE = "/api/tasks/{name}/opinion"
@@ -155,14 +156,15 @@ def verified(project, db, user, name, criterion, expected=None):
         status = task["status"]
         plan = status["plan"]
         model = plan["components"][0]
-        check(task["metadata"]["name"] == name and plan["scopeSha256"] == project.grant
+        check(task["metadata"]["name"] == name and status["classification"] == "engineering"
+              and plan["scopeSha256"] == task_grant(project, task)
               and project.origin(db, task) == plan["origin"]
               and model["version"] == project.opinion["model"] == project.scope["model"]
               and model["settings"]["effort"] == project.opinion["effort"] == project.scope["effort"],
               "The local source, scope or profile changed.")
         info = {
             **project.opinion, "execution": status["executionId"], "receipt": receipt,
-            "origin": plan["origin"]["revision"], "input": review_input(project.scope, task, criterion),
+            "origin": plan["origin"]["revision"], "input": review_input(task_scope(project, task), task, criterion),
         }
         info["preview"] = fingerprint(info)
         if expected:

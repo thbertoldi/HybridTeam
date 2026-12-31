@@ -8,7 +8,7 @@ import {
 } from 'lucide-vue-next'
 import { t } from './locale.js'
 import { fieldValue } from './CatalogFields.js'
-import { when, catalogLink, componentLabel, matchesAgentDestination, taskLink, taskTitle, validSourceRevision } from './shared.js'
+import { api, when, catalogLink, componentLabel, matchesAgentDestination, taskLink, taskTitle, validSourceRevision } from './shared.js'
 import { historyLink, provider, sourceFileLink, sourceLink } from './traceLinks.js'
 import { workType, evidenceType } from './taskTypes.js'
 import DeliveryFlow from './DeliveryFlow.vue'
@@ -21,6 +21,7 @@ import AdditionalChecks from './AdditionalChecks.vue'
 import { byPriority, comparisons, inFlight, testState, verifiedDecision } from './followupState.js'
 import './review-desk.css'
 
+const ProjectBundle = defineAsyncComponent(() => import('./ProjectBundle.vue'))
 const SecondOpinion = defineAsyncComponent(() => import('./SecondOpinion.vue'))
 const DeliveryConversation = defineAsyncComponent(() => import('./DeliveryConversation.vue'))
 const FollowupDesk = defineAsyncComponent(() => import('./FollowupDesk.vue'))
@@ -38,6 +39,12 @@ const model = computed(() => components.value.find(c => c.category === 'Model'))
 const harness = computed(() => components.value.find(c => c.category === 'Harness'))
 const spec = computed(() => props.task.spec)
 const brief = computed(() => spec.value.brief || status.value.brief || {})
+const reviewTitle = computed(() => {
+  const text = taskTitle(spec.value.request)
+  if (!plan.value.projectCheck || !Intl.Segmenter) return text
+  const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(text)
+  return sentences.containing(0)?.segment.trim() || text
+})
 const type = computed(() => workType(props.task))
 const code = computed(() => run.value.codeChange)
 const document = computed(() => run.value.document)
@@ -76,7 +83,7 @@ const discussing = ref(false)
 const visited = ref(false)
 const chatButton = ref()
 const guideAvailable = computed(() => !!props.conversation && matched.value && status.value.phase === 'Succeeded'
-  && (!!document.value || (!!code.value && props.conversation.scope === plan.value.scopeSha256)))
+  && (!!document.value || (!!code.value && props.conversation.scope === (plan.value.projectPolicy || plan.value.scopeSha256))))
 const canTest = computed(() => !!props.followup && props.eligible && guideAvailable.value)
 let returnToDecision = false
 function openTest(target) {
@@ -125,6 +132,22 @@ const expired = computed(() => report.value.items?.find(i => i.expired))
 const attachment = kind => matched.value && report.value.items?.find(i => i.criterion === selected.value?.id && i.content.kind === kind)
 const editing = ref(false)
 const sourceUrl = computed(() => sourceLink(props.task.provenance))
+const verification = ref(null)
+watch(() => status.value.executionId, () => { verification.value = null })
+async function inspectTest(event) {
+  if (!event.target.open || verification.value?.test || verification.value?.loading) return
+  const { executionId } = status.value
+  verification.value = { loading: true }
+  try {
+    const item = await api('tasks/' + encodeURIComponent(props.task.metadata.name) + '/verification')
+    if (executionId !== status.value.executionId) return
+    if (!matched.value || item.execution !== executionId || item.digest !== plan.value.projectCheck ||
+        !item.test?.trim()) throw Error()
+    verification.value = item
+  } catch {
+    if (executionId === status.value.executionId) verification.value = { failed: true }
+  }
+}
 const fileUrl = computed(() => {
   const input = report.value.inputs?.find(row => row.sourceFile?.path === file.value)
   return input ? sourceFileLink(props.task, input) : ''
@@ -282,7 +305,7 @@ function sent(skill) {
       <span class="desk-divider">/</span>
       <span class="desk-type"><component :is="type.icon" :size="17"/>{{ type.label }}</span>
       <a v-if="sourceUrl" class="origin-badge" :href="sourceUrl" target="_blank" rel="noopener noreferrer"
-        :title="task.provenance.source.title">{{ t('Source','Origem') }} · {{ provider(task.provenance.source) }}
+        :title="task.provenance.source.title">{{ task.provenance.binding === 'project' ? t('Project revision','Revisão do projeto') : t('Source','Origem') }} · {{ provider(task.provenance.source) }}
         <ExternalLink :size="15" aria-hidden="true"/></a>
       <a v-if="plan.kubernetes" class="origin-badge" :href="historyLink(task,'run',selected?.id)">
         <History :size="16" aria-hidden="true"/>Kubernetes · {{ t('View execution','Ver execução') }}
@@ -297,7 +320,7 @@ function sent(skill) {
         </button>
       </div>
     </header>
-    <h1>{{ taskTitle(spec.request) }}</h1>
+    <h1 :title="spec.request">{{ reviewTitle }}</h1>
     <nav class="desk-tabs" :aria-label="t('Task views','Seções da tarefa')">
       <button v-for="[id,title,icon] in sections" :key="id" type="button" :aria-pressed="page === id"
         @click="navigate(id)"><component :is="icon" :size="17" />{{ title }}</button>
@@ -360,6 +383,7 @@ function sent(skill) {
               <span class="insert">+{{ counts.added }}</span><span class="remove">−{{ counts.removed }}</span>
               <a v-if="fileUrl" :href="fileUrl" target="_blank" rel="noopener noreferrer">{{ t('Original file', 'Arquivo original') }} <ExternalLink :size="15" /></a>
             </div>
+            <ProjectBundle v-if="matched && plan.projectCheck && spec.projectCheck === plan.projectCheck && status.phase === 'Succeeded'" :task="task"/>
             <pre v-if="changes" class="code-view"><span v-for="(line,i) in changes.split('\n').slice(2)" :key="i"
               :class="line.startsWith('+')?'insert':line.startsWith('-')?'remove':line.startsWith('@@')?'place':''">{{ line || ' ' }}</span></pre>
             <p v-else>{{ t('No patch recorded','Sem alteração registrada') }}</p>
@@ -383,6 +407,15 @@ function sent(skill) {
             <p v-else-if="checked">{{ t('Both versions ran the same test in isolation. Deployment was not checked.',
               'O executor rodou o mesmo teste em cada versão, de forma isolada. A publicação não foi verificada.') }}</p>
             <p v-else>{{ t('No verified comparison for this execution.', 'Não há comparação verificada para esta execução.') }}</p>
+            <details v-if="matched && plan.projectCheck" class="review-test-source" @toggle="inspectTest">
+              <summary>{{ t('Inspect the approved test', 'Ver o teste autorizado') }}</summary>
+              <p v-if="verification?.failed" role="alert">{{ t('Could not verify the saved test.', 'Não foi possível validar o teste salvo.') }}</p>
+              <template v-else-if="verification?.test">
+                <p>{{ verification.summary }}</p>
+                <pre tabindex="0" :aria-label="t('Test source code','Código do teste')"><code>{{ verification.test }}</code></pre>
+              </template>
+              <p v-else role="status">{{ t('Verifying the test…','Verificando o teste…') }}</p>
+            </details>
             <div v-if="explanation" class="test-tip">
               <h3><FileSearch :size="17"/>{{ t('How to check · agent suggestion','Como conferir · sugestão do agente') }}</h3>
               <p>{{ explanation.verify }}</p>
@@ -462,7 +495,7 @@ function sent(skill) {
           </div>
           <CriterionEvidence v-if="selected && Array.isArray(report.items)" ref="evidence" :task="task"
             :criterion="selected" :editable="eligible && !busy && matched" @editing="editAttachment" @refresh="emit('refresh')" />
-          <SecondOpinion v-if="opinion && matched && selected && code && status.phase==='Succeeded' && (!opinion.scope || opinion.scope===plan.scopeSha256)"
+          <SecondOpinion v-if="opinion && matched && selected && code && status.phase==='Succeeded' && (!opinion.scope || opinion.scope===(plan.projectPolicy || plan.scopeSha256))"
             :key="status.executionId + ':' + report.digest" :task="task" :criterion="selected.id" />
           <button v-if="selected" type="button" class="criterion-trace" @click="navigate('history','evidence')">
             <History :size="17" aria-hidden="true"/>{{ t('Trace this criterion','Rastrear este critério') }} <ArrowRight :size="16" aria-hidden="true"/>

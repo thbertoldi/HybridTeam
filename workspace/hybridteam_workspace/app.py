@@ -147,13 +147,21 @@ class DeliveryAction(TaskAction):
     brief: DeliveryBrief | None = None
 
 
+class ProjectStart(DeliveryStart):
+    projectCode: bool = Field(default=False, strict=True)
+
+
+class ProjectAction(DeliveryAction):
+    projectCheck: str | None = Field(default=None, pattern=HEX)
+
+
 # Match the evidence API's memory bound on the complete, encoded HTTP request.
 TASK_REQUEST_BYTES = 3 * 1024 * 1024
 
 
 def delivery_input(model, scoped_model, pilot):
     """Use the normal FastAPI body schema unless this operator configured scoped code."""
-    if pilot is None or pilot.scope.get("delivery") is None:
+    if pilot is None or (pilot.scope.get("delivery") is None and pilot.scope.get("kind") != "project"):
         async def standard(body: model):
             return body
 
@@ -179,11 +187,12 @@ def check_task_profile(body, model, task=None):
         return
     if (
         task and task.get("status", {}).get("classification") == "engineering"
-        and task["metadata"].get("annotations", {}).get("hybridteam.local/source")
+        and any(task["metadata"].get("annotations", {}).get("hybridteam.local/" + k)
+                for k in ("source", "project-code"))
     ):
         return
     try:
-        model.model_validate(body.model_dump())
+        model.model_validate(body.model_dump(exclude={"projectCode", "projectCheck"}))
     except ValidationError:
         raise HTTPException(422, "Check the input limits for this task profile.") from None
 
@@ -331,9 +340,10 @@ def create_app(*, pilot=None):
         if pilot.memory:
             pilot.register_memory(app, reader)
 
-    start_input = delivery_input(Start, DeliveryStart, pilot)
+    project_work = pilot is not None and pilot.scope.get("kind") == "project"
+    start_input = delivery_input(Start, ProjectStart if project_work else DeliveryStart, pilot)
     preview_input = delivery_input(ReviewPreview, DeliveryPreview, pilot)
-    action_input = delivery_input(TaskAction, DeliveryAction, pilot)
+    action_input = delivery_input(TaskAction, ProjectAction if project_work else DeliveryAction, pilot)
 
     def curator(user=Depends(reader)):
         rancher.require_source_manager(user["token"])
@@ -452,13 +462,16 @@ def create_app(*, pilot=None):
             result["elicitation"] = turns
         if pilot is not None and pilot.learning:
             result["learning"] = list(pilot.learning_usage(user, tasks))
+        if project_work:
+            result["designs"] = list(pilot.design_usage(user, tasks))
         return result
 
     @app.get("/api/tasks/{name}")
     def get_task(name: str, user=Depends(session)):
         task = rancher.task(user["token"], name)
         if rancher.permitted(user["token"], "list", "engineeringtasks"):
-            task = {**task, "provenance": provenance(store, task)}
+            origin = pilot.origin if project_work else None
+            task = {**task, "provenance": provenance(store, task, project_origin=origin)}
         if phase(task) == "Planned" or (phase(task) in ("Succeeded", "Failed") and task["status"].get("run")):
             report = review(task, store)
             if pilot is not None and report.get("digest"):
@@ -527,6 +540,12 @@ def create_app(*, pilot=None):
     @app.post("/api/tasks", status_code=201)
     def start(body: Start = start_input, user=Depends(session)):
         name = "studio-" + str(body.key)
+        if project_work and body.projectCode:
+            if body.source or body.sourceRevision:
+                raise HTTPException(422, "Choose either the project request or a linked activity.")
+            request = body.request.strip()
+            return rancher.create(user["token"], user["owner"], name, request,
+                                  pilot.code_annotations(name, request))
         if not body.source:
             check_task_profile(body, Start)
             if pilot is not None and not pilot.documents:
@@ -587,6 +606,10 @@ def create_app(*, pilot=None):
         if body.uid != meta["uid"] or body.revision != meta["resourceVersion"]:
             raise HTTPException(409, "The task changed. Reload the current revision.")
         check_task_profile(body, TaskAction, t)
+        if project_work and body.projectCheck and (
+            body.action != "plan" or status.get("classification") != "engineering"
+        ):
+            raise HTTPException(422, "Check proposals belong to project code plans.")
         p = phase(t)
         if body.followupDigest is not None and (pilot is None or body.action != "evaluate"):
             raise HTTPException(422, "Additional checks can only accompany a local delivery assessment.")
@@ -620,6 +643,10 @@ def create_app(*, pilot=None):
             }
             if pilot is not None and pilot.memory:
                 fields["referenceDigest"] = body.referenceDigest
+            if project_work and status.get("classification") == "engineering":
+                if not body.projectCheck:
+                    raise HTTPException(422, "Review the project check proposal first.")
+                fields["projectCheck"] = body.projectCheck
             offer_id = (status.get("caseSuggestion") or {}).get("id")
             if body.caseDecision:
                 if p != "AwaitingConfirmation" or body.caseDecision.suggestionId != offer_id:

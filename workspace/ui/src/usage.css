@@ -180,6 +180,16 @@ tbody:hover { background: color-mix(in srgb, var(--accent-soft) 44%, transparent
   gap: 6px 24px;
 }
 .job-usage b { color: var(--accent); }
+.reconciliation {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+  margin-block: 12px; border-radius: 12px; background: var(--mist); font-size: .9rem;
+}
+.reconciliation > svg { flex-shrink: 0; color: var(--accent); }
+.reconciliation .text-btn { margin-left: auto; flex-shrink: 0; min-height: 44px; }
+@container (max-width: 660px) {
+  .reconciliation { display: grid; grid-template-columns: auto 1fr; align-items: start; }
+  .reconciliation .text-btn { grid-column: 2; margin-left: 0; justify-self: start; }
+}
 .job-usage span:last-child { margin-left: auto; }
 th, td { padding: 14px 8px; vertical-align: top; }
 th:first-child { padding-left: 0; width: 18%; }

@@ -39,6 +39,10 @@ def _source(key, kind, title, text, criterion=""):
     }
 
 
+def _runner(run):
+    return "Kubernetes" if run.get("workerPool") == "Kubernetes" else "Local"
+
+
 def _document(run, criteria):
     document = run["document"]
     artifact = _source("document", "document", "Delivered text", document["artifact"])
@@ -58,7 +62,7 @@ def _document(run, criteria):
     ]
     if checks:
         yield _source(
-            "document-checks", "test", "Local integrity checks",
+            "document-checks", "test", f"{_runner(run)} integrity checks",
             "\n".join(checks) + "\nThe claims and their fit to the criteria still need review.",
         )
     yield _source(
@@ -74,6 +78,7 @@ def _result(passed):
 
 def _code(status, report):
     run = status["run"]
+    runner = _runner(run)
     module = status["plan"]["check"]["module"]
     patch = run["result"].partition("```diff\n")[2].removesuffix("```")
     blocks = re.split(r"(?=^--- a/[^\n]+\n\+\+\+ b/[^\n]+\n@@ )", patch, flags=re.MULTILINE)[1:]
@@ -94,12 +99,12 @@ def _code(status, report):
                 for key, _, advice in proposal["rows"]:
                     if key == cid:
                         text += "\nAuthor's suggested check — " + _screen(advice)
-        yield _source("test-" + (cid or "module"), "test", "Local regression · " + module, text, cid)
+        yield _source("test-" + (cid or "module"), "test", f"{runner} regression · {module}", text, cid)
         return
 
     if "suitePassed" in delivery:
         yield _source(
-            "test-module", "test", "Local test module · " + module,
+            "test-module", "test", f"{runner} test module · {module}",
             f"The proposed version {_result(delivery['suitePassed'])} the complete module. "
             "Coverage for each criterion depends on its linked checks.",
         )
@@ -107,7 +112,7 @@ def _code(status, report):
         cid = row["criterion"]
         before, after = row["originalPassed"], row["candidatePassed"]
         if isinstance(before, bool) and isinstance(after, bool):
-            observation = f"Local check in {module}. Original {_result(before)}. Proposed version {_result(after)}."
+            observation = f"{runner} check in {module}. Original {_result(before)}. Proposed version {_result(after)}."
         else:
             observation = "No automated comparison is linked to this criterion. A human check is needed."
         yield _source(

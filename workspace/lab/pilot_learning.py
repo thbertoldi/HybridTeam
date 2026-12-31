@@ -16,6 +16,7 @@ from hybridteam_workspace.request_language import portuguese
 from hybridteam_workspace.store import now
 from lab.codex_review import ACCOUNT
 from lab.pilot_memory import Strict, check
+from lab.project_work import task_grant, task_scope
 from pydantic import Field
 
 from lab import pilot_memory
@@ -95,21 +96,28 @@ def project_data(project, db, task, origin):
         }
         texts = [data["summary"], data["artifactExcerpt"], *data["reviewCriteria"], *data["limits"]]
     else:
+        scope = task_scope(project, task)
+        if scope.get("kind") == "project":
+            files = origin["changedFiles"]
+            check(files == status["run"]["codeChange"]["changedFiles"]
+                  and all(path in scope["delivery"]["files"] for path in files), "The changed modules differ.")
+        else:
+            files = [scope["file"]]
         check(
-            status["plan"]["scopeSha256"] == project.grant
-            and project.origin(db, task) == status["plan"]["origin"],
+            status["plan"]["scopeSha256"] == task_grant(project, task)
+            and project.origin(db, task) == status["plan"]["origin"]
+            and (origin["file"], origin["test"]) == (files[0], scope["test"]),
             "The local source or scope changed.",
         )
         data = {
-            "file": origin["file"].split("/")[-1],
+            "file": pilot_memory.module_names(files),
             "test": origin["test"],
             "original": "Assertion failed",
             "candidate": "Passed",
         }
-        # Never send a browser-edited brief, prompt, source code, diff, or executor narrative.
-        criterion = project.scope["acceptance"]
-        if criterion == task["spec"]["brief"]["acceptance"]:
-            data["criterion"] = criterion
+        # Only a fixed operator scope supplies a criterion independent of the owner's brief.
+        if scope.get("kind") != "project" and scope["acceptance"] == task["spec"]["brief"]["acceptance"]:
+            data["criterion"] = scope["acceptance"]
         texts = list(data.values())
     check(
         sum(map(len, texts)) <= 6000 and all(shareable(text) for text in texts),

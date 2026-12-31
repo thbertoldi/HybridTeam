@@ -14,6 +14,7 @@ export function provider(source) {
 }
 
 export function sourceName(source) {
+  if (source.kind === 'project') return t('Project revision','Revisão do projeto')
   const names = { commit: 'Commit', 'pull request': 'Pull request', 'merge request': 'Merge request', issue: 'Issue' }
   const name = names[source.kind] || t('Activity', 'Atividade')
   if (source.kind === 'commit') return name
@@ -23,9 +24,14 @@ export function sourceName(source) {
 // Only the server's source projection can set an external destination. Never use a raw task annotation.
 export function sourceLink(trace) {
   const source = trace?.source
-  if (!source || !Object.hasOwn(providers, source.provider) ||
-      !['studio','plan'].includes(trace.binding) || !validSourceRevision(source.revision) ||
-      !['current','changed','unavailable'].includes(trace.state)) return ''
+  if (!source || !Object.hasOwn(providers, source.provider) || !validSourceRevision(source.revision)) return ''
+  if (trace.binding === 'project' || source.kind === 'project') {
+    if (trace.state !== 'direct' || trace.binding !== 'project' || source.kind !== 'project' ||
+        source.provider !== 'github' || !/^[a-f0-9]{40}$/.test(source.key) ||
+        !/^[A-Za-z0-9-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(source.project) ||
+        source.url !== 'https://github.com/' + source.project + '/commit/' + source.key) return ''
+  } else if (!['studio','plan'].includes(trace.binding) ||
+             !['current','changed','unavailable'].includes(trace.state)) return ''
   try {
     const url = new URL(source.url)
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||

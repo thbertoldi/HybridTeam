@@ -1,6 +1,7 @@
-"""Local Studio project for one operator-scoped Codex exercise, independent of Rancher."""
+"""Local Studio project for confirmed Codex deliveries, independent of Rancher."""
 
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -47,6 +48,7 @@ from lab import (
     pilot_memory,
     pilot_opinion,
     pilot_sources,
+    project_work,
 )
 
 SITE = pilot_sources.SITE
@@ -66,6 +68,8 @@ def is_document(task):
 
 def scope_from(path, *, documents=False):
     scope = json.loads(path.read_text())
+    if isinstance(scope, dict) and scope.get("kind") == "project":
+        return project_work.validate(scope, REPO)
     if documents and set(scope) == {"project", "model", "effort"} and scope["project"] == REPO:
         from lab.pilot_documents import profile
         profile(scope)
@@ -106,23 +110,34 @@ def bump(task):
 
 
 class PilotProject(CodexProject):
-    def __init__(self, folder, password, scope_path, *, enabled=False, memory=False, transport=None, documents=False):
+    def __init__(self, folder, password, scope_path, *, enabled=False, memory=False, transport=None,
+                 documents=False, project_runs=False):
         super().__init__(folder / "runs", password, "https://project.invalid", "codex-pilot", NAMESPACE, None)
         self.scope_path = scope_path
         self.scope = scope_from(scope_path, documents=documents)
         self.agent_cluster = agent_execution.configured(self.scope["project"])
         self.has_code = "kind" in self.scope
-        self.enabled = self.has_code and enabled
+        self.project_work = self.scope.get("kind") == "project"
+        if self.project_work and (enabled or not self.agent_cluster):
+            raise ValueError("Project work requires an agent destination and its own per-task authorization.")
+        if project_runs and not self.project_work:
+            raise ValueError("Use a project policy for per-task execution.")
+        self.enabled = self.has_code and (project_runs if self.project_work else enabled)
         self.documents = documents
         self.local_admin = False
         self.learning = False
         self.memory = memory
         self.transport = transport
         self.grant = worker.digest(self.scope)
-        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.workers = int(os.environ.get("HT_CODEX_PROJECT_WORKERS", "1")) if self.project_work else 1
+        if self.workers < 1:
+            raise ValueError("Set a positive number of parallel project executions.")
+        self.pool = ThreadPoolExecutor(max_workers=self.workers)
         self.batch.mkdir(mode=0o700, exist_ok=True)
         self.entries = {}
-        if self.has_code:
+        if self.project_work:
+            project_work.code_profile(self)
+        elif self.has_code:
             self.configure_code()
 
     def configure_code(self):
@@ -167,6 +182,8 @@ class PilotProject(CodexProject):
         self.agent_profiles = {name: deepcopy(entry) for name, entry in self.entries.items()
                                if entry["spec"]["category"] == "Agent"}
         self.store = store
+        if self.project_work:
+            project_work.install(self)
         self.opinion = pilot_opinion.install(self)
         self.conversation = pilot_conversation.install(self)
         self.followup = pilot_followup.install(self)
@@ -183,7 +200,9 @@ class PilotProject(CodexProject):
             # The launcher holds an exclusive state lock. Never retry a possibly charged call after restart.
             for row in db.execute("SELECT data FROM pilot_tasks").fetchall():
                 task = json.loads(row["data"])
-                if phase(task) == "Running":
+                if phase(task) == "Queued":
+                    project_work.withdraw(self, db, task, "restart")
+                elif phase(task) == "Running":
                     if "kubernetes" in task["status"].get("plan", {}) and "run" in task["status"]:
                         task["status"]["run"]["state"] = "TASK_STATE_FAILED"
                     task["status"].update(
@@ -241,6 +260,9 @@ class PilotProject(CodexProject):
                     **pilot_learning.turn_usage(result.get("usage", {})),
                 }
 
+    def design_usage(self, user, tasks):
+        return project_work.design_usage(self, user, tasks)
+
     def close(self):
         self.pool.shutdown(wait=True)
         self.http.close()
@@ -267,6 +289,8 @@ class PilotProject(CodexProject):
         )
         return {
             "codexPilot": True,
+            "projectWork": self.project_work,
+            **({"projectWorkers": self.workers} if self.project_work else {}),
             "elicitor": self.elicitor,
             "publicForges": self.sources.is_public_forge("public-github"),
             "documentTasks": self.documents,
@@ -278,7 +302,7 @@ class PilotProject(CodexProject):
             "caseExport": self.memory and self.has_code,
             "memorySuggestions": self.memory,
             "codexRunEnabled": available,
-            "codexDelivery": self.scope.get("delivery") is not None,
+            "codexDelivery": self.project_work or self.scope.get("delivery") is not None,
             "codexScope": {key: self.scope[key] for key in ("project", "kind", "key")} if self.has_code else None,
         }
 
@@ -321,7 +345,8 @@ class PilotProject(CodexProject):
             "This import changed. Start a task from the current activity.",
         )
         require(
-            historical or (event["kind"] == self.scope["kind"] and event["source_key"] == self.scope["key"]),
+            historical or (self.project_work and event["kind"] in ("issue", "commit"))
+            or (event["kind"] == self.scope["kind"] and event["source_key"] == self.scope["key"]),
             "Only the GitHub activity in the local operator scope can start a task.",
             403,
         )
@@ -340,6 +365,8 @@ class PilotProject(CodexProject):
             require(self.documents and not task["metadata"]["annotations"].get(PREFIX + "source"),
                     "Direct document execution is disabled.", 403)
             return None
+        if project_work.internal(task):
+            return project_work.request_origin(self, task)
         return self.origin_for(*self.source(db, task))
 
     @staticmethod
@@ -371,22 +398,38 @@ class PilotProject(CodexProject):
             )
         return task
 
+    def code_annotations(self, name, request):
+        require(self.project_work, "This project cannot accept direct code requests.", 403)
+        stamp = worker.digest([self.scope["project"], name, request])
+        return {project_work.INTERNAL: "true", project_work.REVISION: stamp}
+
     def create_task(self, data):
         self.check_scope()
         spec, meta = data["spec"], data["metadata"]
-        direct = self.documents and not meta["annotations"].get(PREFIX + "source")
+        internal = project_work.internal(data)
+        direct = self.documents and not internal and not meta["annotations"].get(PREFIX + "source")
+        if internal:
+            require(meta["annotations"] == self.code_annotations(meta["name"], spec["request"]),
+                    "Invalid project origin.", 403)
+        if self.project_work and not direct:
+            meta["annotations"][project_work.BASE] = project_work.revision()
         question = DOCUMENT_QUESTION if direct else QUESTION
         if portuguese(spec["request"]):
             question = ("Quem vai usar o resultado e o que deve conseguir fazer com ele?" if direct
                         else "O que precisa mudar no projeto a partir dessa atividade?")
-        require(direct or self.scope.get("delivery") or len(spec["request"]) <= 1500, "Shorten the request to 1,500 characters.", 422)
+        if internal:
+            question = ("Qual resultado verificável você espera dessa mudança?" if portuguese(spec["request"])
+                        else "What observable outcome should this change produce?")
+        require(direct or self.project_work or self.scope.get("delivery") or len(spec["request"]) <= 1500, "Shorten the request to 1,500 characters.", 422)
         with self.store.db(write=True) as db:
             require(
                 not db.execute("SELECT 1 FROM pilot_tasks WHERE name=?", (meta["name"],)).fetchone(),
                 "Task already exists.",
             )
-            if not direct:
-                self.source(db, data)
+            if not direct and not internal:
+                _, event = self.source(db, data)
+                if self.project_work and event["kind"] == "commit":
+                    project_work.check_commit(data, event["source_key"])
             meta.update(uid=str(uuid4()), resourceVersion="1", generation=1, creationTimestamp=worker.now())
             data["status"] = {
                 "phase": "Clarifying",
@@ -472,6 +515,10 @@ class PilotProject(CodexProject):
 
     def compose(self, task, origin, db):
         spec, status = task["spec"], task["status"]
+        if self.project_work and not is_document(task):
+            self.check_scope()
+            require(self.permitted(self.token, "patch", "engineeringtasks", task["metadata"]["name"]),
+                    "Project access is required.", 403)
         self.check_destination()
         if is_document(task):
             from lab import pilot_documents
@@ -492,8 +539,10 @@ class PilotProject(CodexProject):
             "Use the file, profile and skills in the local scope.",
             422,
         )
+        ref = pilot_memory.reference(self, db, spec.get("referenceDigest"))
         try:
-            job = self.prepare(spec["request"], spec["brief"])
+            job = (project_work.prepare(self, db, task, origin, ref) if self.project_work
+                   else self.prepare(spec["request"], spec["brief"]))
         except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
             raise HTTPException(
                 409, "Check the scoped modules, test and acceptance criteria."
@@ -501,18 +550,17 @@ class PilotProject(CodexProject):
         plan = job.task["status"]["plan"]
         if self.agent_cluster:
             agent_protocol.bind(plan, agent_execution.destination(self.agent_cluster, plan), document=False)
-        ref = pilot_memory.reference(self, db, spec.get("referenceDigest"))
         if ref:
             plan["memoryReference"] = ref
             job.prompt = worker.request(job.task, job.source)
             plan["promptSha256"] = worker.sha(job.prompt)
         require(
-            job.task["spec"]["requirements"]["materials"] == self.requirements["materials"],
+            self.project_work or job.task["spec"]["requirements"]["materials"] == self.requirements["materials"],
             "Source file changed during planning.",
         )
         plan.update(
             origin=origin,
-            scopeSha256=self.grant,
+            scopeSha256=project_work.task_grant(self, task),
             taskUID=task["metadata"]["uid"],
             planRevision=spec["planRevision"],
             adaptation={"memory": "enabled" if self.memory else "disabled"},
@@ -523,6 +571,8 @@ class PilotProject(CodexProject):
         return job
 
     def register_elicitation(self, app, reader):
+        if self.project_work:
+            project_work.register(app, self, reader)
         if self.opinion:
             pilot_opinion.register(app, self, reader)
         if self.conversation:
@@ -550,7 +600,7 @@ class PilotProject(CodexProject):
         if fields.get("action") == "elicit" and p == "Clarifying":
             answer = fields["answers"][-1]["answer"]
             direct = is_document(task)
-            require((not direct and self.scope.get("delivery")) or len(answer) <= (3000 if direct else 1500),
+            require((not direct and (self.project_work or self.scope.get("delivery"))) or len(answer) <= (3000 if direct else 1500),
                     "Shorten the requested outcome.", 422)
             status["dialogue"].append({"role": "user", "text": answer})
             status.update(
@@ -563,7 +613,8 @@ class PilotProject(CodexProject):
                                     if portuguese(spec["request"]) else
                                     "Use only the supplied information. Flag assumptions and missing evidence."),
                     "acceptance": "",
-                } if direct else self.brief(answer),
+                } if direct else (project_work.brief_for(spec["request"], answer)
+                                  if self.project_work else self.brief(answer)),
                 suggestedRequirements=self.requirements_for(task),
             )
             status.pop("question", None)
@@ -615,6 +666,13 @@ class PilotProject(CodexProject):
         return task
 
     def check_reference(self, db, task):
+        if self.project_work and not is_document(task) and phase(task) in ("Planned", "Queued", "Running"):
+            self.check_scope()
+            self.check_destination()
+            require(self.permitted(self.token, "patch", "engineeringtasks", task["metadata"]["name"]),
+                    "Project access is required.", 403)
+            project_work.check_selection(db, task)
+            project_work.profile(self)
         expected = task["status"]["plan"].get("memoryReference")
         current = pilot_memory.reference(self, db, task["spec"].get("referenceDigest"))
         require(expected == current, "The reference changed. Review the plan again.")
@@ -653,13 +711,14 @@ class PilotProject(CodexProject):
         self.check_scope()
         require(self.documents if direct else self.enabled,
                 "Dispatch is disabled. Start the pilot with an explicit run allowance.", 403)
-        grant = worker.digest({"document": meta["uid"]}) if direct else self.grant
+        imported = not direct and not project_work.internal(task)
+        grant = worker.digest({"document": meta["uid"]}) if direct else project_work.task_grant(self, task)
         require(
             confirmed and confirmed == status["plan"]["fingerprint"],
             "Inspect the current plan before dispatch.",
         )
         with self.store.db() as db:
-            if not direct:
+            if imported:
                 cfg, event = self.source(db, task)
             require(
                 not db.execute("SELECT 1 FROM pilot_runs WHERE grant=?", (grant,)).fetchone(),
@@ -682,7 +741,7 @@ class PilotProject(CodexProject):
             )
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             raise HTTPException(409, "Cannot validate the local executor or original regression.") from exc
-        if not direct:
+        if imported:
             self.sources.recheck_github(cfg, event)
         self.check_agent(task)
         if self.agent_cluster:
@@ -719,18 +778,50 @@ class PilotProject(CodexProject):
             except sqlite3.IntegrityError as exc:
                 raise HTTPException(409, "This scope has already been claimed.") from exc
             task["spec"]["action"] = "run"
-            status.update(phase="Running", executionId=execution, startedAt=worker.now())
+            if self.project_work:
+                status.update(phase="Queued", executionId=execution, queuedAt=worker.now())
+            else:
+                status.update(phase="Running", executionId=execution, startedAt=worker.now())
             bump(task)
             self.write(db, task)
         claimed = deepcopy(task)
         self.pool.submit(self.finish, job, execution, user["id"])
         return claimed
 
+    def admit(self, task, execution, session_id):
+        """A worker and a withdrawal compete for the same revision before any Job exists."""
+        meta = task["metadata"]
+        name = meta["name"]
+        with self.store.db() as db:
+            current = self.read(db, name, meta)
+            source = (self.source(db, current) if not is_document(current)
+                      and not project_work.internal(current) else None)
+        if source:
+            self.sources.recheck_github(*source)
+        with self.store.db(write=True) as db:
+            current = self.read(db, name, meta)
+            status = current["status"]
+            require(phase(current) == "Queued" and status["executionId"] == execution
+                    and current == task and self.origin(db, current) == status["plan"].get("origin")
+                    and db.execute("SELECT 1 FROM pilot_runs WHERE grant=? AND execution=?",
+                                   (status["plan"]["scopeSha256"], execution)).fetchone()
+                    and db.execute("SELECT 1 FROM sessions WHERE id=? AND owner=? AND expires>?",
+                                   (session_id, ACCOUNT, now())).fetchone(),
+                    "The queued authorization changed.")
+            self.check_scope()
+            self.check_destination()
+            self.check_agent(current)
+            self.check_reference(db, current)
+            task["status"].update(phase="Running", startedAt=worker.now())
+            self.write(db, task)
+
     def finish(self, job, execution, session_id):
         task = job.task
         name = task["metadata"]["name"]
         path = self.batch / name
         try:
+            if self.project_work:
+                self.admit(task, execution, session_id)
             path.mkdir(mode=0o700)
             with self.store.db() as db:
                 current = self.read(db, name, task["metadata"])
@@ -755,6 +846,14 @@ class PilotProject(CodexProject):
                 worker.work(job, path, execution_id=execution)
         except (OSError, ValueError, KeyError, RuntimeError, HTTPException, sqlite3.Error, TypeError,
                 AttributeError, IndexError, subprocess.SubprocessError):
+            if self.project_work:
+                with self.store.db(write=True) as db:
+                    current = self.read(db, name)
+                    if current["status"].get("executionId") != execution:
+                        return
+                    if phase(current) == "Queued":
+                        project_work.withdraw(self, db, current, "authorization")
+                        return
             if self.agent_cluster:
                 with self.store.db() as db:
                     progress = self.read(db, name)["status"].get("run")
