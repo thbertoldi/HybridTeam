@@ -14,7 +14,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "charts/hybridteam-catalog/files"))
-with patch.dict(sys.modules), patch.dict(os.environ, PROJECT_NAMESPACE="recovery"), patch("ssl.create_default_context"):
+with patch.dict(sys.modules), patch.dict(os.environ, PROJECT_NAMESPACE="recovery"):
     import workflow
 
 
@@ -87,11 +87,13 @@ class KubeTransportTest(unittest.TestCase):
             with self.subTest(code=code), BytesIO(SECRET.encode()) as body:
                 failure = HTTPError("https://offline", code, "test", {}, body)
                 with (
+                    patch.object(workflow, "cluster_tls") as tls,
                     patch.object(Path, "read_text", return_value="offline"),
-                    patch.object(workflow.urllib.request, "urlopen", side_effect=failure),
+                    patch.object(workflow.urllib.request, "urlopen", side_effect=failure) as dispatch,
                     self.assertRaises(HTTPError) as caught,
                 ):
                     workflow.kube("/status")
+                self.assertIs(dispatch.call_args.kwargs["context"], tls.return_value)
                 self.assertEqual(caught.exception.code, code)
                 self.assertTrue(body.closed)
 

@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from functools import cache
 from pathlib import Path
 
 from adaptation import GUARD, choices, engineering_plan
@@ -23,10 +24,9 @@ from elicitation import FIT_METHOD, classify_brief, classify_engineering, elicit
 from planner import digest, filled, plan_task
 from run_substrate import question_message
 
-NAMESPACE = os.environ["PROJECT_NAMESPACE"]
+NAMESPACE = os.environ.get("PROJECT_NAMESPACE", "")
 API = "/apis/hybridteam.local/v1alpha1/namespaces/" + NAMESPACE
 TOKEN_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
-TLS = ssl.create_default_context(cafile=str(TOKEN_DIR / "ca.crt"))
 BASE = "https://kubernetes.default.svc"
 STATUS_ERRORS = (OSError, http.client.HTTPException, json.JSONDecodeError)
 POLL_SECONDS = 1.5
@@ -40,13 +40,22 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+@cache
+def cluster_tls():
+    """Initialize the controller's trust store without making imports require a service account."""
+    if not NAMESPACE:
+        raise ValueError("PROJECT_NAMESPACE is required to operate the controller.")
+    return ssl.create_default_context(cafile=str(TOKEN_DIR / "ca.crt"))
+
+
 def kube(path, method="GET", body=None):
+    context = cluster_tls()
     headers = {"Authorization": "Bearer " + (TOKEN_DIR / "token").read_text().strip(),
                "Content-Type": "application/json"}
     request = urllib.request.Request(BASE + path, method=method, headers=headers,
                                      data=json.dumps(body).encode() if body is not None else None)
     try:
-        response = urllib.request.urlopen(request, context=TLS, timeout=18)
+        response = urllib.request.urlopen(request, context=context, timeout=18)
     except urllib.error.HTTPError as exc:
         # Callers use the status code only. Release the response before a retry.
         exc.close()
@@ -313,6 +322,8 @@ def reconcile(task):
 
 
 def main():
+    if not NAMESPACE:
+        raise ValueError("PROJECT_NAMESPACE is required to operate the controller.")
     configured = os.getenv("MAX_CONCURRENT_TASKS", "3")
     if not re.fullmatch("[1-8]", configured):
         raise ValueError("MAX_CONCURRENT_TASKS must be an integer from 1 to 8.")
@@ -370,4 +381,5 @@ def main():
 
 
 if __name__ == "__main__":
+    cluster_tls()
     main()
