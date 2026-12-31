@@ -85,7 +85,7 @@ The export applies the same provider and model checks as `/api/usage`. An endpoi
 | `hybridteam_delivery_tokens{verdict,direction}` | The same reported tokens as `hybridteam_recorded_model_tokens`, grouped by current verdict and input or output. Missing and stale verdicts count as `unreported`. Missing counts produce no sample. |
 | `hybridteam_kubernetes_jobs{cleanup}` | Job counts across retained receipts. `confirmed` requires Boolean true. A Job with no cleanup field on a running task is `pending`. Other missing or invalid confirmations count as `unconfirmed`. |
 | `hybridteam_kubernetes_jobs_timed` | Number of Jobs with valid, ordered, timezone-aware timestamps, including zero-length intervals. |
-| `hybridteam_kubernetes_job_seconds` | Cumulative duration of measured Jobs, even when they overlap. Absent if there are no valid measurements. Each interval uses millisecond precision. |
+| `hybridteam_kubernetes_job_seconds` | Cumulative duration of measured Jobs, even when they overlap. Absent if there are no valid measurements. Intervals are added at microsecond precision across receipts. The Studio truncates the sum for each receipt to whole milliseconds. |
 
 The Kubernetes gauges appear only for receipts with a nonempty list of Job records. A malformed list contributes nothing. For example, `hybridteam_kubernetes_jobs{cleanup="unconfirmed"} > 0` identifies projects with missing cleanup confirmation in the retained history. Review the tasks and current cluster state before acting. Historical gaps can outlive the Jobs. The export omits project-specific resource identifiers.
 

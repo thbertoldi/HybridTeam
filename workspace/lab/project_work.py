@@ -109,9 +109,10 @@ def code_profile(project):
 
 
 def install(project):
-    from lab import project_checks
+    from lab import project_checks, project_recheck
     project.entries.update(project_checks.composition(project.scope))
     with project.store.db(write=True) as db:
+        project_recheck.install(db)
         db.execute("""CREATE TABLE IF NOT EXISTS pilot_designs(
             id INTEGER PRIMARY KEY, uid TEXT NOT NULL, inputs TEXT NOT NULL, state TEXT NOT NULL,
             created INTEGER NOT NULL, data TEXT, usage TEXT, model TEXT, failure TEXT)""")
@@ -438,6 +439,10 @@ def register(app, project, reader):
     from hybridteam_workspace.evidence import HEX
     from lab.pilot_memory import Strict
     from pydantic import Field
+
+    from lab import project_recheck
+
+    project_recheck.register(app, project, reader)
 
     class Design(Strict):
         uid: str

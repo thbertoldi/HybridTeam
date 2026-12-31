@@ -44,6 +44,16 @@ The check runner uses isolated Python. Include required project imports in the s
 6. In **Result**, compare each criterion, explanation and observed test. Open **Tests** to read the authorized suite. Follow the project revision or imported activity to check the origin. **View code → Download ZIP** retrieves the verified patch, regression suite and local validation instructions. Review them in an isolated checkout. The download neither applies the change nor updates a remote repository.
 7. Use [discussion and additional checks](delivery-conversation.md) if needed. Decide whether to accept the work. The separate [curation workflow](codex-learning.md) governs proposals for reuse. A task-specific authorization never publishes an agent, a skill or a case.
 
+## Check what works on main
+
+After integrating a change, open **Result → Tests → What passes on main?** in the successful delivery. Opening the panel reads the local project and the latest attempt. Compare the local main revision, files, cluster and namespace. The Studio does not fetch from the remote. Update the local main branch from a trusted source before drawing conclusions about a published version.
+
+**Test on main** authorizes one isolated Kubernetes Job with the original test suite and the same set of authorized modules and test dependencies read from the displayed commit. The original base must be an ancestor of that revision. No working tree files, new dependencies, models or provider credentials are included. The project grant, test tool, runtime and execution destination must remain valid. A changed revision or stale preview requires a fresh confirmation.
+
+Read the result for each automated criterion and the full suite. A failing assertion identifies a regression or a change in expectations worth investigating. An untested criterion still needs review. A failed or interrupted Job supplies no verified verdict. Refresh after an interruption to inspect the latest attempt and its cleanup status. The Studio does not automatically resubmit a Job, and identifies results from older revisions.
+
+This check observes behavior at the selected revision. It cannot establish that a particular patch was merged, that every effect of a change is correct or that a deployment succeeded. Its receipt is stored separately from the delivery. It leaves the original comparison, usage totals, assessment and curation decisions intact.
+
 ## Boundaries
 
 Project mode requires the configured Kubernetes destination even when the prior single-activity profile could use a local verifier. The `--allow-one-run` flag belongs to that [fixed profile](studio-codex.md#start-github-planning-only). In project mode each task consumes its own authorization, and the operator must confirm each dispatch. Set `HT_CODEX_PROJECT_WORKERS` to the number of parallel deliveries that the project namespace, dispatcher and provider account can support. The default is one. Budget for an agent and an isolated check running together for each active code task. A higher value can lead to concurrent billable calls. The pool applies to project execution, independently of elicitation and test design.

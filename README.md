@@ -19,7 +19,7 @@ For example, a developer asks for a function that preserves a count of zero and 
 | Starting point | What to do |
 | --- | --- |
 | A request and source material | [Start a local document task](docs/studio-codex.md#start-a-document-task-without-a-repository). Specify the reader and claims to check. Review the plan before authorizing a potentially billable Codex call. |
-| A project with several code tasks | [Start from an internal request, issue or commit](docs/project-work.md). Choose files, inspect the proposed checks, authorize the Kubernetes run and download the verified change with its test. |
+| A project with several code tasks | [Start from an internal request, issue or commit](docs/project-work.md). Choose files, review tests, authorize execution on Kubernetes and download the change. Recheck the behavior on local main after integration. |
 | A fixed GitHub activity with a prepared test | [Plan from a GitHub activity](docs/studio-codex.md#start-github-planning-only). Check editable files, local dependencies and test coverage. For a scoped delivery, compare the original and proposed results for each linked criterion. Integration stays with the operator. |
 | A managed project | [Sign in to Studio](workspace/README.md#run-a-studio-for-an-existing-project) with a Rancher local account. Try the [migration guide example](docs/product.md) or [compare two CI report sources](lab/README.md#compare-two-ci-report-sources) in the dedicated lab. |
 | A local preview | [Build the Studio package](docs/studio-package.md) and use `./studio smoke` or `./studio preview` to check the API and sign-in page. To explore a delivery with synthetic data, [run an isolated example](docs/delivery-evidence.md#run-an-isolated-example). |

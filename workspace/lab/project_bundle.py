@@ -139,12 +139,13 @@ PY
 """
 
 
-def _contents(project, db, user, name):
+def verified_delivery(project, db, user, name):
+    """Bind the task, reviewed test and patch to the same verified delivery."""
     task, item = project_work.verification_for(project, db, user, name)
     require(phase(task) == "Succeeded" and task["metadata"]["name"] == name
             and re.fullmatch("studio-[a-f0-9-]{36}", name), "A successful project delivery is required.")
     # History may include expired evidence. Recheck current attachments and the technical receipt separately.
-    execution, _ = verified_execution(task, db, project.store.artifacts)
+    execution, receipt = verified_execution(task, db, project.store.artifacts)
     verify_candidate(execution, require_memory=False)
     status = task["status"]
     plan, run = status["plan"], status["run"]
@@ -163,8 +164,15 @@ def _contents(project, db, user, name):
     patch = read_file(folder / "change.patch")
     require(hashlib.sha256(patch).hexdigest() == run["codeChange"]["patchSha256"]
             and run["result"].endswith("```diff\n" + patch.decode("utf-8") + "```"), "The saved patch changed.")
-    filename = check["module"] + ".py"
-    return status["executionId"], {"change.patch": patch, filename: test, "README.md": _readme(task, filename)}
+    return task, item, patch, receipt
+
+
+def _contents(project, db, user, name):
+    task, item, patch, _ = verified_delivery(project, db, user, name)
+    status = task["status"]
+    filename = status["plan"]["check"]["module"] + ".py"
+    return status["executionId"], {"change.patch": patch, filename: item["test"].encode("utf-8"),
+                                   "README.md": _readme(task, filename)}
 
 
 def bundle(project, user, name) -> Response:

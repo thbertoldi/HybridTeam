@@ -22,6 +22,7 @@ import { byPriority, comparisons, inFlight, testState, verifiedDecision } from '
 import './review-desk.css'
 
 const ProjectBundle = defineAsyncComponent(() => import('./ProjectBundle.vue'))
+const ProjectRecheck = defineAsyncComponent(() => import('./ProjectRecheck.vue'))
 const SecondOpinion = defineAsyncComponent(() => import('./SecondOpinion.vue'))
 const DeliveryConversation = defineAsyncComponent(() => import('./DeliveryConversation.vue'))
 const FollowupDesk = defineAsyncComponent(() => import('./FollowupDesk.vue'))
@@ -416,6 +417,7 @@ function sent(skill) {
               </template>
               <p v-else role="status">{{ t('Verifying the test…','Verificando o teste…') }}</p>
             </details>
+            <ProjectRecheck v-if="matched && plan.projectCheck && spec.projectCheck === plan.projectCheck && status.phase === 'Succeeded'" :task="task"/>
             <div v-if="explanation" class="test-tip">
               <h3><FileSearch :size="17"/>{{ t('How to check · agent suggestion','Como conferir · sugestão do agente') }}</h3>
               <p>{{ explanation.verify }}</p>
