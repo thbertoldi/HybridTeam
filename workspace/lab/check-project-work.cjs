@@ -12,7 +12,7 @@ const integration = { site:'github', project, ref:'main',
 const connection = { ...integration, id:'github', enabled:1 }
 const activities = [
   { id:'issue', kind:'issue', source_key:'42', title:'Keep all reported counts', body:'Read metrics.py.' },
-  { id:'commit', kind:'commit', source_key:baseCommit, title:'Report a zero count' },
+  { id:'commit', kind:'commit', source_key:baseCommit, title:'Report a zero count', body:'Report a zero count\n\nPreserve the source.' },
   { id:'pull', kind:'pull request', title:'Pull request' },
   { id:'public', site:'public-github', connection:'public', title:'Public copy' },
   { id:'wrong', site:'public-github', title:'Wrong site' },
@@ -531,3 +531,37 @@ test('a missing dependency blocks the model before billing, with no retry or dia
   assert.deepEqual(posts[1].body,{...input,testSource,confirm:false})
   assert.equal(posts.length,2)
 })
+
+for (const [width,locale] of [[320,'pt-BR'],[1366,'en-US']]) {
+  test('a commit is a reference until the owner chooses a new request at '+width+'px', async t => {
+    const pt=locale==='pt-BR'
+    const {page,posts,button}=await studio(t,'studio?source=commit',{width,locale})
+    const item=activities[1], editor=page.locator('#task-request')
+    const insert=button(pt?'Usar mensagem do commit':'Use commit message')
+    await insert.waitFor()
+    assert.equal(await editor.inputValue(),'')
+    assert.ok(await button(pt?'Criar tarefa':'Start a task').isDisabled())
+    const origin=page.locator('section.source')
+    await origin.getByText('Commit · GitHub',{exact:true}).waitFor()
+    await origin.getByText(item.title,{exact:true}).waitFor()
+    for (const id of [item.source_key,item.sourceRevision])
+      assert.equal(await origin.getByText(id,{exact:true}).isVisible(),false)
+    await origin.locator('summary').press('Enter')
+    for (const id of [item.source_key,item.sourceRevision]) await origin.getByText(id,{exact:true}).waitFor()
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    await origin.locator('summary').press('Space')
+    await insert.press('Enter')
+    assert.equal(await editor.inputValue(),item.body)
+    assert.equal(await insert.count(),0)
+    const goal='Verify negative values in metrics.py.'
+    await editor.fill(goal)
+    await button(pt?'Atualizar origem':'Refresh source').click()
+    await page.locator('section.source button:enabled').first().waitFor()
+    assert.equal(await editor.inputValue(),goal)
+    assert.equal(posts.length,0)
+    await editor.press('Control+Enter')
+    await page.locator('#reply').waitFor()
+    assert.equal(posts.length,1)
+    assert.deepEqual(posts[0].body, {key:posts[0].body.key,source:item.id,sourceRevision:item.sourceRevision,request:goal})
+  })
+}

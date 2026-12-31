@@ -25,7 +25,7 @@ import Status from './Status.vue'
 import { t as tr } from './locale.js'
 import { workType } from './taskTypes.js'
 import DraftSource from './DraftSource.vue'
-import { projectWork, projectActivity } from './projectWork.js'
+import { importedRequest, projectWork, projectActivity } from './projectWork.js'
 
 const props = defineProps({ session: Object, source: String })
 const tasks = ref([]),
@@ -40,6 +40,7 @@ const tasks = ref([]),
   action = ref('')
 const { busy, error, act } = useAction()
 const project = computed(() => projectWork(props.session))
+const fromCommit = computed(() => project.value && draftSource.value?.kind === 'commit')
 const entry = ref('')
 const internalCode = computed(() => project.value && !props.source && entry.value === 'code')
 const drafts = ref({ code: '', default: '' })
@@ -172,10 +173,17 @@ async function readSource() {
   // Only the first import seeds the editor. A refreshed item is a comparison, even after a pause.
   if (!draftSource.value) {
     draftSource.value = item
-    const imported = [item.title, item.body].filter(Boolean).join('\n\n')
+    // A commit records a previous change. Let the owner state what to do next.
+    const imported = fromCommit.value ? '' : importedRequest(item)
     request.value = scopedCode.value ? imported : imported.slice(0, 8000)
   }
   if (!sourceReady.value || item.sourceRevision !== draftSource.value.sourceRevision) needsReview.value = true
+}
+
+function useMessage() {
+  if (!fromCommit.value || request.value || busy.value || !sourceReady.value || needsReview.value) return
+  request.value = importedRequest(draftSource.value)
+  editor.value.focus()
 }
 
 function useCurrentRevision() {
@@ -283,15 +291,22 @@ function start() {
           <SquarePen :size="20" />{{ documents ? tr('What should the document cover?','O que o documento precisa abordar?') :
             project ? tr('What should change in the code?','O que precisa mudar no código?') : tr('What needs doing?','O que precisa ser feito?') }}
         </label>
-        <DraftSource v-if="draftSource" :draft="draftSource" :current="currentSource"
+        <DraftSource v-if="draftSource" :draft="draftSource" :current="currentSource" :branch="project ? session.codexScope.key : undefined"
           :busy="busy" :ready="sourceReady" :review="needsReview"
           @refresh="act(readSource)" @use-current="useCurrentRevision" />
         <p v-if="documents && !showNew" class="meta">{{ tr('Ask for a document, analysis or procedure. Define how to check it, then review the plan before sending it to Codex.','Peça um documento, uma análise ou um procedimento. Defina como conferir o resultado e revise o plano antes da execução.') }}</p>
-        <p v-else-if="project && !documents" class="meta">{{ session.codexScope.project }} · {{ session.codexScope.key }}.
+        <p v-else-if="project && !documents" class="meta">
+          <template v-if="!draftSource">{{ session.codexScope.project }} · {{ session.codexScope.key }}. </template>
           {{ tr('Starting the task opens a conversation. You choose the files and authorize each model request separately.',
             'A tarefa começa com uma conversa. Você escolhe os arquivos e autoriza cada chamada ao modelo separadamente.') }}</p>
         <p v-else-if="session.codexPilot && !documents" class="meta">{{ tr('Starting a task opens a conversation. Review the plan before sending anything to Codex.','Ao criar a tarefa, você poderá esclarecer o pedido e revisar o plano antes de executar.') }}</p>
-        <span v-if="draftSource" class="draft-label">{{ tr('Your draft','Seu pedido') }}</span>
+        <div v-if="draftSource" class="draft-label">
+          <span>{{ fromCommit ? tr('Next change','Próxima alteração') : tr('Your draft','Seu pedido') }}</span>
+          <button v-if="fromCommit && !request && session.author" type="button" class="text-btn"
+            :disabled="busy || !sourceReady || needsReview" @click="useMessage">
+            {{ tr('Use commit message','Usar mensagem do commit') }}
+          </button>
+        </div>
         <textarea
           id="task-request"
           ref="editor"
@@ -300,7 +315,8 @@ function start() {
           v-model="request"
           :maxlength="requestLimit"
           :rows="draftSource ? 5 : 3"
-          :placeholder="tr('Describe the outcome and how to verify it…','Descreva o resultado e como conferi-lo…')"
+          :placeholder="fromCommit ? tr('What should happen after this change? How will you check it?', 'O que ainda precisa ser feito a partir dessa mudança? Como conferir o resultado?') :
+            tr('Describe the outcome and how to verify it…','Descreva o resultado e como conferi-lo…')"
           :disabled="!session.author || missingSource"
           aria-keyshortcuts="Control+Enter Meta+Enter"
           required
@@ -419,7 +435,8 @@ function start() {
 <style scoped>
 .batch-overview h2 { margin: 0; font-size: 1.2rem }
 .batch-overview p { margin: 8px 0 12px; max-width: 68ch }
-.draft-label { display: block; margin-top: 16px; font-weight: 650; font-size: .88rem; }
+.draft-label { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 12px; margin-top: 12px; min-height: 36px; font-weight: 650; font-size: .88rem; }
+.draft-label .text-btn { min-height: 36px; }
 .draft-label + textarea { margin-top: 6px; }
 .draft-label ~ .composer-bottom > .btn { margin-left: auto; }
 .entry-points [aria-pressed=true] { border-color:var(--accent); background:var(--accent-soft) }

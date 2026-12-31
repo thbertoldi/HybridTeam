@@ -236,9 +236,11 @@ test('a changed source requires explicit adoption and a separate retry with the 
   await start.click()
   await page.getByText('Source changed', { exact: true }).waitFor()
   for (const entry of [item, changed]) {
-    for (const value of [entry.title, entry.body, entry.sourceRevision])
-      await page.getByText(value, { exact: true }).waitFor()
+    for (const value of [entry.title, entry.body]) await page.getByText(value, { exact: true }).waitFor()
+    assert.equal(await page.getByText(entry.sourceRevision, { exact: true }).isVisible(), false)
   }
+  await page.locator('.source-details > summary', { hasText: 'Compare identifiers' }).press('Enter')
+  for (const entry of [item, changed]) await page.getByText(entry.sourceRevision, { exact: true }).waitFor()
   assert.ok(await start.isDisabled())
   assert.equal(await editor.inputValue(), edits)
   await editor.press('Control+Enter')
